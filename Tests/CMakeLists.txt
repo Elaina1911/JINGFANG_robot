@@ -1,0 +1,56 @@
+cmake_minimum_required(VERSION 3.22)
+project(jingfang_robot_host_tests C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+enable_testing()
+
+add_executable(robot_state_test
+    robot_state_test.c
+    ../Firmware/Services/Src/robot_state.c
+)
+
+target_include_directories(robot_state_test PRIVATE
+    ../Firmware/Services/Inc
+)
+
+add_test(NAME robot_state_test COMMAND robot_state_test)
+
+add_executable(protocol_crc_test
+    protocol_crc_test.c
+    crc16_test_backend.c
+    ../Firmware/Protocol/Src/protocol_crc.c
+)
+
+target_include_directories(protocol_crc_test PRIVATE
+    ../Firmware/Protocol/Inc
+    ../Firmware/Platform/Inc
+)
+
+add_test(NAME protocol_crc_test COMMAND protocol_crc_test)
+
+add_executable(protocol_stream_test
+    protocol_stream_test.c
+    crc16_test_backend.c
+    ../Firmware/Protocol/Src/protocol_crc.c
+    ../Firmware/Protocol/Src/protocol_stream.c
+)
+
+target_include_directories(protocol_stream_test PRIVATE
+    ../Firmware/Protocol/Inc
+    ../Firmware/Platform/Inc
+)
+
+add_test(NAME protocol_stream_test COMMAND protocol_stream_test)
+
+add_executable(dma_ring_cursor_test
+    dma_ring_cursor_test.c
+    ../Firmware/Platform/Src/dma_ring_cursor.c
+)
+
+target_include_directories(dma_ring_cursor_test PRIVATE
+    ../Firmware/Platform/Inc
+)
+
+add_test(NAME dma_ring_cursor_test COMMAND dma_ring_cursor_test)

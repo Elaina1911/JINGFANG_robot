@@ -1,0 +1,50 @@
+# CMake / Ninja build trees
+/build/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/cmake_install.cmake
+/build.ninja
+/.ninja_deps
+/.ninja_log
+/compile_commands.json
+/CMakeUserPresets.json
+/MXTmpFiles/
+
+# Embedded build artifacts
+*.o
+*.obj
+*.d
+*.su
+*.elf
+*.map
+*.hex
+*.bin
+*.lst
+*.list
+
+# IDE and editor-local state
+/.idea/
+/.vscode/
+/.settings/
+/.metadata/
+*.code-workspace
+*.launch
+*.user
+*.user.*
+
+# STM32CubeMX backups and local generation helpers
+*.ioc.bak
+*.ioc.old
+/.codex_*.script
+/.cubemx-check/
+
+# OS and temporary files
+.DS_Store
+Thumbs.db
+Desktop.ini
+~$*
+*.tmp
+*.bak
+*.log
+*~

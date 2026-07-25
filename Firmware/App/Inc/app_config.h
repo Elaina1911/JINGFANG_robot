@@ -1,0 +1,8 @@
+#ifndef APP_CONFIG_H
+#define APP_CONFIG_H
+
+#define APP_SYSTEM_PERIOD_MS       10U
+#define APP_COMMAND_TIMEOUT_MS    250U
+#define APP_PROTOCOL_MAX_FRAGMENT_SIZE 128U
+
+#endif /* APP_CONFIG_H */
