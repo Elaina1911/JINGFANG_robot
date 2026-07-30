@@ -53,7 +53,7 @@ osThreadId_t systemTaskHandle;
 const osThreadAttr_t systemTask_attributes = {
   .name = "systemTask",
   .stack_size = 512 * 4,
-  .priority = (osPriority_t) osPriorityNormal,
+  .priority = (osPriority_t) osPriorityHigh,
 };
 
 /* Private function prototypes -----------------------------------------------*/

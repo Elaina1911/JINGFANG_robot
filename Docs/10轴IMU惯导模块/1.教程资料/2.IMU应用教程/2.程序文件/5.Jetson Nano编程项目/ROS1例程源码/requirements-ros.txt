@@ -1,0 +1,19 @@
+# System/ROS requirements for /home/hiwonder/imu_ws.
+# Install with apt on Ubuntu 18.04 / ROS Melodic:
+#   sudo apt-get update
+#   sudo apt-get install -y $(grep -v '^#' requirements-ros.txt | xargs)
+#
+# Python package notes:
+# - python-serial provides the serial module used by imu_usb.
+# - python-smbus provides the smbus module for I2C.
+# - smbus2 is listed in requirements.txt; imu_iic imports smbus2 first and falls back to smbus.
+
+python-serial
+python-smbus
+ros-melodic-rospy
+ros-melodic-sensor-msgs
+ros-melodic-geometry-msgs
+ros-melodic-tf2-ros
+ros-melodic-robot-state-publisher
+ros-melodic-rviz
+ros-melodic-xacro

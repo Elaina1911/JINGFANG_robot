@@ -27,11 +27,8 @@ include("cmake/gcc-arm-none-eabi.cmake")
 # Enable compile command to ease indexing with e.g. clangd
 set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 
-# Enable CMake support for ASM and C languages
-enable_language(C ASM)
-
 # Core project settings
-project(${CMAKE_PROJECT_NAME})
+project(${CMAKE_PROJECT_NAME} LANGUAGES C ASM)
 message("Build type: " ${CMAKE_BUILD_TYPE})
 
 # Create an executable object type
@@ -50,12 +47,27 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/App/Src/app.c
     Firmware/Platform/Src/platform.c
     Firmware/Platform/Src/platform_crc.c
+    Firmware/Platform/Src/platform_i2c.c
     Firmware/Platform/Src/dma_ring_cursor.c
     Firmware/Platform/Src/platform_uart_rx.c
     Firmware/Protocol/Src/protocol_crc.c
     Firmware/Protocol/Src/protocol_stream.c
     Firmware/Services/Src/communication.c
     Firmware/Services/Src/robot_state.c
+    Firmware/Services/Src/obstacle.c
+    Firmware/Services/Src/obstacle_policy.c
+    Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api.c
+    Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api_calibration.c
+    Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api_core.c
+    Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api_ranging.c
+    Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api_strings.c
+    Firmware/Devices/ToF/VL53L0X/platform/src/vl53l0x_platform.c
+    Firmware/Devices/ToF/VL53L1X/core/VL53L1X_api.c
+    Firmware/Devices/ToF/VL53L1X/core/VL53L1X_calibration.c
+    Firmware/Devices/ToF/VL53L1X/platform/vl53l1_platform.c
+    Firmware/Devices/ToF/Src/tof_vl53l0x.c
+    Firmware/Devices/ToF/Src/tof_vl53l1x.c
+    Firmware/Devices/ToF/Src/tof_board.c
 )
 
 # Add include paths
@@ -64,6 +76,11 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Platform/Inc
     Firmware/Protocol/Inc
     Firmware/Services/Inc
+    Firmware/Devices/ToF/Inc
+    Firmware/Devices/ToF/VL53L0X/core/inc
+    Firmware/Devices/ToF/VL53L0X/platform/inc
+    Firmware/Devices/ToF/VL53L1X/core
+    Firmware/Devices/ToF/VL53L1X/platform
 )
 
 # Add project symbols (macros)

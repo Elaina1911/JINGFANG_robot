@@ -1,0 +1,11 @@
+# Hiwonder IMU USB stable device name.
+#
+# This quick-start rule matches only CH340/CH341 USB-serial adapters with
+# VID:PID 1a86:7523 and creates:
+#   /dev/imu_usb -> /dev/ttyUSBx
+#
+# For any other USB-serial chip, or if more than one CH340/CH341 device is
+# connected, you must generate a physical-port-specific rule with:
+#   ./bind_usb.sh make-rule /dev/ttyUSB0
+#   ./bind_usb.sh install
+SUBSYSTEM=="tty", KERNEL=="ttyUSB*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", GROUP="dialout", MODE="0660", TAG+="uaccess", SYMLINK+="imu_usb"

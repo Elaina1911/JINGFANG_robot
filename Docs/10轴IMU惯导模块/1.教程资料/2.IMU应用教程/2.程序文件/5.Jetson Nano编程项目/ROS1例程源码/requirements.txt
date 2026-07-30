@@ -1,0 +1,11 @@
+# Python requirements for imu_ws runtime helpers.
+# ROS Melodic on this workspace uses Python 2.7, so install with pip2 when using pip:
+#   sudo -H pip2 install -r requirements.txt
+#
+# Notes:
+# - rospy, sensor_msgs, geometry_msgs, tf2_ros, rviz, xacro, and robot_state_publisher
+#   are ROS/apt packages, not pip packages. See requirements-ros.txt.
+# - imu_iic can use smbus2 first, and falls back to smbus when smbus2 is unavailable.
+
+pyserial==3.4
+smbus2==0.4.2

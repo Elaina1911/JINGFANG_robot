@@ -54,3 +54,14 @@ target_include_directories(dma_ring_cursor_test PRIVATE
 )
 
 add_test(NAME dma_ring_cursor_test COMMAND dma_ring_cursor_test)
+
+add_executable(obstacle_policy_test
+    obstacle_policy_test.c
+    ../Firmware/Services/Src/obstacle_policy.c
+)
+
+target_include_directories(obstacle_policy_test PRIVATE
+    ../Firmware/Services/Inc
+)
+
+add_test(NAME obstacle_policy_test COMMAND obstacle_policy_test)

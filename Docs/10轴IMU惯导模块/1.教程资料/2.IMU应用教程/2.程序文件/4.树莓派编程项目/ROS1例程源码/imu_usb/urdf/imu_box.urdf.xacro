@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<robot name="imu_usb_box" xmlns:xacro="http://ros.org/wiki/xacro">
+  <xacro:arg name="frame_id" default="imu_link" />
+
+  <link name="$(arg frame_id)">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.04 0.02 0.01" />
+      </geometry>
+      <material name="imu_red">
+        <color rgba="1.0 0.0 0.0 1.0" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.18 0.10 0.035" />
+      </geometry>
+    </collision>
+  </link>
+</robot>

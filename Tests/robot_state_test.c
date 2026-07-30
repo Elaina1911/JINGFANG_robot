@@ -47,11 +47,77 @@ static void Test_TimeWraparound(void)
   assert(RobotState_IsMotionAllowed(5U));
 }
 
+static void Test_MotionInhibitIsNotLatchedFault(void)
+{
+  RobotStateSnapshot snapshot;
+
+  assert(RobotState_Init(250U));
+  RobotState_NotifyCommand(10U);
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT, true);
+  assert(!RobotState_RequestEnable(10U));
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT, false);
+  assert(RobotState_RequestEnable(10U));
+
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT, true);
+  snapshot = RobotState_GetSnapshot(10U);
+  assert(snapshot.state == ROBOT_STATE_ACTIVE);
+  assert(snapshot.active_faults == ROBOT_FAULT_NONE);
+  assert((snapshot.motion_inhibits &
+          ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT) != 0U);
+  assert(!snapshot.motion_allowed);
+
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT, false);
+  snapshot = RobotState_GetSnapshot(10U);
+  assert(snapshot.state == ROBOT_STATE_ACTIVE);
+  assert(snapshot.motion_inhibits == ROBOT_MOTION_INHIBIT_NONE);
+  assert(snapshot.motion_allowed);
+}
+
+static void Test_MotionInhibitBitsDoNotClearEachOther(void)
+{
+  RobotStateSnapshot snapshot;
+
+  assert(RobotState_Init(250U));
+  RobotState_NotifyCommand(10U);
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT, true);
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_SENSOR, true);
+
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT, false);
+  snapshot = RobotState_GetSnapshot(10U);
+  assert((snapshot.motion_inhibits &
+          ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT) == 0U);
+  assert((snapshot.motion_inhibits &
+          ROBOT_MOTION_INHIBIT_OBSTACLE_SENSOR) != 0U);
+  assert(!RobotState_RequestEnable(10U));
+
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_SENSOR, false);
+  assert(RobotState_RequestEnable(10U));
+}
+
+static void Test_RecoveredObstacleFaultDoesNotAutoEnable(void)
+{
+  RobotStateSnapshot snapshot;
+
+  assert(RobotState_Init(250U));
+  RobotState_NotifyCommand(10U);
+  assert(RobotState_RequestEnable(10U));
+
+  RobotState_RaiseFault(ROBOT_FAULT_OBSTACLE_SENSOR);
+  RobotState_ClearFaults(ROBOT_FAULT_OBSTACLE_SENSOR);
+  snapshot = RobotState_GetSnapshot(10U);
+  assert(snapshot.state == ROBOT_STATE_STANDBY);
+  assert(snapshot.active_faults == ROBOT_FAULT_NONE);
+  assert(!snapshot.motion_allowed);
+}
+
 int main(void)
 {
   Test_EnableAndCommandTimeout();
   Test_FaultBlocksEnable();
   Test_TimeWraparound();
+  Test_MotionInhibitIsNotLatchedFault();
+  Test_MotionInhibitBitsDoNotClearEachOther();
+  Test_RecoveredObstacleFaultDoesNotAutoEnable();
   puts("robot_state_test: PASS");
   return 0;
 }

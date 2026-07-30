@@ -13,6 +13,8 @@ the application state machine owns the final permission to move.
 - `Firmware/Platform/`: MCU/RTOS adaptation such as time, panic handling,
   watchdog and memory placement.
 - `Firmware/Devices/`: future motor, encoder, IMU and power-device drivers.
+  VL53L0X/VL53L1X ST API cores and their board-independent ToF wrappers live
+  here; obstacle decisions do not belong in the vendor drivers.
 - `Firmware/Protocol/`: byte-level framing, encoding, decoding, compatibility
   and protocol error mapping. It may use platform transport and CRC services,
   but does not own robot behavior.
@@ -24,19 +26,22 @@ the application state machine owns the final permission to move.
 
 ## Runtime model
 
-The CubeMX `systemTask` calls `App_Run()` every 10 ms. It currently maintains the
-safe robot state and command timeout. Motor control tasks will be created only
-after the motor and encoder interfaces are fixed.
+The CubeMX `systemTask` runs at `osPriorityHigh`, calls `App_Run()`, composes the
+runtime services and then updates the safety state every 10 ms. The
+communication and obstacle services each own one `osPriorityAboveNormal` task.
+Motor control tasks will be created only after the motor, encoder and emergency
+stop interfaces are fixed.
 
-Planned execution model:
+Current and planned execution model:
 
-| Execution unit | Trigger | Responsibility |
-| --- | --- | --- |
-| Protection ISR | Hardware fault input | Immediately disable motor output; no RTOS calls |
-| Control task | Dedicated timer notification, 500-1000 Hz | Encoder sampling and wheel control |
-| Communication task | UART DMA HT/TC/idle event | Zero-copy frame decoding and communication error recovery |
-| System task | 10 ms | Safety state, command timeout and watchdog supervision |
-| Telemetry task | 20-100 ms | Low-priority status transmission |
+| Execution unit | Trigger | Priority | Responsibility |
+| --- | --- | --- | --- |
+| Protection ISR | Hardware fault input | Above RTOS-callable IRQs | Immediately disable motor output; no RTOS calls |
+| Control task (planned) | Dedicated timer notification, 500-1000 Hz | Realtime | Encoder sampling and wheel control |
+| System task | 10 ms | High | Safety state, command timeout and future watchdog supervision |
+| Communication task | UART DMA HT/TC/idle event | AboveNormal | Zero-copy frame decoding and communication error recovery |
+| Obstacle task | 10 ms poll; sensors measure every 33-40 ms | AboveNormal | ToF lifecycle, freshness validation, recovery and directional snapshot publication |
+| Telemetry task (planned) | 20-100 ms | BelowNormal | Low-priority status transmission |
 
 Velocity commands must use a latest-value mailbox with a timestamp. They must
 not form a backlog in a FIFO queue. A command older than 250 ms prevents motion
@@ -45,8 +50,17 @@ and raises `ROBOT_FAULT_COMMAND_TIMEOUT`.
 ## State model
 
 `BOOT -> STANDBY -> ACTIVE` is the normal path. Any active fault moves the robot
-to `FAULT`. Enabling requires a fresh command and zero active faults. Clearing
-all faults returns the state to `STANDBY`; it never re-enables motion directly.
+to `FAULT`. Enabling requires a fresh command, zero active faults and zero
+motion-inhibit bits. Clearing all faults returns the state to `STANDBY`; it
+never re-enables motion directly.
+
+Motion inhibits are non-latching conditions such as a front obstacle or a ToF
+sensor becoming unavailable. They can stop an active robot without converting
+an ordinary obstacle into a latched fault. The obstacle service owns its sensor
+fault/inhibit bits and clears them only after all sensors publish valid data.
+Before motor integration, fault ownership must be formalized for the remaining
+fault bits and the only motor-output path must gate every PWM update with
+`RobotState_IsMotionAllowed()`.
 
 ## STM32H7 constraints
 
@@ -59,8 +73,44 @@ all faults returns the state to `STANDBY`; it never re-enables motion directly.
 - HAL time uses TIM6; SysTick is reserved for FreeRTOS.
 - CRC is configured for CRC16-Modbus and owned by the communication task.
   Other tasks must not access the hardware CRC concurrently.
+- I2C1 and I2C2 run at 400 kHz Fast-mode and use a recursive per-bus mutex with
+  finite HAL timeouts. Blocking I2C access is task-context only. VL53L0X uses
+  8-bit register addresses; VL53L1X uses 16-bit register addresses.
 
-## USART1 receive path
+## ToF receive path
+
+The ST PAL/ULD core is kept below model-specific device wrappers. `TofBoard`
+owns the concrete three-sensor topology and `Obstacle` owns policy, health and
+recovery. The current mapping is:
+
+| Direction/model | Bus | Runtime address | XSHUT |
+| --- | --- | --- | --- |
+| Front VL53L1X | I2C2 PF1/PF0 | `0x29` | PC2 |
+| Left VL53L0X | I2C1 PB6/PB7 | `0x30` | PC0 |
+| Right VL53L0X | I2C1 PB6/PB7 | `0x31` | PC1 |
+
+All XSHUT outputs are open-drain, power up low and require an external pull-up
+to the sensor I/O voltage. The two VL53L0X devices are started sequentially from
+default address `0x29` before receiving their runtime addresses. The VL53L1X is
+isolated on I2C2 and remains at `0x29`.
+
+The obstacle task polls readiness every 10 ms. VL53L0X uses a 33 ms timing
+budget; VL53L1X uses Long mode with a 33 ms budget and 40 ms inter-measurement
+period. Each published snapshot includes initialization, validity, blocked and
+unavailable masks plus distance, raw range status, status and measurement time.
+Data older than 150 ms is unavailable. A completed optical-invalid measurement
+is unavailable immediately and cannot reuse the preceding valid distance or
+change the blocked hysteresis state.
+
+Three consecutive bus/API read errors shut down the affected sensor. Recovery
+starts after 500 ms and exponentially backs off to 5 s. A front obstacle uses
+300/400 mm stop/release thresholds and globally inhibits motion. Left/right use
+200/300 mm thresholds and remain directional snapshot information until the
+future velocity gate can suppress only motion toward the blocked side. Any
+sensor being unavailable inhibits all motion and raises the auto-recoverable
+obstacle-sensor fault.
+
+## USART1 receive framework (business protocol frozen)
 
 USART1 uses `HAL_UARTEx_ReceiveToIdle_DMA()` with a 1024-byte circular DMA
 buffer. The DMA buffer is the ring buffer; interrupt callbacks do not copy
@@ -70,15 +120,17 @@ enabled because a full circular-buffer turn cannot be inferred from position 0
 alone.
 
 The communication task retains the consumer cursor at a candidate frame start
-until the full frame is available. CRC is calculated directly over one or two
-ring spans. A valid fragment is exposed as at most two read-only payload spans,
-which remain valid only during the synchronous parser callback. A future image
-sink must copy data if it needs to retain it after the callback returns.
+until the full frame is available. CRC can be calculated directly over one or
+two ring spans, and a synchronous parser callback can consume two read-only
+payload spans without copying. UART overrun or DMA errors trigger task-context
+reception recovery.
 
-The parser consumes noise one byte at a time until `AA 55`, retains partial
-frames across DMA events, parses multiple concatenated frames, rejects declared
-payload lengths above the configured 128-byte limit, and resynchronizes after
-CRC errors. UART overrun or DMA errors trigger task-context reception recovery.
+The checked-in parser still recognizes the withdrawn protocol's `AA 55` header,
+128-byte payload limit and CRC16-Modbus framing so the DMA/ring/stream mechanics
+remain regression-tested. Those fields, CRC choice and completion semantics are
+not an active product protocol and must not be extended. The replacement
+protocol must be reviewed before command dispatch, ACK/NACK, persistence or TX
+state is added.
 
 ## Pending decisions
 
@@ -86,6 +138,12 @@ CRC errors. UART overrun or DMA errors trigger task-context reception recovery.
 - motor driver electrical interface and emergency-stop behavior;
 - encoder type, resolution and timer allocation;
 - IMU model and sample rate;
-- external crystal frequency and acceptable clock tolerance.
-- image-fragment storage sink and ACK/NACK transmit path;
-- final decision on whether `RAM_D2` will remain non-cacheable when D-cache is enabled.
+- physical validation of XSHUT pull-up voltage, I2C rise time and the selected
+  obstacle thresholds under the final sensor mounting;
+- directional velocity limiting policy for left/right obstacle detections;
+- whether ToF GPIO1 data-ready interrupts provide enough benefit over polling;
+- external crystal frequency and acceptable clock tolerance;
+- replacement host protocol. Image-fragment storage and ACK/NACK design remain
+  frozen because the previous protocol document was withdrawn;
+- final decision on whether `RAM_D2` will remain non-cacheable when D-cache is enabled;
+- linker-script cleanup for the existing RWX LOAD segment.

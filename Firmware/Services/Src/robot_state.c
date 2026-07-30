@@ -4,6 +4,7 @@
 
 static _Atomic uint32_t state_value = ROBOT_STATE_BOOT;
 static _Atomic uint32_t active_faults = ROBOT_FAULT_NONE;
+static _Atomic uint32_t motion_inhibits = ROBOT_MOTION_INHIBIT_NONE;
 static _Atomic uint32_t last_command_ms = 0U;
 static _Atomic uint32_t command_timeout_ms = 0U;
 static _Atomic bool command_seen = false;
@@ -31,6 +32,7 @@ bool RobotState_Init(uint32_t timeout_ms)
   }
 
   atomic_store(&active_faults, ROBOT_FAULT_NONE);
+  atomic_store(&motion_inhibits, ROBOT_MOTION_INHIBIT_NONE);
   atomic_store(&last_command_ms, 0U);
   atomic_store(&command_timeout_ms, timeout_ms);
   atomic_store(&command_seen, false);
@@ -62,6 +64,11 @@ bool RobotState_RequestEnable(uint32_t now_ms)
   uint32_t expected_state = ROBOT_STATE_STANDBY;
 
   if (atomic_load(&active_faults) != ROBOT_FAULT_NONE)
+  {
+    return false;
+  }
+
+  if (atomic_load(&motion_inhibits) != ROBOT_MOTION_INHIBIT_NONE)
   {
     return false;
   }
@@ -123,6 +130,24 @@ void RobotState_ClearFaults(RobotFaultMask faults)
   }
 }
 
+void RobotState_SetMotionInhibit(RobotMotionInhibitMask inhibits,
+                                 bool active)
+{
+  if (inhibits == ROBOT_MOTION_INHIBIT_NONE)
+  {
+    return;
+  }
+
+  if (active)
+  {
+    atomic_fetch_or(&motion_inhibits, inhibits);
+  }
+  else
+  {
+    atomic_fetch_and(&motion_inhibits, ~inhibits);
+  }
+}
+
 bool RobotState_IsMotionAllowed(uint32_t now_ms)
 {
   if ((RobotState)atomic_load(&state_value) != ROBOT_STATE_ACTIVE)
@@ -131,6 +156,11 @@ bool RobotState_IsMotionAllowed(uint32_t now_ms)
   }
 
   if (atomic_load(&active_faults) != ROBOT_FAULT_NONE)
+  {
+    return false;
+  }
+
+  if (atomic_load(&motion_inhibits) != ROBOT_MOTION_INHIBIT_NONE)
   {
     return false;
   }
@@ -144,6 +174,7 @@ RobotStateSnapshot RobotState_GetSnapshot(uint32_t now_ms)
 
   snapshot.state = (RobotState)atomic_load(&state_value);
   snapshot.active_faults = atomic_load(&active_faults);
+  snapshot.motion_inhibits = atomic_load(&motion_inhibits);
   snapshot.last_command_ms = atomic_load(&last_command_ms);
   snapshot.command_seen = atomic_load(&command_seen);
   snapshot.motion_allowed = RobotState_IsMotionAllowed(now_ms);

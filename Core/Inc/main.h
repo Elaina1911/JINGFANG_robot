@@ -57,6 +57,12 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define TOF_L0_LEFT_XSHUT_Pin GPIO_PIN_0
+#define TOF_L0_LEFT_XSHUT_GPIO_Port GPIOC
+#define TOF_L0_RIGHT_XSHUT_Pin GPIO_PIN_1
+#define TOF_L0_RIGHT_XSHUT_GPIO_Port GPIOC
+#define TOF_L1_FRONT_XSHUT_Pin GPIO_PIN_2
+#define TOF_L1_FRONT_XSHUT_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
 

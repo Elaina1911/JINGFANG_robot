@@ -1,0 +1,11 @@
+ros-humble-rclpy
+ros-humble-sensor-msgs
+ros-humble-geometry-msgs
+ros-humble-tf2-ros
+ros-humble-robot-state-publisher
+ros-humble-rviz2
+ros-humble-xacro
+python3-serial
+python3-smbus
+python3-smbus2
+i2c-tools

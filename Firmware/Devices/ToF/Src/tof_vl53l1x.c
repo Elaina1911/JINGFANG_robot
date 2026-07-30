@@ -1,0 +1,203 @@
+#include "tof_vl53l1x.h"
+
+#include <string.h>
+
+#include "VL53L1X_api.h"
+#include "cmsis_os2.h"
+#include "platform_i2c.h"
+#include "vl53l1_error_codes.h"
+#include "vl53l1_platform.h"
+
+#define TOF_VL53L1X_BOOT_TIMEOUT_MS 100U
+#define TOF_VL53L1X_BOOT_POLL_MS      2U
+
+static TofStatus TofVl53l1x_MapError(TofVl53l1x *sensor, int8_t error)
+{
+  sensor->last_api_error = error;
+  if (error == VL53L1_ERROR_NONE)
+  {
+    return TOF_STATUS_OK;
+  }
+  if (error == VL53L1_ERROR_TIME_OUT)
+  {
+    return TOF_STATUS_TIMEOUT;
+  }
+  if (error == VL53L1_ERROR_CONTROL_INTERFACE)
+  {
+    return TOF_STATUS_BUS_ERROR;
+  }
+  return TOF_STATUS_API_ERROR;
+}
+
+static void TofVl53l1x_Delay(uint32_t milliseconds)
+{
+  uint32_t ticks = (osKernelGetTickFreq() * milliseconds + 999U) / 1000U;
+  (void)osDelay((ticks == 0U) ? 1U : ticks);
+}
+
+static TofStatus TofVl53l1x_WaitForBoot(TofVl53l1x *sensor)
+{
+  uint32_t start_ms = HAL_GetTick();
+  uint8_t boot_state = 0U;
+  int8_t error;
+
+  do
+  {
+    error = VL53L1X_BootState(sensor->address_8bit, &boot_state);
+    if (error != VL53L1_ERROR_NONE)
+    {
+      return TofVl53l1x_MapError(sensor, error);
+    }
+    if (boot_state != 0U)
+    {
+      return TOF_STATUS_OK;
+    }
+    TofVl53l1x_Delay(TOF_VL53L1X_BOOT_POLL_MS);
+  } while ((uint32_t)(HAL_GetTick() - start_ms) < TOF_VL53L1X_BOOT_TIMEOUT_MS);
+
+  return TofVl53l1x_MapError(sensor, VL53L1_ERROR_TIME_OUT);
+}
+
+TofStatus TofVl53l1x_Init(TofVl53l1x *sensor,
+                          I2C_HandleTypeDef *i2c_handle,
+                          uint8_t address_7bit,
+                          TofVl53l1xDistanceMode distance_mode,
+                          uint16_t timing_budget_ms,
+                          uint32_t inter_measurement_ms)
+{
+  TofStatus status;
+  int8_t error;
+
+  if ((sensor == NULL) ||
+      (i2c_handle == NULL) ||
+      (address_7bit > 0x7FU) ||
+      ((distance_mode != TOF_VL53L1X_DISTANCE_SHORT) &&
+       (distance_mode != TOF_VL53L1X_DISTANCE_LONG)) ||
+      (timing_budget_ms == 0U) ||
+      (inter_measurement_ms <= timing_budget_ms))
+  {
+    return TOF_STATUS_INVALID_ARGUMENT;
+  }
+
+  (void)memset(sensor, 0, sizeof(*sensor));
+  sensor->i2c_handle = i2c_handle;
+  sensor->address_8bit = (uint16_t)address_7bit << 1U;
+
+  if (!PlatformI2c_IsDeviceReady(i2c_handle, sensor->address_8bit, 50U))
+  {
+    return TOF_STATUS_NOT_PRESENT;
+  }
+
+  error = VL53L1X_PlatformBindI2C(i2c_handle);
+  if (error != VL53L1_ERROR_NONE)
+  {
+    return TofVl53l1x_MapError(sensor, error);
+  }
+
+  status = TofVl53l1x_WaitForBoot(sensor);
+  if (status != TOF_STATUS_OK)
+  {
+    return status;
+  }
+
+  error = VL53L1X_SensorInit(sensor->address_8bit);
+  if (error == VL53L1_ERROR_NONE)
+  {
+    error = VL53L1X_SetDistanceMode(sensor->address_8bit,
+                                    (uint16_t)distance_mode);
+  }
+  if (error == VL53L1_ERROR_NONE)
+  {
+    error = VL53L1X_SetTimingBudgetInMs(sensor->address_8bit,
+                                        timing_budget_ms);
+  }
+  if (error == VL53L1_ERROR_NONE)
+  {
+    error = VL53L1X_SetInterMeasurementInMs(sensor->address_8bit,
+                                             inter_measurement_ms);
+  }
+  if (error == VL53L1_ERROR_NONE)
+  {
+    error = VL53L1X_StartRanging(sensor->address_8bit);
+  }
+  if (error != VL53L1_ERROR_NONE)
+  {
+    return TofVl53l1x_MapError(sensor, error);
+  }
+
+  sensor->initialized = true;
+  sensor->ranging = true;
+  return TofVl53l1x_MapError(sensor, VL53L1_ERROR_NONE);
+}
+
+TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
+{
+  uint16_t distance_mm;
+  uint8_t range_status;
+  uint8_t data_ready;
+  int8_t error;
+
+  if ((sensor == NULL) || (sample == NULL))
+  {
+    return TOF_STATUS_INVALID_ARGUMENT;
+  }
+  if (!sensor->initialized || !sensor->ranging)
+  {
+    return TOF_STATUS_NOT_INITIALIZED;
+  }
+
+  (void)memset(sample, 0, sizeof(*sample));
+  error = VL53L1X_CheckForDataReady(sensor->address_8bit, &data_ready);
+  if (error != VL53L1_ERROR_NONE)
+  {
+    return TofVl53l1x_MapError(sensor, error);
+  }
+  if (data_ready == 0U)
+  {
+    return TOF_STATUS_NOT_READY;
+  }
+
+  error = VL53L1X_GetDistance(sensor->address_8bit, &distance_mm);
+  if (error == VL53L1_ERROR_NONE)
+  {
+    error = VL53L1X_GetRangeStatus(sensor->address_8bit, &range_status);
+  }
+  if (error == VL53L1_ERROR_NONE)
+  {
+    error = VL53L1X_ClearInterrupt(sensor->address_8bit);
+  }
+  if (error != VL53L1_ERROR_NONE)
+  {
+    return TofVl53l1x_MapError(sensor, error);
+  }
+
+  sample->distance_mm = distance_mm;
+  sample->range_status = range_status;
+  sample->valid = range_status == 0U;
+  return TofVl53l1x_MapError(sensor, VL53L1_ERROR_NONE);
+}
+
+TofStatus TofVl53l1x_Stop(TofVl53l1x *sensor)
+{
+  int8_t error;
+
+  if (sensor == NULL)
+  {
+    return TOF_STATUS_INVALID_ARGUMENT;
+  }
+  if (!sensor->initialized)
+  {
+    return TOF_STATUS_NOT_INITIALIZED;
+  }
+  if (!sensor->ranging)
+  {
+    return TOF_STATUS_OK;
+  }
+
+  error = VL53L1X_StopRanging(sensor->address_8bit);
+  if (error == VL53L1_ERROR_NONE)
+  {
+    sensor->ranging = false;
+  }
+  return TofVl53l1x_MapError(sensor, error);
+}
