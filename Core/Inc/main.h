@@ -63,6 +63,14 @@ void Error_Handler(void);
 #define TOF_L0_RIGHT_XSHUT_GPIO_Port GPIOC
 #define TOF_L1_FRONT_XSHUT_Pin GPIO_PIN_2
 #define TOF_L1_FRONT_XSHUT_GPIO_Port GPIOC
+#define DRV2_BI_Pin GPIO_PIN_2
+#define DRV2_BI_GPIO_Port GPIOA
+#define DRV2_FI_Pin GPIO_PIN_3
+#define DRV2_FI_GPIO_Port GPIOA
+#define DRV1_BI_Pin GPIO_PIN_6
+#define DRV1_BI_GPIO_Port GPIOA
+#define DRV1_FI_Pin GPIO_PIN_7
+#define DRV1_FI_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
 

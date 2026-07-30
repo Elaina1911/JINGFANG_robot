@@ -65,3 +65,27 @@ target_include_directories(obstacle_policy_test PRIVATE
 )
 
 add_test(NAME obstacle_policy_test COMMAND obstacle_policy_test)
+
+add_executable(rz7889_test
+    rz7889_test.c
+    ../Firmware/Devices/Motor/Src/rz7889.c
+)
+
+target_include_directories(rz7889_test PRIVATE
+    ../Firmware/Devices/Motor/Inc
+)
+
+add_test(NAME rz7889_test COMMAND rz7889_test)
+
+add_executable(motor_output_test
+    motor_output_test.c
+    ../Firmware/Control/Src/motor_output.c
+)
+
+target_include_directories(motor_output_test PRIVATE
+    ../Firmware/Control/Inc
+    ../Firmware/Devices/Motor/Inc
+    ../Firmware/Services/Inc
+)
+
+add_test(NAME motor_output_test COMMAND motor_output_test)

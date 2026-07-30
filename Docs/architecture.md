@@ -12,9 +12,10 @@ the application state machine owns the final permission to move.
   logic must not be added outside CubeMX user-code regions.
 - `Firmware/Platform/`: MCU/RTOS adaptation such as time, panic handling,
   watchdog and memory placement.
-- `Firmware/Devices/`: future motor, encoder, IMU and power-device drivers.
-  VL53L0X/VL53L1X ST API cores and their board-independent ToF wrappers live
-  here; obstacle decisions do not belong in the vendor drivers.
+- `Firmware/Devices/`: motor, future encoder, IMU and power-device drivers.
+  The HAL-independent RZ7889 core and concrete two-wheel timer binding live
+  here. VL53L0X/VL53L1X ST API cores and their board-independent ToF wrappers
+  also live here; obstacle decisions do not belong in the vendor drivers.
 - `Firmware/Protocol/`: byte-level framing, encoding, decoding, compatibility
   and protocol error mapping. It may use platform transport and CRC services,
   but does not own robot behavior.
@@ -27,7 +28,8 @@ the application state machine owns the final permission to move.
 ## Runtime model
 
 The CubeMX `systemTask` runs at `osPriorityHigh`, calls `App_Run()`, composes the
-runtime services and then updates the safety state every 10 ms. The
+runtime services and then updates the safety state and enforces zero motor
+output when motion is not allowed every 10 ms. The
 communication and obstacle services each own one `osPriorityAboveNormal` task.
 Motor control tasks will be created only after the motor, encoder and emergency
 stop interfaces are fixed.
@@ -58,9 +60,35 @@ Motion inhibits are non-latching conditions such as a front obstacle or a ToF
 sensor becoming unavailable. They can stop an active robot without converting
 an ordinary obstacle into a latched fault. The obstacle service owns its sensor
 fault/inhibit bits and clears them only after all sensors publish valid data.
-Before motor integration, fault ownership must be formalized for the remaining
-fault bits and the only motor-output path must gate every PWM update with
+Fault ownership must still be formalized for the remaining fault bits. The
+current motor-output path gates every non-zero PWM update with
 `RobotState_IsMotionAllowed()`.
+
+## Motor output path
+
+The current chassis baseline uses two RZ7889 bridges. DRV1 is assigned to the
+left wheel and DRV2 to the right wheel until the harness is checked on the
+bench. CubeMX owns the pin mux and 20 kHz PWM configuration:
+
+| Wheel/driver | FI input | BI input | Timer |
+| --- | --- | --- | --- |
+| Left / DRV1 | PA7 | PA6 | TIM3 CH2 / CH1 |
+| Right / DRV2 | PA3 | PA2 | TIM2 CH4 / CH3 |
+
+The RZ7889 device core converts a signed normalized duty command into FI/BI
+according to the vendor truth table and has no HAL dependency. `motor_board.c`
+is the only concrete timer/channel mapping. `MotorOutput` is the only intended
+non-zero PWM gateway and checks `RobotState_IsMotionAllowed()` both before and
+after a write. A board write failure coasts both motors and raises
+`ROBOT_FAULT_HARDWARE`.
+
+FI=BI=0 (bridge outputs open) is the boot, standby, fault and inhibit default.
+FI=BI=1 braking is available explicitly but is not used automatically until
+mechanical stopping distance, current and drivetrain shock are measured. No
+valid command path currently calls non-zero output, so timer startup alone
+cannot move the robot. The 10 ms system-task enforcement is an interim safety
+backstop; a later 500-1000 Hz control task and an MCU-independent emergency
+stop path are still required.
 
 ## STM32H7 constraints
 
@@ -134,8 +162,9 @@ state is added.
 
 ## Pending decisions
 
-- chassis type and wheel count;
-- motor driver electrical interface and emergency-stop behavior;
+- physical DRV1/DRV2 left-right assignment and per-wheel direction inversion;
+- measured RZ7889 start duty, zero-speed coast/brake policy and an
+  MCU-independent emergency-stop implementation;
 - encoder type, resolution and timer allocation;
 - IMU model and sample rate;
 - physical validation of XSHUT pull-up voltage, I2C rise time and the selected

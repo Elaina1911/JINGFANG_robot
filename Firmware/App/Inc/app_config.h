@@ -1,6 +1,8 @@
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
 
+#include <stdbool.h>
+
 #define APP_SYSTEM_PERIOD_MS       10U
 #define APP_COMMAND_TIMEOUT_MS    250U
 #define APP_PROTOCOL_MAX_FRAGMENT_SIZE 128U
@@ -12,5 +14,9 @@
 #define APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM 400U
 #define APP_OBSTACLE_SIDE_STOP_DISTANCE_MM 200U
 #define APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM 300U
+
+/* Confirm both signs during the first wheel-off-ground board test. */
+#define APP_MOTOR_LEFT_DIRECTION_INVERTED false
+#define APP_MOTOR_RIGHT_DIRECTION_INVERTED false
 
 #endif /* APP_CONFIG_H */

@@ -3,6 +3,7 @@
 #include "app_config.h"
 #include "cmsis_os2.h"
 #include "communication.h"
+#include "motor_output.h"
 #include "obstacle.h"
 #include "platform.h"
 #include "robot_state.h"
@@ -26,6 +27,7 @@ void App_Run(void *argument)
     }
   };
   uint32_t next_wakeup;
+  uint32_t now_ms;
   uint32_t period_ticks;
 
   (void)argument;
@@ -33,6 +35,12 @@ void App_Run(void *argument)
   Platform_Init();
   if (!RobotState_Init(APP_COMMAND_TIMEOUT_MS))
   {
+    Platform_Panic();
+  }
+  if (!MotorOutput_Init(APP_MOTOR_LEFT_DIRECTION_INVERTED,
+                        APP_MOTOR_RIGHT_DIRECTION_INVERTED))
+  {
+    RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);
     Platform_Panic();
   }
   if (!Communication_Start(APP_PROTOCOL_MAX_FRAGMENT_SIZE))
@@ -51,7 +59,9 @@ void App_Run(void *argument)
 
   for (;;)
   {
-    RobotState_Update(Platform_TimeMilliseconds());
+    now_ms = Platform_TimeMilliseconds();
+    RobotState_Update(now_ms);
+    MotorOutput_EnforceSafety(now_ms);
 
     next_wakeup += period_ticks;
     if (osDelayUntil(next_wakeup) != osOK)
