@@ -25,7 +25,7 @@ set(CMAKE_PROJECT_NAME JINGFANG_robot)
 include("cmake/gcc-arm-none-eabi.cmake")
 
 # Enable compile command to ease indexing with e.g. clangd
-set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
+set(CMAKE_EXPORT_COM_COMMANDS TRUE)
 
 # Core project settings
 project(${CMAKE_PROJECT_NAME} LANGUAGES C ASM)
@@ -48,6 +48,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Platform/Src/platform.c
     Firmware/Platform/Src/platform_crc.c
     Firmware/Platform/Src/platform_i2c.c
+    Firmware/Platform/Src/platform_motor.c
     Firmware/Platform/Src/dma_ring_cursor.c
     Firmware/Platform/Src/platform_uart_rx.c
     Firmware/Protocol/Src/protocol_crc.c
@@ -56,6 +57,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Services/Src/robot_state.c
     Firmware/Services/Src/obstacle.c
     Firmware/Services/Src/obstacle_policy.c
+    Firmware/Services/Src/motor_output.c
+    Firmware/Devices/Motor/Src/rz7889.c
     Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api.c
     Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api_calibration.c
     Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api_core.c
@@ -76,6 +79,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Platform/Inc
     Firmware/Protocol/Inc
     Firmware/Services/Inc
+    Firmware/Devices/Motor/Inc
     Firmware/Devices/ToF/Inc
     Firmware/Devices/ToF/VL53L0X/core/inc
     Firmware/Devices/ToF/VL53L0X/platform/inc
