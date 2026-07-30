@@ -54,6 +54,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Protocol/Src/protocol_stream.c
     Firmware/Services/Src/communication.c
     Firmware/Services/Src/encoder.c
+    Firmware/Services/Src/magnetic_encoder.c
     Firmware/Services/Src/robot_state.c
     Firmware/Services/Src/obstacle.c
     Firmware/Services/Src/obstacle_policy.c
@@ -65,6 +66,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Devices/Motor/Src/motor_board.c
     Firmware/Devices/Encoder/Src/quadrature_decoder.c
     Firmware/Devices/Encoder/Src/encoder_board.c
+    Firmware/Devices/MT6701/Src/mt6701.c
+    Firmware/Devices/MT6701/Src/mt6701_board.c
     Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api.c
     Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api_calibration.c
     Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api_core.c
@@ -88,6 +91,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Control/Inc
     Firmware/Devices/Motor/Inc
     Firmware/Devices/Encoder/Inc
+    Firmware/Devices/MT6701/Inc
     Firmware/Devices/ToF/Inc
     Firmware/Devices/ToF/VL53L0X/core/inc
     Firmware/Devices/ToF/VL53L0X/platform/inc

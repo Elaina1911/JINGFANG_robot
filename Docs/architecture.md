@@ -12,11 +12,13 @@ the application state machine owns the final permission to move.
   logic must not be added outside CubeMX user-code regions.
 - `Firmware/Platform/`: MCU/RTOS adaptation such as time, panic handling,
   watchdog and memory placement.
-- `Firmware/Devices/`: motor, AB Hall encoder, future MT6701, IMU and
+- `Firmware/Devices/`: motor, AB Hall encoder, MT6701, IMU and
   power-device drivers. The HAL-independent RZ7889 and quadrature decoder cores
-  plus concrete two-wheel timer/GPIO bindings live here. VL53L0X/VL53L1X ST API
-  cores and their board-independent ToF wrappers also live here; obstacle
-  decisions do not belong in the vendor drivers.
+  plus concrete two-wheel timer/GPIO bindings live here. The MT6701 SSI parser
+  and angle tracker stay HAL-independent, while its SPI1/SPI4 board binding is
+  isolated in the device layer. VL53L0X/VL53L1X ST API cores and their
+  board-independent ToF wrappers also live here; obstacle decisions do not
+  belong in the vendor drivers.
 - `Firmware/Protocol/`: byte-level framing, encoding, decoding, compatibility
   and protocol error mapping. It may use platform transport and CRC services,
   but does not own robot behavior.
@@ -127,6 +129,32 @@ The control layer uses `WheelSpeedFeedbackSnapshot`, `IncrementalPid` and
 about freshness and the requested setpoint; it does not care whether the speed
 came from AB Hall or MT6701.
 
+## MT6701 magnetic encoder path
+
+The current schematic exposes two SPI connectors for two MT6701 SSI sensors:
+
+| Wheel | Bus | SCK | DO/MISO | CSN | MOSI |
+| --- | --- | --- | --- | --- | --- |
+| Left | SPI4 | PE2 | PE5 | PF5 | PE6 |
+| Right | SPI1 | PB3 | PG9 | PE4 | PD7 |
+
+MT6701 SSI uses `CSN`, `CLK` and `DO`; MOSI is configured only because the STM32
+HAL full-duplex read sends dummy bytes to generate the clock. Both buses use
+manual CS, CPOL=0 and CPHA=2EDGE so data is sampled on the falling edge after
+the sensor changes DO on the rising edge. The configured prescaler is 128,
+which keeps transfers conservative versus the datasheet's minimum 64 ns clock
+period.
+
+`mt6701.c` parses the 24-bit frame as 14-bit absolute angle, 4-bit status and
+6-bit CRC. It validates CRC6 (`x^6 + x + 1`), rejects magnetic field too
+strong/weak and overspeed samples from feedback, unwraps the absolute angle
+across zero and reports position count plus milli-rpm. `mt6701_board.c` owns
+the two concrete SPI/CS bindings. `MagneticEncoder` is an optional service
+adapter that can publish the same `WheelSpeedFeedbackSnapshot` used by the
+wheel-speed controller. It is not started by the app yet; AB Hall remains the
+active feedback source until bench tests decide whether MT6701 is primary,
+redundant diagnostic feedback or a future replacement.
+
 ## STM32H7 constraints
 
 - DMA1/2 cannot access DTCM. The USART1 RX DMA ring is explicitly placed in the
@@ -206,8 +234,8 @@ state is added.
   MCU-independent emergency-stop implementation;
 - physical encoder count validation, left/right sign inversion and whether the
   drive-board 12 PPR note or user-provided 13 pole pairs matches the real motor;
-- MT6701 SPI magnetic encoder topology and whether it is a diagnostic source,
-  commutation source or future replacement for AB Hall feedback;
+- MT6701 bench validation and whether it is a diagnostic source, commutation
+  source or future replacement for AB Hall feedback;
 - IMU model and sample rate;
 - physical validation of XSHUT pull-up voltage, I2C rise time and the selected
   obstacle thresholds under the final sensor mounting;

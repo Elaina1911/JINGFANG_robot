@@ -122,6 +122,17 @@ target_include_directories(wheel_speed_estimator_test PRIVATE
 
 add_test(NAME wheel_speed_estimator_test COMMAND wheel_speed_estimator_test)
 
+add_executable(mt6701_test
+    mt6701_test.c
+    ../Firmware/Devices/MT6701/Src/mt6701.c
+)
+
+target_include_directories(mt6701_test PRIVATE
+    ../Firmware/Devices/MT6701/Inc
+)
+
+add_test(NAME mt6701_test COMMAND mt6701_test)
+
 add_executable(motor_output_test
     motor_output_test.c
     ../Firmware/Control/Src/motor_output.c

@@ -1,6 +1,6 @@
 # JINGFANG 轮式机器人固件推进记录
 
-最后更新：2026-07-30
+最后更新：2026-07-31
 
 ## 使用方式
 
@@ -25,6 +25,9 @@
 - 两路 AB 霍尔：DRV1 `A=PC5/B=PC4` 暂定左轮，DRV2 `A=PA5/B=PA4`
   暂定右轮；TIM7 20 kHz GPIO 采样，按用户给定 13 极对、x4 解码，即
   52 count/rev。
+- 两路 MT6701：左轮暂定 SPI4 `SCK=PE2/DO=PE5/CSN=PF5`，右轮暂定
+  SPI1 `SCK=PB3/DO=PG9/CSN=PE4`；SSI 24 bit 读角度，驱动和服务适配已
+  编译进入固件，但应用默认仍使用 AB 霍尔反馈。
 
 ## 已完成
 
@@ -45,6 +48,7 @@
 | 2026-07-25 | 修复光学无效帧复用上一有效时间戳/距离的问题；系统任务提升为 High | 边界测试、CubeMX 再生成、干净编译 |
 | 2026-07-30 | 按原理图接入两路 RZ7889，配置 TIM2/TIM3 四路 20 kHz PWM，增加解耦驱动、板级绑定与唯一安全输出闸门 | RZ7889/安全闸门测试、7 项主机测试、CubeMX 再生成、目标编译 |
 | 2026-07-30 | 接入两路 AB 霍尔测速，配置 PA4/PA5/PC4/PC5 上拉输入和 TIM7 20 kHz 采样，增加四状态解码、无 RTOS ISR、速度估计与 10 ms 快照服务 | 11 项主机测试、目标编译 |
+| 2026-07-31 | 补 MT6701 SSI 磁编码器驱动核心、两路 SPI1/SPI4 板级绑定和磁编码服务适配；完成 CRC6、帧解析、解圈和 speed 估算主机测试 | 12 项主机测试、目标编译 |
 
 ## 暂停项：串口图片协议
 
@@ -97,6 +101,23 @@
 - 功率板图上出现过 12 PPR 字样，和用户给定 13 极对冲突；当前实现按 13，
   但实板必须用一圈机械转动验证 52 count/rev 是否正确。
 
+## 已完成待实板：两路 MT6701 磁编码基线
+
+- 当前按主控原理图的两路 SPI 外接座接入：左轮暂定 SPI4，
+  `SCK=PE2`、`DO/MISO=PE5`、`CSN=PF5`；右轮暂定 SPI1，
+  `SCK=PB3`、`DO/MISO=PG9`、`CSN=PE4`。
+- MT6701 SSI 只需要 `CSN/CLK/DO` 三根线；`PE6/PD7` 作为 MOSI 配置，
+  仅用于 STM32 HAL 全双工 dummy transmit 产生时钟，传感器侧可不接。
+- SPI 使用 CPOL=0、CPHA=2EDGE：MT6701 在上升沿改变 DO，MCU 在下降沿
+  采样。两路均使用手动 CS 和 3 字节阻塞短帧读取，暂不上 DMA。
+- `mt6701` core 不依赖 HAL，负责 24 bit 帧解析、CRC6 校验、磁场/按压/
+  超速状态解析、14 bit 绝对角度跨零解圈和 milli-rpm 估算。
+- CRC 失败、磁场过强/过弱或超速样本会记录诊断计数，但不会作为有效轮速
+  反馈发布。
+- `MagneticEncoder` service 已能转换成 `WheelSpeedFeedbackSnapshot`，
+  与增量 PID 轮速控制器兼容；应用启动链路暂未启用它，避免未接传感器时
+  影响当前 AB 霍尔基线。
+
 ## 已完成待实板：ToF 避障服务
 
 - 已导入 ST VL53L0X PAL 1.0.2（STSW-IMG005 API 系列）和 VL53L1X ULD
@@ -140,8 +161,8 @@
 | CubeMX CRC16-Modbus 后端及再生成 | 完成 | 当前后端参数正确；新协议仍需重新确认 CRC 规格 |
 | CRC 标准检查值 `0x4B37` | 完成 | 主机测试 + MCU 每次启动自检，仅验证后端 |
 | 旧帧解析器回归向量 | 完成 | 只覆盖流处理机制，不作为有效协议验收 |
-| 主机单元测试 | 完成 | 11/11 通过，新增 RZ7889 真值表/输入边界、MotorOutput 禁止/竞态/写失败、AB 解码、增量 PID 和磁编码兼容控制器 |
-| STM32H723 Debug 目标干净编译 | 完成 | Flash 111,012 B，DTCM 40,504 B，RAM_D2 1 KB |
+| 主机单元测试 | 完成 | 12/12 通过，新增 RZ7889 真值表/输入边界、MotorOutput 禁止/竞态/写失败、AB 解码、增量 PID、磁编码兼容控制器和 MT6701 core |
+| STM32H723 Debug 目标干净编译 | 完成 | Flash 116,456 B，DTCM 41,088 B，RAM_D2 1 KB |
 | USART1 RX DMA 模式 | 完成 | `DMA_CIRCULAR` + ReceiveToIdle + HT/TC/IDLE |
 | 实板 CRC 与串口联调 | 未开始 | 需要硬件连接 |
 | VL53L0X/VL53L1X API、板级管理与避障服务编译 | 完成 | 驱动、板级生命周期和任务均已进入最终 ELF |
@@ -152,6 +173,7 @@
 | TIM7 20 kHz AB 采样目标编译 | 完成 | PA4/PA5/PC4/PC5 GPIO 上拉输入，TIM7 IRQ priority 5 |
 | AB 霍尔实板脉冲、方向和 PPR 验证 | 未开始 | 需要架空轮子/手转一圈，核对 52 count/rev 与左右符号 |
 | WheelSpeedController / IncrementalPid 主机测试 | 完成 | 增量式 PID、磁编码源兼容、stale / missing feedback |
+| MT6701 SSI core 主机测试 | 完成 | CRC6、帧解析、CRC 错误、跨零解圈、方向反转、状态异常和传输失败 |
 
 ## 遗留风险
 
@@ -201,8 +223,8 @@
 8. 手转或低速驱动每个轮子，读取 encoder 快照：确认 A/B 状态变化、每圈
    count 是否为 52、左右方向符号是否和电机正方向一致，必要时只改
    `APP_ENCODER_*_DIRECTION_INVERTED`。
-9. MT6701 三线 SPI 磁编码器仍待单独接入；先确定它是诊断冗余、绝对角度源，
-   还是未来替代 AB 霍尔的主反馈。
+9. MT6701 三线 SPI 磁编码器驱动核心和两路板级绑定已完成；先做实板联调，
+   再确定它是诊断冗余、绝对角度源，还是未来替代 AB 霍尔的主反馈。
 10. 编码器实板验证通过后，建立 500-1000 Hz 控制任务、latest-value
    速度邮箱、斜率限制和轮速闭环；现有 `MotorOutput` 继续作为唯一输出闸门。
 11. 增加 IWDG、任务心跳、栈高水位与控制周期超时监测；随后处理 D-cache 和
