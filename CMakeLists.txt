@@ -25,7 +25,7 @@ set(CMAKE_PROJECT_NAME JINGFANG_robot)
 include("cmake/gcc-arm-none-eabi.cmake")
 
 # Enable compile command to ease indexing with e.g. clangd
-set(CMAKE_EXPORT_COM_COMMANDS TRUE)
+set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 
 # Core project settings
 project(${CMAKE_PROJECT_NAME} LANGUAGES C ASM)
