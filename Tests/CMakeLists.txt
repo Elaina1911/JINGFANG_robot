@@ -65,3 +65,41 @@ target_include_directories(obstacle_policy_test PRIVATE
 )
 
 add_test(NAME obstacle_policy_test COMMAND obstacle_policy_test)
+
+add_executable(rz7889_test
+    rz7889_test.c
+    ../Firmware/Devices/Motor/Src/rz7889.c
+)
+
+target_include_directories(rz7889_test PRIVATE
+    ../Firmware/Devices/Motor/Inc
+)
+
+add_test(NAME rz7889_test COMMAND rz7889_test)
+
+add_executable(motor_output_test
+    motor_output_test.c
+    ../Firmware/Devices/Motor/Src/rz7889.c
+    ../Firmware/Services/Src/motor_output.c
+)
+
+target_include_directories(motor_output_test PRIVATE
+    ../Firmware/Devices/Motor/Inc
+    ../Firmware/Platform/Inc
+    ../Firmware/Services/Inc
+)
+
+add_test(NAME motor_output_test COMMAND motor_output_test)
+
+add_executable(platform_motor_test
+    platform_motor_test.c
+    platform_motor_hal_stub.c
+    ../Firmware/Platform/Src/platform_motor.c
+)
+
+target_include_directories(platform_motor_test PRIVATE
+    support
+    ../Firmware/Platform/Inc
+)
+
+add_test(NAME platform_motor_test COMMAND platform_motor_test)
