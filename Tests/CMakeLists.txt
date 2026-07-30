@@ -77,6 +77,51 @@ target_include_directories(rz7889_test PRIVATE
 
 add_test(NAME rz7889_test COMMAND rz7889_test)
 
+add_executable(quadrature_decoder_test
+    quadrature_decoder_test.c
+    ../Firmware/Devices/Encoder/Src/quadrature_decoder.c
+)
+
+target_include_directories(quadrature_decoder_test PRIVATE
+    ../Firmware/Devices/Encoder/Inc
+)
+
+add_test(NAME quadrature_decoder_test COMMAND quadrature_decoder_test)
+
+add_executable(incremental_pid_test
+    incremental_pid_test.c
+    ../Firmware/Control/Src/incremental_pid.c
+)
+
+target_include_directories(incremental_pid_test PRIVATE
+    ../Firmware/Control/Inc
+)
+
+add_test(NAME incremental_pid_test COMMAND incremental_pid_test)
+
+add_executable(wheel_speed_controller_test
+    wheel_speed_controller_test.c
+    ../Firmware/Control/Src/incremental_pid.c
+    ../Firmware/Control/Src/wheel_speed_controller.c
+)
+
+target_include_directories(wheel_speed_controller_test PRIVATE
+    ../Firmware/Control/Inc
+)
+
+add_test(NAME wheel_speed_controller_test COMMAND wheel_speed_controller_test)
+
+add_executable(wheel_speed_estimator_test
+    wheel_speed_estimator_test.c
+    ../Firmware/Control/Src/wheel_speed_estimator.c
+)
+
+target_include_directories(wheel_speed_estimator_test PRIVATE
+    ../Firmware/Control/Inc
+)
+
+add_test(NAME wheel_speed_estimator_test COMMAND wheel_speed_estimator_test)
+
 add_executable(motor_output_test
     motor_output_test.c
     ../Firmware/Control/Src/motor_output.c

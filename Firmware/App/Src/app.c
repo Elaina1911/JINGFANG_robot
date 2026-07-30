@@ -3,6 +3,7 @@
 #include "app_config.h"
 #include "cmsis_os2.h"
 #include "communication.h"
+#include "encoder.h"
 #include "motor_output.h"
 #include "obstacle.h"
 #include "platform.h"
@@ -26,6 +27,13 @@ void App_Run(void *argument)
       APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM
     }
   };
+  static const EncoderConfig encoder_config = {
+    .counts_per_revolution = APP_ENCODER_COUNTS_PER_REVOLUTION,
+    .stop_timeout_ms = APP_ENCODER_STOP_TIMEOUT_MS,
+    .window_min_counts = APP_ENCODER_SPEED_WINDOW_MIN_COUNTS,
+    .left_direction_inverted = APP_ENCODER_LEFT_DIRECTION_INVERTED,
+    .right_direction_inverted = APP_ENCODER_RIGHT_DIRECTION_INVERTED
+  };
   uint32_t next_wakeup;
   uint32_t now_ms;
   uint32_t period_ticks;
@@ -39,6 +47,11 @@ void App_Run(void *argument)
   }
   if (!MotorOutput_Init(APP_MOTOR_LEFT_DIRECTION_INVERTED,
                         APP_MOTOR_RIGHT_DIRECTION_INVERTED))
+  {
+    RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);
+    Platform_Panic();
+  }
+  if (!Encoder_Start(&encoder_config))
   {
     RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);
     Platform_Panic();
@@ -61,6 +74,7 @@ void App_Run(void *argument)
   {
     now_ms = Platform_TimeMilliseconds();
     RobotState_Update(now_ms);
+    Encoder_Update(now_ms);
     MotorOutput_EnforceSafety(now_ms);
 
     next_wakeup += period_ticks;

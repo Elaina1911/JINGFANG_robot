@@ -1,5 +1,6 @@
 # CMake / Ninja build trees
 /build/
+/build-host/
 /cmake-build-*/
 /CMakeFiles/
 /CMakeCache.txt

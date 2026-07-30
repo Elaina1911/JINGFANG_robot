@@ -67,6 +67,14 @@ void Error_Handler(void);
 #define DRV2_BI_GPIO_Port GPIOA
 #define DRV2_FI_Pin GPIO_PIN_3
 #define DRV2_FI_GPIO_Port GPIOA
+#define DRV2_B_Pin GPIO_PIN_4
+#define DRV2_B_GPIO_Port GPIOA
+#define DRV2_A_Pin GPIO_PIN_5
+#define DRV2_A_GPIO_Port GPIOA
+#define DRV1_B_Pin GPIO_PIN_4
+#define DRV1_B_GPIO_Port GPIOC
+#define DRV1_A_Pin GPIO_PIN_5
+#define DRV1_A_GPIO_Port GPIOC
 #define DRV1_BI_Pin GPIO_PIN_6
 #define DRV1_BI_GPIO_Port GPIOA
 #define DRV1_FI_Pin GPIO_PIN_7

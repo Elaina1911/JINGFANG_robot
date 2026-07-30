@@ -12,17 +12,19 @@ the application state machine owns the final permission to move.
   logic must not be added outside CubeMX user-code regions.
 - `Firmware/Platform/`: MCU/RTOS adaptation such as time, panic handling,
   watchdog and memory placement.
-- `Firmware/Devices/`: motor, future encoder, IMU and power-device drivers.
-  The HAL-independent RZ7889 core and concrete two-wheel timer binding live
-  here. VL53L0X/VL53L1X ST API cores and their board-independent ToF wrappers
-  also live here; obstacle decisions do not belong in the vendor drivers.
+- `Firmware/Devices/`: motor, AB Hall encoder, future MT6701, IMU and
+  power-device drivers. The HAL-independent RZ7889 and quadrature decoder cores
+  plus concrete two-wheel timer/GPIO bindings live here. VL53L0X/VL53L1X ST API
+  cores and their board-independent ToF wrappers also live here; obstacle
+  decisions do not belong in the vendor drivers.
 - `Firmware/Protocol/`: byte-level framing, encoding, decoding, compatibility
   and protocol error mapping. It may use platform transport and CRC services,
   but does not own robot behavior.
 - `Firmware/Services/`: communication, parameters, telemetry and robot safety
   state.
-- `Firmware/Control/`: future kinematics, odometry and closed-loop control. This
-  layer should remain independent of HAL and FreeRTOS.
+- `Firmware/Control/`: incremental PID, wheel-speed controller, kinematics,
+  odometry and closed-loop control. This layer should remain independent of HAL
+  and FreeRTOS.
 - `Firmware/App/`: startup and task composition only.
 
 ## Runtime model
@@ -31,15 +33,16 @@ The CubeMX `systemTask` runs at `osPriorityHigh`, calls `App_Run()`, composes th
 runtime services and then updates the safety state and enforces zero motor
 output when motion is not allowed every 10 ms. The
 communication and obstacle services each own one `osPriorityAboveNormal` task.
-Motor control tasks will be created only after the motor, encoder and emergency
-stop interfaces are fixed.
+Motor control tasks will be created only after the velocity-command path, the
+wheel-controller wiring and the emergency-stop interfaces are fixed.
 
 Current and planned execution model:
 
 | Execution unit | Trigger | Priority | Responsibility |
 | --- | --- | --- | --- |
 | Protection ISR | Hardware fault input | Above RTOS-callable IRQs | Immediately disable motor output; no RTOS calls |
-| Control task (planned) | Dedicated timer notification, 500-1000 Hz | Realtime | Encoder sampling and wheel control |
+| Encoder sample ISR | TIM7 update, 20 kHz | 5 | Sample left/right AB GPIOs and update signed counts; no RTOS calls |
+| Control task (planned) | Dedicated timer notification, 500-1000 Hz | Realtime | Incremental PID wheel speed control and odometry |
 | System task | 10 ms | High | Safety state, command timeout and future watchdog supervision |
 | Communication task | UART DMA HT/TC/idle event | AboveNormal | Zero-copy frame decoding and communication error recovery |
 | Obstacle task | 10 ms poll; sensors measure every 33-40 ms | AboveNormal | ToF lifecycle, freshness validation, recovery and directional snapshot publication |
@@ -90,6 +93,40 @@ cannot move the robot. The 10 ms system-task enforcement is an interim safety
 backstop; a later 500-1000 Hz control task and an MCU-independent emergency
 stop path are still required.
 
+## AB Hall encoder path
+
+Two wheel Hall channels are wired as quadrature inputs:
+
+| Wheel/driver | Phase A | Phase B | Decode |
+| --- | --- | --- | --- |
+| Left / DRV1 | PC5 | PC4 | TIM7-sampled GPIO |
+| Right / DRV2 | PA5 | PA4 | TIM7-sampled GPIO |
+
+Hardware timer encoder mode is not assumed for this pinout, and EXTI is avoided
+because PA4 conflicts with PC4 on EXTI4 and PA5 conflicts with PC5 on EXTI5.
+TIM7 samples all four pins at 20 kHz using a 275 MHz timer clock, prescaler 274
+and period 49. The ISR reads GPIO `IDR` directly, updates two four-state
+quadrature decoders, records signed edge deltas and edge periods, and never
+calls RTOS APIs.
+
+The decoder core is HAL-independent and tracks signed count plus invalid
+double-transition count for missed edges, bounce or wiring faults. The encoder
+service publishes a 10 ms snapshot with raw count, rpm in milli-rpm, last edge
+time, last edge period, phase state and invalid-transition counters.
+It also exports a source-agnostic wheel-speed snapshot so the control layer can
+accept AB Hall or magnetic encoder feedback through the same contract.
+`WheelSpeedEstimator` uses the user-specified 13 pole pairs with x4 decode,
+therefore 52 counts per mechanical revolution. It uses window averaging when
+multiple counts arrive in one service interval, latest-edge period estimation
+for single-count low-speed updates, and a configurable timeout before reporting
+zero speed. The 13-pole-pair assumption conflicts with the temporary schematic
+note mentioning 12 PPR and must be validated with one measured wheel turn.
+
+The control layer uses `WheelSpeedFeedbackSnapshot`, `IncrementalPid` and
+`WheelSpeedController` to keep PID math source-agnostic. The controller cares
+about freshness and the requested setpoint; it does not care whether the speed
+came from AB Hall or MT6701.
+
 ## STM32H7 constraints
 
 - DMA1/2 cannot access DTCM. The USART1 RX DMA ring is explicitly placed in the
@@ -99,6 +136,8 @@ stop path are still required.
 - Interrupts that call RTOS APIs use priorities numerically greater than or
   equal to `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY` (currently 5).
 - HAL time uses TIM6; SysTick is reserved for FreeRTOS.
+- TIM7 is dedicated to 20 kHz AB Hall sampling. The interrupt priority is 5 and
+  the ISR must remain free of RTOS calls and blocking HAL operations.
 - CRC is configured for CRC16-Modbus and owned by the communication task.
   Other tasks must not access the hardware CRC concurrently.
 - I2C1 and I2C2 run at 400 kHz Fast-mode and use a recursive per-bus mutex with
@@ -165,7 +204,10 @@ state is added.
 - physical DRV1/DRV2 left-right assignment and per-wheel direction inversion;
 - measured RZ7889 start duty, zero-speed coast/brake policy and an
   MCU-independent emergency-stop implementation;
-- encoder type, resolution and timer allocation;
+- physical encoder count validation, left/right sign inversion and whether the
+  drive-board 12 PPR note or user-provided 13 pole pairs matches the real motor;
+- MT6701 SPI magnetic encoder topology and whether it is a diagnostic source,
+  commutation source or future replacement for AB Hall feedback;
 - IMU model and sample rate;
 - physical validation of XSHUT pull-up voltage, I2C rise time and the selected
   obstacle thresholds under the final sensor mounting;

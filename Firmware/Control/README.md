@@ -8,17 +8,25 @@ intended non-zero PWM gateway; it checks `RobotState` around every write and
 coasts both bridges when motion is not allowed. The board mapping and RZ7889
 truth-table logic remain below this layer.
 
-There is still no velocity-command mailbox, encoder feedback or control task,
-so application startup only enables the timers at zero duty. Direction signs,
-minimum effective duty and the zero-speed coast/brake policy must be measured
-with the wheels off the ground before any automatic motion path is connected.
+AB Hall encoder feedback now exists as a 10 ms service snapshot. The
+HAL-independent `WheelSpeedEstimator` converts TIM7-sampled quadrature counts
+using 13 pole pairs and x4 decode, or 52 counts per mechanical revolution.
+The control side also has a source-agnostic `WheelSpeedFeedbackSnapshot`, an
+incremental PID core and a two-wheel `WheelSpeedController`. Those pieces can
+consume either AB Hall or magnetic encoder feedback without knowing which
+sensor produced the snapshot. There is still no velocity-command mailbox or
+control task, so application startup only enables the timers at zero duty.
+Direction signs, minimum effective duty and the zero-speed coast/brake policy
+must be measured with the wheels off the ground before any automatic motion
+path is connected.
 
 The planned control data path is:
 
 1. Communication publishes the newest velocity command and timestamp to a
    latest-value mailbox; commands never queue into a backlog.
-2. A timer-notified control task reads encoders, applies kinematics and wheel
-   controllers, then computes candidate PWM values.
+2. A timer-notified control task reads the wheel-speed snapshot, applies
+   kinematics and incremental wheel controllers, then computes candidate PWM
+   values.
 3. The existing motor-output gateway checks command freshness, faults and
    motion inhibits before touching PWM. RZ7889 has no separate enable pin.
 4. Any failed check writes zero output immediately. A hardware protection ISR
