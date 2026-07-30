@@ -5,6 +5,7 @@
 #include "main.h"
 #include "platform_crc.h"
 #include "platform_i2c.h"
+#include "platform_motor.h"
 
 void Platform_Init(void)
 {
@@ -46,6 +47,7 @@ uint32_t Platform_MillisecondsToKernelTicks(uint32_t milliseconds)
 
 void Platform_Panic(void)
 {
+  PlatformMotor_ForceOffFromISR();
   __disable_irq();
   for (;;)
   {
