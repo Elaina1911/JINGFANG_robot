@@ -1,8 +1,8 @@
 /**
  * @file motor_test.c
- * @brief 独立无编码器 RZ7889/PWM 四方向点动测试实现。
+ * @brief 独立无编码器电机/PWM 四方向点动测试实现。
  *
- * 该文件只由 JINGFANG_motor_test 目标编译，正式固件不会链接本文件。
+ * 该文件只由两个独立电机测试目标编译，正式固件不会链接本文件。
  */
 #include "motor_test.h"
 

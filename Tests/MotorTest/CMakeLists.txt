@@ -1,29 +1,44 @@
 cmake_minimum_required(VERSION 3.22)
 
-add_executable(JINGFANG_motor_test)
+# 为独立电机实机目标加入共享的测试序列、安全闸门和 CubeMX 资源。
+# 驱动型号源文件由各目标单独追加，不链接正式 App/Services。
+function(configure_motor_hardware_test target_name)
+    target_sources(${target_name} PRIVATE
+        Src/app.c
+        Src/motor_test.c
+        Src/encoder_stub.c
+        ../../Firmware/Platform/Src/platform.c
+        ../../Firmware/Platform/Src/platform_crc.c
+        ../../Firmware/Platform/Src/platform_i2c.c
+        ../../Firmware/Control/Src/motor_output.c
+        ../../Firmware/Services/Src/robot_state.c
+    )
 
-# 该目标只复用 HAL/FreeRTOS、平台层和电机安全输出，不链接正式 App/Services。
+    # 必须让 CubeMX freertos.c 优先找到本目录的 app.h，而不是正式 App/Inc/app.h。
+    target_include_directories(${target_name} BEFORE PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Inc
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Inc
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Control/Inc
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Motor/Inc
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Encoder/Inc
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Services/Inc
+    )
+
+    target_link_libraries(${target_name} PRIVATE stm32cubemx)
+endfunction()
+
+# 原 RZ7889 实机目标保留，避免新驱动改变既有验证路径。
+add_executable(JINGFANG_motor_test)
+configure_motor_hardware_test(JINGFANG_motor_test)
 target_sources(JINGFANG_motor_test PRIVATE
-    Src/app.c
-    Src/motor_test.c
-    Src/encoder_stub.c
-    ../../Firmware/Platform/Src/platform.c
-    ../../Firmware/Platform/Src/platform_crc.c
-    ../../Firmware/Platform/Src/platform_i2c.c
-    ../../Firmware/Control/Src/motor_output.c
     ../../Firmware/Devices/Motor/Src/rz7889.c
     ../../Firmware/Devices/Motor/Src/motor_board.c
-    ../../Firmware/Services/Src/robot_state.c
 )
 
-# 必须让 CubeMX freertos.c 优先找到本目录的 app.h，而不是正式 App/Inc/app.h。
-target_include_directories(JINGFANG_motor_test BEFORE PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/Inc
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Inc
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Control/Inc
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Motor/Inc
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Encoder/Inc
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Services/Inc
+# L298N 仅存在于独立测试目标，不进入正式 JINGFANG_robot。
+add_executable(JINGFANG_l298n_motor_test)
+configure_motor_hardware_test(JINGFANG_l298n_motor_test)
+target_sources(JINGFANG_l298n_motor_test PRIVATE
+    Src/l298n.c
+    Src/l298n_motor_board.c
 )
-
-target_link_libraries(JINGFANG_motor_test PRIVATE stm32cubemx)
