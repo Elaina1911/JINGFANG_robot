@@ -24,6 +24,12 @@
 #define COMMUNICATION_TASK_STACK_SIZE        4096U
 #define COMMUNICATION_TX_TIMEOUT_MS            10U
 
+#if defined(__GNUC__)
+__attribute__((section(".dma_buffer.usart1_tx"), aligned(32)))
+#endif
+static uint8_t communication_tx_buffer[CHASSIS_PROTOCOL_MAX_FRAME_LENGTH];
+static osSemaphoreId_t communication_tx_done;
+
 typedef struct
 {
   uint32_t valid_frames;
@@ -114,19 +120,46 @@ bool Communication_SendFrame(uint8_t type,
                              const uint8_t *payload,
                              uint16_t payload_length)
 {
-  uint8_t frame[CHASSIS_PROTOCOL_MAX_FRAME_LENGTH];
   size_t frame_length = 0U;
 
   if (!ChassisProtocol_EncodeFrame(CHASSIS_PROTOCOL_VERSION, type,
-                                   communication_context.telemetry_sequence++,
-                                   flags, payload, payload_length,
-                                   frame, sizeof(frame), &frame_length))
+                                    communication_context.telemetry_sequence++,
+                                    flags, payload, payload_length,
+                                    communication_tx_buffer,
+                                    sizeof(communication_tx_buffer),
+                                    &frame_length) ||
+      (communication_tx_done == NULL))
   {
     return false;
   }
 
-  return HAL_UART_Transmit(&huart1, frame, (uint16_t)frame_length,
-                           COMMUNICATION_TX_TIMEOUT_MS) == HAL_OK;
+  /* 只有通信任务发送，因此单一静态缓冲区足以覆盖 DMA 生命周期。 */
+  while (osSemaphoreAcquire(communication_tx_done, 0U) == osOK)
+  {
+  }
+  if (HAL_UART_Transmit_DMA(&huart1, communication_tx_buffer,
+                            (uint16_t)frame_length) != HAL_OK)
+  {
+    return false;
+  }
+
+  if (osSemaphoreAcquire(communication_tx_done,
+                         Platform_MillisecondsToKernelTicks(
+                           COMMUNICATION_TX_TIMEOUT_MS)) != osOK)
+  {
+    (void)HAL_UART_AbortTransmit(&huart1);
+    return false;
+  }
+  return true;
+}
+
+/** @brief USART1 TX DMA 完成回调；ISR 只释放发送完成信号量。 */
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if ((huart == &huart1) && (communication_tx_done != NULL))
+  {
+    (void)osSemaphoreRelease(communication_tx_done);
+  }
 }
 
 
@@ -321,7 +354,6 @@ static void Communication_InitializeState(uint32_t now_ms)
   communication_context.telemetry_wheel_period_ms = APP_TELEMETRY_WHEEL_ODOM_PERIOD_MS;
   communication_context.telemetry_imu_period_ms = APP_TELEMETRY_IMU_PERIOD_MS;
   communication_context.telemetry_tof_period_ms = APP_TELEMETRY_TOF_PERIOD_MS;
-  communication_context.telemetry_battery_period_ms = APP_TELEMETRY_BATTERY_PERIOD_MS;
   communication_context.next_base_state_ms = now_ms +
       communication_context.telemetry_base_period_ms;
   communication_context.next_wheel_odom_ms = now_ms +
@@ -330,8 +362,6 @@ static void Communication_InitializeState(uint32_t now_ms)
       communication_context.telemetry_imu_period_ms;
   communication_context.next_tof_ms = now_ms +
       communication_context.telemetry_tof_period_ms;
-  communication_context.next_battery_ms = now_ms +
-      communication_context.telemetry_battery_period_ms;
   communication_context.last_command_frame_ms = 0U;
   communication_context.last_command_frame_seq = 0U;
   communication_context.last_command_frame_valid = false;
@@ -367,6 +397,11 @@ bool Communication_Start(uint16_t max_fragment_length)
   }
 
   now_ms = Platform_TimeMilliseconds();
+  communication_tx_done = osSemaphoreNew(1U, 0U, NULL);
+  if (communication_tx_done == NULL)
+  {
+    return false;
+  }
   Communication_InitializeState(now_ms);
   if (!ChassisProtocolParser_Init(&communication_context.parser,
                                   max_fragment_length))

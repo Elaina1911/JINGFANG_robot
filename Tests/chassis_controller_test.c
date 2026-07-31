@@ -109,12 +109,17 @@ static void Test_ValidMotion(void)
   assert(output.feedback_valid);
   assert(!output.heading_hold_active);
   assert(output.heading_correction_mrad_per_s == 0);
+  assert(output.limited_twist.linear_mm_per_s == 0);
+  assert(output.limited_twist.angular_mrad_per_s == 0);
+
+  assert(ChassisController_Update(&controller, &command, &feedback, NULL,
+                                  35U, &output));
   assert(output.limited_twist.linear_mm_per_s == 250);
-  assert(output.limited_twist.angular_mrad_per_s == 1000);
-  assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_LEFT] == 36000);
-  assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_RIGHT] == 84000);
-  assert(output.wheel_output.duty[WHEEL_ID_LEFT] == 3600);
-  assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 8400);
+  assert(output.limited_twist.angular_mrad_per_s == 500);
+  assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_LEFT] == 48000);
+  assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_RIGHT] == 72000);
+  assert(output.wheel_output.duty[WHEEL_ID_LEFT] == 4800);
+  assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 7200);
 }
 
 /** @brief 验证线速度和角速度均遵守每周期斜率限制。 */
@@ -129,12 +134,16 @@ static void Test_SlewLimit(void)
 
   assert(ChassisController_Update(&controller, &first, &first_feedback, NULL,
                                   25U, &output));
-  assert(ChassisController_Update(&controller, &second, &feedback, NULL,
+  assert(ChassisController_Update(&controller, &first, &first_feedback, NULL,
                                   35U, &output));
+  assert(output.limited_twist.linear_mm_per_s == 250);
+  assert(output.limited_twist.angular_mrad_per_s == 500);
+  assert(ChassisController_Update(&controller, &second, &feedback, NULL,
+                                  45U, &output));
   assert(output.command_valid);
   assert(output.feedback_valid);
   assert(output.limited_twist.linear_mm_per_s == 0);
-  assert(output.limited_twist.angular_mrad_per_s == 500);
+  assert(output.limited_twist.angular_mrad_per_s == 0);
 }
 
 /** @brief 验证软停先将目标归零，再经过加速度限制平滑减速。 */
@@ -151,12 +160,14 @@ static void Test_SoftStop(void)
 
   assert(ChassisController_Update(&controller, &first, &first_feedback, NULL,
                                   25U, &output));
-  assert(ChassisController_Update(&controller, &stop, &feedback, NULL,
+  assert(ChassisController_Update(&controller, &first, &first_feedback, NULL,
                                   35U, &output));
+  assert(ChassisController_Update(&controller, &stop, &feedback, NULL,
+                                  37U, &output));
   assert(output.command_valid);
   assert(output.feedback_valid);
-  assert(output.limited_twist.linear_mm_per_s == 0);
-  assert(output.limited_twist.angular_mrad_per_s == 0);
+  assert(output.limited_twist.linear_mm_per_s == 200);
+  assert(output.limited_twist.angular_mrad_per_s == 400);
 }
 
 /** @brief 验证显式 HOLD_YAW 且 IMU 新鲜时航向 PID 参与控制。 */
@@ -169,13 +180,11 @@ static void Test_HeadingHold(void)
     .sample_time_ms = 20U,
     .valid = true,
     .yaw_mdeg = 0,
-    .yaw_rate_mdps = 0
   };
   ChassisHeadingFeedback heading1 = {
     .sample_time_ms = 35U,
     .valid = true,
     .yaw_mdeg = 1000,
-    .yaw_rate_mdps = 0
   };
   ChassisControllerOutput output;
 
@@ -207,13 +216,11 @@ static void Test_HeadingHoldReverse(void)
     .sample_time_ms = 20U,
     .valid = true,
     .yaw_mdeg = 0,
-    .yaw_rate_mdps = 0
   };
   ChassisHeadingFeedback heading1 = {
     .sample_time_ms = 35U,
     .valid = true,
     .yaw_mdeg = 1000,
-    .yaw_rate_mdps = 0
   };
   ChassisControllerOutput output;
 
@@ -261,7 +268,7 @@ static void Test_StaleFeedback(void)
                                    101U, &output));
   assert(output.command_valid);
   assert(!output.feedback_valid);
-  assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_LEFT] == 60000);
+  assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_LEFT] == 0);
   assert(output.wheel_output.duty[WHEEL_ID_LEFT] == 0);
   assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 0);
 }

@@ -266,61 +266,18 @@ static void CaptureEvent(const ChassisProtocolEvent *event, void *context)
   }
 }
 
-/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
-static void TestExpectedLengths(void)
+/** @brief 验证协议描述表只把六类上位机请求标记为命令。 */
+static void TestTypeDirections(void)
 {
-  uint16_t length = 0U;
-
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST, &length));
-  assert(length == 12U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_CMD_MODE, &length));
-  assert(length == 4U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_CMD_PARAM_SET, &length));
-  assert(length == 8U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_CMD_PARAM_GET, &length));
-  assert(length == 4U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_CMD_TIME_SYNC, &length));
-  assert(length == 8U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_CMD_ESTOP, &length));
-  assert(length == 4U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_TELEM_BASE_STATE, &length));
-  assert(length == 24U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_TELEM_WHEEL_ODOM, &length));
-  assert(length == 36U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_TELEM_IMU, &length));
-  assert(length == 46U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_TELEM_TOF, &length));
-  assert(length == 20U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_TELEM_BATTERY, &length));
-  assert(length == 16U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_EVENT_FAULT, &length));
-  assert(length == 16U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_ACK, &length));
-  assert(length == 12U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_NACK, &length));
-  assert(length == 12U);
-  assert(ChassisProtocol_GetExpectedPayloadLength(
-      CHASSIS_PROTOCOL_PARAM_VALUE, &length));
-  assert(length == 12U);
-
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST));
-  assert(ChassisProtocol_IsTelemetryType(CHASSIS_PROTOCOL_TELEM_IMU));
+  assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_MODE));
+  assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_PARAM_SET));
+  assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_PARAM_GET));
+  assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_TIME_SYNC));
+  assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_ESTOP));
   assert(!ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_TELEM_IMU));
-  assert(!ChassisProtocol_IsTelemetryType(CHASSIS_PROTOCOL_CMD_MODE));
+  assert(!ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_ACK));
+  assert(!ChassisProtocol_IsCommandType(0xFFU));
 }
 
 /** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
@@ -703,7 +660,7 @@ static void TestWrappedZeroCopyFrame(void)
 /** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
-  TestExpectedLengths();
+  TestTypeDirections();
   TestEncodeKnownFrames();
   TestHalfPacket();
   TestStickyPackets();

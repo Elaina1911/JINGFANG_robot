@@ -12,6 +12,59 @@
 
 #include "protocol_crc.h"
 
+#define CHASSIS_PROTOCOL_DIRECTION_COMMAND UINT8_C(0x01)
+#define CHASSIS_PROTOCOL_DIRECTION_OUTPUT  UINT8_C(0x02)
+
+typedef struct
+{
+  uint8_t type;
+  uint16_t payload_length;
+  uint8_t direction;
+} ChassisProtocolTypeDescriptor;
+
+/**
+ * @brief 协议 TYPE 的唯一事实表。
+ * @note 保留电池 TYPE 以维持编号兼容，但没有电池采样实现时不主动发送。
+ */
+static const ChassisProtocolTypeDescriptor chassis_protocol_types[] = {
+  {CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST, 12U,
+   CHASSIS_PROTOCOL_DIRECTION_COMMAND},
+  {CHASSIS_PROTOCOL_CMD_MODE, 4U, CHASSIS_PROTOCOL_DIRECTION_COMMAND},
+  {CHASSIS_PROTOCOL_CMD_PARAM_SET, 8U, CHASSIS_PROTOCOL_DIRECTION_COMMAND},
+  {CHASSIS_PROTOCOL_CMD_PARAM_GET, 4U, CHASSIS_PROTOCOL_DIRECTION_COMMAND},
+  {CHASSIS_PROTOCOL_CMD_TIME_SYNC, 8U, CHASSIS_PROTOCOL_DIRECTION_COMMAND},
+  {CHASSIS_PROTOCOL_CMD_ESTOP, 4U, CHASSIS_PROTOCOL_DIRECTION_COMMAND},
+  {CHASSIS_PROTOCOL_TELEM_BASE_STATE, 24U,
+   CHASSIS_PROTOCOL_DIRECTION_OUTPUT},
+  {CHASSIS_PROTOCOL_TELEM_WHEEL_ODOM, 36U,
+   CHASSIS_PROTOCOL_DIRECTION_OUTPUT},
+  {CHASSIS_PROTOCOL_TELEM_IMU, 46U, CHASSIS_PROTOCOL_DIRECTION_OUTPUT},
+  {CHASSIS_PROTOCOL_TELEM_TOF, 20U, CHASSIS_PROTOCOL_DIRECTION_OUTPUT},
+  {CHASSIS_PROTOCOL_TELEM_BATTERY, 16U, CHASSIS_PROTOCOL_DIRECTION_OUTPUT},
+  {CHASSIS_PROTOCOL_EVENT_FAULT, 16U, CHASSIS_PROTOCOL_DIRECTION_OUTPUT},
+  {CHASSIS_PROTOCOL_ACK, 12U, CHASSIS_PROTOCOL_DIRECTION_OUTPUT},
+  {CHASSIS_PROTOCOL_NACK, 12U, CHASSIS_PROTOCOL_DIRECTION_OUTPUT},
+  {CHASSIS_PROTOCOL_PARAM_VALUE, 12U, CHASSIS_PROTOCOL_DIRECTION_OUTPUT}
+};
+
+/** @brief 在协议事实表中查找 TYPE 描述。 */
+static const ChassisProtocolTypeDescriptor *
+ChassisProtocol_FindType(uint8_t type)
+{
+  for (size_t index = 0U;
+       index < sizeof(chassis_protocol_types) /
+                   sizeof(chassis_protocol_types[0]);
+       ++index)
+  {
+    if (chassis_protocol_types[index].type == type)
+    {
+      return &chassis_protocol_types[index];
+    }
+  }
+
+  return NULL;
+}
+
 /**
  * @brief 检查协议流源是否提供了解析器所需的全部读取和消费操作。
  * @param source 待检查的流源。
@@ -179,120 +232,17 @@ static bool ChassisProtocol_ConsumeFrame(ProtocolStreamSource *source,
   return source->consume(source->context, frame_size);
 }
 
-/**
- * @brief 查询协议类型是否已实现，并给出该类型固定的 payload 长度。
- * @param type 协议 TYPE 字段。
- * @param[out] payload_length 固定长度；未知类型写入 0，可传 NULL。
- * @return 已知命令、遥测或响应类型返回 true。
- */
+/** @brief 查询协议类型是否已实现，并给出该类型固定的 payload 长度。 */
 static bool ChassisProtocol_TypeIsKnown(uint8_t type, uint16_t *payload_length)
 {
+  const ChassisProtocolTypeDescriptor *descriptor =
+    ChassisProtocol_FindType(type);
+
   if (payload_length != NULL)
   {
-    *payload_length = 0U;
+    *payload_length = (descriptor == NULL) ? 0U : descriptor->payload_length;
   }
-
-  switch (type)
-  {
-    case CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST:
-      if (payload_length != NULL)
-      {
-        *payload_length = 12U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_CMD_MODE:
-    case CHASSIS_PROTOCOL_CMD_ESTOP:
-      if (payload_length != NULL)
-      {
-        *payload_length = 4U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_CMD_PARAM_SET:
-      if (payload_length != NULL)
-      {
-        *payload_length = 8U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_ACK:
-    case CHASSIS_PROTOCOL_NACK:
-    case CHASSIS_PROTOCOL_PARAM_VALUE:
-      if (payload_length != NULL)
-      {
-        *payload_length = 12U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_CMD_PARAM_GET:
-      if (payload_length != NULL)
-      {
-        *payload_length = 4U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_CMD_TIME_SYNC:
-      if (payload_length != NULL)
-      {
-        *payload_length = 8U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_TELEM_BASE_STATE:
-      if (payload_length != NULL)
-      {
-        *payload_length = 24U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_TELEM_WHEEL_ODOM:
-      if (payload_length != NULL)
-      {
-        *payload_length = 36U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_TELEM_IMU:
-      if (payload_length != NULL)
-      {
-        *payload_length = 46U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_TELEM_TOF:
-      if (payload_length != NULL)
-      {
-        *payload_length = 20U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_TELEM_BATTERY:
-      if (payload_length != NULL)
-      {
-        *payload_length = 16U;
-      }
-      return true;
-
-    case CHASSIS_PROTOCOL_EVENT_FAULT:
-      if (payload_length != NULL)
-      {
-        *payload_length = 16U;
-      }
-      return true;
-
-    default:
-      return false;
-  }
-}
-
-/**
- * @brief 获取已知协议类型要求的固定 payload 长度。
- */
-bool ChassisProtocol_GetExpectedPayloadLength(uint8_t type,
-                                              uint16_t *payload_length)
-{
-  return ChassisProtocol_TypeIsKnown(type, payload_length);
+  return descriptor != NULL;
 }
 
 /**
@@ -300,42 +250,11 @@ bool ChassisProtocol_GetExpectedPayloadLength(uint8_t type,
  */
 bool ChassisProtocol_IsCommandType(uint8_t type)
 {
-  switch (type)
-  {
-    case CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST:
-    case CHASSIS_PROTOCOL_CMD_MODE:
-    case CHASSIS_PROTOCOL_CMD_PARAM_SET:
-    case CHASSIS_PROTOCOL_CMD_PARAM_GET:
-    case CHASSIS_PROTOCOL_CMD_TIME_SYNC:
-    case CHASSIS_PROTOCOL_CMD_ESTOP:
-      return true;
+  const ChassisProtocolTypeDescriptor *descriptor =
+    ChassisProtocol_FindType(type);
 
-    default:
-      return false;
-  }
-}
-
-/**
- * @brief 判断 TYPE 是否属于下位机返回的遥测、事件或响应集合。
- */
-bool ChassisProtocol_IsTelemetryType(uint8_t type)
-{
-  switch (type)
-  {
-    case CHASSIS_PROTOCOL_TELEM_BASE_STATE:
-    case CHASSIS_PROTOCOL_TELEM_WHEEL_ODOM:
-    case CHASSIS_PROTOCOL_TELEM_IMU:
-    case CHASSIS_PROTOCOL_TELEM_TOF:
-    case CHASSIS_PROTOCOL_TELEM_BATTERY:
-    case CHASSIS_PROTOCOL_EVENT_FAULT:
-    case CHASSIS_PROTOCOL_ACK:
-    case CHASSIS_PROTOCOL_NACK:
-    case CHASSIS_PROTOCOL_PARAM_VALUE:
-      return true;
-
-    default:
-      return false;
-  }
+  return (descriptor != NULL) &&
+         ((descriptor->direction & CHASSIS_PROTOCOL_DIRECTION_COMMAND) != 0U);
 }
 
 /**
@@ -381,18 +300,6 @@ bool ChassisProtocol_ReadU32Le(const ProtocolByteSpan spans[2],
                                size_t span_count,
                                size_t offset,
                                uint32_t *value)
-{
-  return ChassisProtocol_ReadLittleEndian(spans, span_count, offset, value,
-                                          sizeof(*value));
-}
-
-/**
- * @brief 从 payload span 的指定偏移读取小端有符号 32 位值。
- */
-bool ChassisProtocol_ReadI32Le(const ProtocolByteSpan spans[2],
-                               size_t span_count,
-                               size_t offset,
-                               int32_t *value)
 {
   return ChassisProtocol_ReadLittleEndian(spans, span_count, offset, value,
                                           sizeof(*value));

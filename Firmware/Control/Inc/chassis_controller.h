@@ -46,7 +46,6 @@ typedef struct
   uint32_t sample_time_ms;
   bool valid;
   int32_t yaw_mdeg;
-  int32_t yaw_rate_mdps;
 } ChassisHeadingFeedback;
 
 typedef struct

@@ -47,6 +47,12 @@ HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *huart,
                                     uint8_t *data,
                                     uint16_t length,
                                     uint32_t timeout_ms);
+HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *huart,
+                                        uint8_t *data,
+                                        uint16_t length);
+HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef *huart);
+
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart);
 
 /** @brief 主机测试不需要真实清除 UART 外设标志。 */
 #define __HAL_UART_CLEAR_FLAG(huart, flags) \

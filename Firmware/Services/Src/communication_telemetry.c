@@ -385,20 +385,19 @@ bool Communication_SendTof(uint32_t now_ms)
                                  payload, sizeof(payload));
 }
 
-/**
- * @brief 发送当前版本的电池遥测占位帧。
- * @warning 硬件电压/电流采样尚未接入，除时间戳外字段均为 0，不能视为有效电量。
- */
-bool Communication_SendBattery(uint32_t now_ms)
+/** @brief 按 uint32_t tick 回绕安全地计算距离截止时间的剩余毫秒数。 */
+static uint32_t Communication_TimeUntil(uint32_t now_ms, uint32_t deadline_ms)
 {
-  uint8_t payload[16] = {0};
+  int32_t delta = (int32_t)(deadline_ms - now_ms);
 
-  Communication_WriteU32Le(&payload[0], now_ms);
-  return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_BATTERY,
-                                 CHASSIS_PROTOCOL_FLAG_RESPONSE,
-                                 payload, sizeof(payload));
+  return (delta > 0) ? (uint32_t)delta : 0U;
 }
 
+/** @brief 返回两个无符号等待时间中的较小值。 */
+static uint32_t Communication_MinWait(uint32_t first, uint32_t second)
+{
+  return (second < first) ? second : first;
+}
 
 /**
  * @brief 发送所有已经到期的遥测类型并更新各自下一截止时间。
@@ -434,72 +433,25 @@ void Communication_SendDueTelemetry(uint32_t now_ms)
         communication_context.telemetry_tof_period_ms;
   }
 
-  if ((int32_t)(now_ms - communication_context.next_battery_ms) >= 0)
-  {
-    (void)Communication_SendBattery(now_ms);
-    communication_context.next_battery_ms = now_ms +
-        communication_context.telemetry_battery_period_ms;
-  }
 }
 
 /**
  * @brief 计算距离最近遥测截止时间的等待毫秒数。
- * @return 任一类型已到期时返回 0，否则返回五类遥测截止时间中的最小正差值。
+ * @return 任一类型已到期时返回 0，否则返回四类遥测截止时间中的最小正差值。
  */
 uint32_t Communication_NextTelemetryWaitMs(uint32_t now_ms)
 {
-  uint32_t wait_ms = UINT32_MAX;
-  uint32_t candidate;
+  uint32_t wait_ms = Communication_TimeUntil(
+      now_ms, communication_context.next_base_state_ms);
 
-  candidate = communication_context.next_base_state_ms;
-  if ((int32_t)(candidate - now_ms) > 0)
-  {
-    wait_ms = candidate - now_ms;
-  }
-  else
-  {
-    wait_ms = 0U;
-  }
-
-  candidate = communication_context.next_wheel_odom_ms;
-  if ((int32_t)(candidate - now_ms) > 0)
-  {
-    uint32_t delta = candidate - now_ms;
-    if (delta < wait_ms)
-    {
-      wait_ms = delta;
-    }
-  }
-
-  candidate = communication_context.next_imu_ms;
-  if ((int32_t)(candidate - now_ms) > 0)
-  {
-    uint32_t delta = candidate - now_ms;
-    if (delta < wait_ms)
-    {
-      wait_ms = delta;
-    }
-  }
-
-  candidate = communication_context.next_tof_ms;
-  if ((int32_t)(candidate - now_ms) > 0)
-  {
-    uint32_t delta = candidate - now_ms;
-    if (delta < wait_ms)
-    {
-      wait_ms = delta;
-    }
-  }
-
-  candidate = communication_context.next_battery_ms;
-  if ((int32_t)(candidate - now_ms) > 0)
-  {
-    uint32_t delta = candidate - now_ms;
-    if (delta < wait_ms)
-    {
-      wait_ms = delta;
-    }
-  }
-
+  wait_ms = Communication_MinWait(
+      wait_ms,
+      Communication_TimeUntil(now_ms, communication_context.next_wheel_odom_ms));
+  wait_ms = Communication_MinWait(
+      wait_ms,
+      Communication_TimeUntil(now_ms, communication_context.next_imu_ms));
+  wait_ms = Communication_MinWait(
+      wait_ms,
+      Communication_TimeUntil(now_ms, communication_context.next_tof_ms));
   return wait_ms;
 }

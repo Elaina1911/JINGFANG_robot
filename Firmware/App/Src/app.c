@@ -7,6 +7,8 @@
 #include "app.h"
 
 #include "app_config.h"
+#include "chassis_command_mailbox.h"
+#include "chassis_controller.h"
 #include "cmsis_os2.h"
 #include "communication.h"
 #include "encoder.h"
@@ -17,13 +19,134 @@
 #include "platform.h"
 #include "robot_state.h"
 
+/** @brief 当前底盘唯一控制链使用的固定机械和 PID 配置。 */
+static const ChassisControllerConfig app_chassis_controller_config = {
+  .kinematics = {
+    .wheel_circumference_mm = APP_WHEEL_CIRCUMFERENCE_MM,
+    .track_width_mm = APP_TRACK_WIDTH_MM
+  },
+  .wheel_controller = {
+    .pid = {
+      {
+        .kp = APP_WHEEL_SPEED_CONTROLLER_KP,
+        .ki = APP_WHEEL_SPEED_CONTROLLER_KI,
+        .kd = APP_WHEEL_SPEED_CONTROLLER_KD,
+        .output_min = APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MIN,
+        .output_max = APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MAX
+      },
+      {
+        .kp = APP_WHEEL_SPEED_CONTROLLER_KP,
+        .ki = APP_WHEEL_SPEED_CONTROLLER_KI,
+        .kd = APP_WHEEL_SPEED_CONTROLLER_KD,
+        .output_min = APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MIN,
+        .output_max = APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MAX
+      }
+    },
+    .feedback_timeout_ms = APP_WHEEL_SPEED_CONTROLLER_FEEDBACK_TIMEOUT_MS
+  },
+  .command_timeout_ms = APP_COMMAND_TIMEOUT_MS,
+  .max_linear_mm_per_s = APP_MAX_LINEAR_MM_PER_S,
+  .max_angular_mrad_per_s = APP_MAX_ANGULAR_MRAD_PER_S,
+  .max_linear_accel_mm_per_s2 = APP_MAX_LINEAR_ACCEL_MM_PER_S2,
+  .max_angular_accel_mrad_per_s2 = APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2,
+  .heading_hold_enabled = APP_HEADING_HOLD_ENABLED,
+  .heading_feedback_timeout_ms = APP_IMU_SAMPLE_TIMEOUT_MS,
+  .heading_hold_linear_threshold_mm_per_s =
+    APP_HEADING_HOLD_LINEAR_THRESHOLD_MM_PER_S,
+  .heading_hold_angular_deadband_mrad_per_s =
+    APP_HEADING_HOLD_ANGULAR_DEADBAND_MRAD_PER_S,
+  .heading_pid = {
+    .kp = APP_HEADING_PID_KP,
+    .ki = APP_HEADING_PID_KI,
+    .kd = APP_HEADING_PID_KD,
+    .output_min = APP_HEADING_PID_OUTPUT_MIN,
+    .output_max = APP_HEADING_PID_OUTPUT_MAX
+  }
+};
+
+/** @brief 读取当前二选一轮速服务的统一快照。 */
+static bool App_GetWheelFeedback(WheelSpeedFeedbackSnapshot *feedback)
+{
+#if APP_USE_MAGNETIC_ENCODER
+  return MagneticEncoder_GetWheelSpeedFeedback(feedback);
+#else
+  return Encoder_GetWheelSpeedFeedback(feedback);
+#endif
+}
+
+/**
+ * @brief 将 IMU 最新姿态转换为控制器需要的 mdeg 航向反馈。
+ * @note 只有包含姿态帧且样本时间非零时才标记有效；控制器仍会再次检查年龄。
+ */
+static void App_GetHeadingFeedback(ChassisHeadingFeedback *feedback)
+{
+  ImuSnapshot snapshot;
+
+  if (feedback == NULL)
+  {
+    return;
+  }
+
+  *feedback = (ChassisHeadingFeedback){0};
+  if (!Imu_GetSnapshot(&snapshot))
+  {
+    return;
+  }
+
+  feedback->sample_time_ms = snapshot.sample_time_ms;
+  feedback->valid = (snapshot.sample_time_ms != 0U) &&
+                    ((snapshot.frame_mask & HIWONDER_IMU_FRAME_MASK_ATTITUDE) != 0U);
+  if (feedback->valid)
+  {
+    feedback->yaw_mdeg = (int32_t)(snapshot.yaw_deg * 1000.0f);
+  }
+}
+
+/**
+ * @brief 执行一次“命令→反馈→控制器→电机”的唯一主链。
+ * @note 任一快照不一致、过期或控制器失败都会复位控制器并 coast，绝不沿用旧 PWM。
+ */
+static void App_RunControlCycle(ChassisController *controller,
+                                uint32_t now_ms)
+{
+  ChassisCommandSnapshot command_snapshot;
+  WheelSpeedFeedbackSnapshot wheel_feedback = {0};
+  ChassisHeadingFeedback heading_feedback = {0};
+  ChassisControllerOutput output;
+
+  if ((controller == NULL) ||
+      !ChassisCommandMailbox_Read(&command_snapshot) ||
+      !App_GetWheelFeedback(&wheel_feedback))
+  {
+    if (controller != NULL)
+    {
+      ChassisController_Reset(controller);
+    }
+    MotorOutput_Coast();
+    return;
+  }
+
+  App_GetHeadingFeedback(&heading_feedback);
+  if (!ChassisController_Update(controller, &command_snapshot.command,
+                                &wheel_feedback, &heading_feedback, now_ms,
+                                &output))
+  {
+    MotorOutput_Coast();
+    return;
+  }
+
+  (void)MotorOutput_SetDuty(output.wheel_output.duty[WHEEL_ID_LEFT],
+                            output.wheel_output.duty[WHEEL_ID_RIGHT],
+                            now_ms);
+}
+
 /**
  * @brief 初始化平台、状态机、两路电机反馈、通信、IMU、ToF 并运行安全维护循环。
  *
  * 编码器选择由 APP_USE_MAGNETIC_ENCODER 二选一；无论使用 AB 霍尔还是 MT6701，
- * 上层都得到统一轮速反馈。每个 APP_SYSTEM_PERIOD_MS 周期先更新命令超时和轮速
- * 快照，再调用 MotorOutput_EnforceSafety，确保急停/故障/ToF/IMU 禁止位都能
- * 在 PWM 输出前生效。初始化失败进入 Platform_Panic，不带故障继续运行。
+ * 上层都得到统一轮速反馈。每个 APP_SYSTEM_PERIOD_MS 周期执行一次命令邮箱、
+ * 轮速/IMU 快照、底盘控制器和 MotorOutput 的唯一主链，任何失败都输出 coast。
+ * 初始化失败进入 Platform_Panic，不带故障继续运行。
  */
 void App_Run(void *argument)
 {
@@ -71,6 +194,7 @@ void App_Run(void *argument)
   uint32_t next_wakeup;
   uint32_t now_ms;
   uint32_t period_ticks;
+  ChassisController chassis_controller;
 
   (void)argument;
 
@@ -83,6 +207,12 @@ void App_Run(void *argument)
                         APP_MOTOR_RIGHT_DIRECTION_INVERTED))
   {
     RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);
+    Platform_Panic();
+  }
+  if (!ChassisController_Init(&chassis_controller,
+                              &app_chassis_controller_config))
+  {
+    RobotState_RaiseFault(ROBOT_FAULT_CONTROL_OVERRUN);
     Platform_Panic();
   }
 #if APP_USE_MAGNETIC_ENCODER
@@ -120,13 +250,14 @@ void App_Run(void *argument)
   for (;;)
   {
     now_ms = Platform_TimeMilliseconds();
-    /* 先推进故障状态，再采样反馈，最后执行一次硬件安全闸门。 */
+    /* 先推进故障状态，再采样反馈，执行唯一控制主链，最后复核安全闸门。 */
     RobotState_Update(now_ms);
 #if APP_USE_MAGNETIC_ENCODER
     MagneticEncoder_Update(now_ms);
 #else
     Encoder_Update(now_ms);
 #endif
+    App_RunControlCycle(&chassis_controller, now_ms);
     MotorOutput_EnforceSafety(now_ms);
 
     next_wakeup += period_ticks;

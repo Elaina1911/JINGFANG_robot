@@ -47,7 +47,7 @@ bool PlatformUartImu_SetBaudRate(uint32_t baudrate)
 bool PlatformUartImu_Transmit(const uint8_t *data, size_t length,
                               uint32_t timeout_ms)
 {
-  if ((data == NULL) || (length == 0U))
+  if ((data == NULL) || (length == 0U) || (length > UINT16_MAX))
   {
     return false;
   }

@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "protocol_stream.h"
+#include "protocol_byte_stream.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -130,13 +130,8 @@ size_t ChassisProtocolParser_Process(ChassisProtocolParser *parser,
 ChassisProtocolParserStats ChassisProtocolParser_GetStats(
     const ChassisProtocolParser *parser);
 
-/** @brief 查询已知 TYPE 的固定 payload 长度。 */
-bool ChassisProtocol_GetExpectedPayloadLength(uint8_t type,
-                                              uint16_t *payload_length);
 /** @brief 判断 TYPE 是否为上位机命令。 */
 bool ChassisProtocol_IsCommandType(uint8_t type);
-/** @brief 判断 TYPE 是否为遥测/响应/故障事件。 */
-bool ChassisProtocol_IsTelemetryType(uint8_t type);
 
 /** @brief 从跨环 payload 读取 U8。 */
 bool ChassisProtocol_ReadU8(const ProtocolByteSpan spans[2],
@@ -158,11 +153,6 @@ bool ChassisProtocol_ReadU32Le(const ProtocolByteSpan spans[2],
                                size_t span_count,
                                size_t offset,
                                uint32_t *value);
-/** @brief 从跨环 payload 读取小端 I32。 */
-bool ChassisProtocol_ReadI32Le(const ProtocolByteSpan spans[2],
-                               size_t span_count,
-                               size_t offset,
-                               int32_t *value);
 /** @brief 从跨环 payload 读取小端 U64。 */
 bool ChassisProtocol_ReadU64Le(const ProtocolByteSpan spans[2],
                                size_t span_count,

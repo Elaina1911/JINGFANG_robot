@@ -119,7 +119,8 @@ static int32_t ChassisController_ApplySlew(int32_t previous,
 
 /**
  * @brief 同时执行速度饱和与线/角加速度斜率限制，并保存本周期输出。
- * @note 第一次收到有效命令时直接采用钳位后的目标，不使用未知的历史时间差。
+ * @note 第一次收到有效命令时以零速度为历史值，避免使能瞬间跳变到全速；随后
+ *       每个控制周期按配置的最大加速度推进到目标。
  */
 static ChassisTwist ChassisController_LimitTwist(
     ChassisController *controller,
@@ -135,10 +136,10 @@ static ChassisTwist ChassisController_LimitTwist(
   clamped = ChassisController_ClampTwist(controller, requested);
   if (!controller->limited_twist_valid)
   {
-    controller->last_limited_twist = clamped;
+    controller->last_limited_twist.linear_mm_per_s = 0;
+    controller->last_limited_twist.angular_mrad_per_s = 0;
     controller->last_limited_twist_ms = now_ms;
     controller->limited_twist_valid = true;
-    return clamped;
   }
 
   elapsed_ms = (uint32_t)(now_ms - controller->last_limited_twist_ms);

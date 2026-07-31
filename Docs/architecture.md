@@ -217,8 +217,9 @@ currently requests 250 Hz active reporting with `RETURNSET=0x1F`.
 
 - DMA1/2 cannot access DTCM. The USART1 and USART2 RX DMA rings are explicitly
   placed in the `RAM_D2` `.dma_buffer` section.
-- D-cache remains disabled until `RAM_D2` is configured as non-cacheable or an
-  explicit cache-maintenance policy is implemented.
+- I-cache/D-cache 在 `MPU_Config()` 后启用；`RAM_D2` 的 32 KB 区域被单独配置为
+  共享、不可缓存、禁止执行的 DMA 区，所有 `.dma_buffer*` 缓冲必须放在这里，
+  因而 UART DMA 路径不需要逐次 clean/invalidate。
 - Interrupts that call RTOS APIs use priorities numerically greater than or
   equal to `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY` (currently 5).
 - HAL time uses TIM6; SysTick is reserved for FreeRTOS.
@@ -229,6 +230,35 @@ currently requests 250 Hz active reporting with `RETURNSET=0x1F`.
 - I2C1 and I2C2 run at 400 kHz Fast-mode and use a recursive per-bus mutex with
   finite HAL timeouts. Blocking I2C access is task-context only. VL53L0X uses
   8-bit register addresses; VL53L1X uses 16-bit register addresses.
+
+## Data path and DMA policy
+
+- USART1 and USART2 use 1024-byte circular RX DMA rings. The rings are aligned
+  and placed in the MPU-marked, non-cacheable `RAM_D2` section, which is reachable
+  by DMA1; DTCM is never used for DMA buffers. HT/TC/IDLE only advance producer
+  cursors and wake the owner task. RX streams use HIGH DMA priority; the bounded
+  USART1 TX stream remains LOW so command ingress wins arbitration.
+- Protocol and IMU parsers consume one or two `ProtocolByteSpan`/IMU spans
+  directly from the rings. They do not copy a complete frame; a consumer cursor
+  advances only after checksum and callback processing succeed. Overrun recovery
+  drops the oldest bytes instead of allowing the parser to read overwritten data.
+- USART1 TX uses the CubeMX DMA stream for bounded frame transmission. IMU TX is
+  configuration-only and remains a short task-context transfer, because it is not
+  on the 250 Hz receive path.
+- MT6701 reads are fixed three-byte SPI transactions and ToF accesses are short
+  synchronous ST API transactions protected by the I2C bus mutex. DMA setup would
+  cost more than these transfers and would complicate bus ownership, so they do
+  not use DMA until measured traffic justifies it. PWM duty changes use timer CCR
+  writes; the timer generates the waveform in hardware without CPU bit-banging.
+- The control path exchanges fixed-size latest snapshots and has no dynamic
+  allocation or unbounded queue. Mutex-protected snapshot copies are bounded;
+  only continuous UART streams use ring buffering and zero-copy spans.
+- Hardware double-buffer mode is intentionally not layered on top of the UART
+  ring: circular DMA plus HT/TC/IDLE gives the same two-half wakeup behavior while
+  preserving one continuous address space for zero-copy spans. A second software
+  TX buffer is unnecessary while a single communication task owns the bounded
+  DMA transaction; adding a queue would only be justified after measured TX
+  contention.
 
 ## ToF receive path
 

@@ -16,6 +16,7 @@
 
 UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
+static int tx_semaphore_token;
 
 /** @brief 主机测试中不执行真实 UART 发送。 */
 HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *huart,
@@ -30,10 +31,64 @@ HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *huart,
   return HAL_OK;
 }
 
+/** @brief 主机测试立即完成 TX DMA，直接触发完成回调。 */
+HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *huart,
+                                        uint8_t *data,
+                                        uint16_t length)
+{
+  (void)data;
+  (void)length;
+  HAL_UART_TxCpltCallback(huart);
+  return HAL_OK;
+}
+
+/** @brief 主机测试中的 DMA 中止替身。 */
+HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef *huart)
+{
+  (void)huart;
+  return HAL_OK;
+}
+
+osSemaphoreId_t osSemaphoreNew(uint32_t max_count, uint32_t initial_count,
+                               const osSemaphoreAttr_t *attributes)
+{
+  (void)max_count;
+  (void)attributes;
+  tx_semaphore_token = (initial_count != 0U) ? 1 : 0;
+  return &tx_semaphore_token;
+}
+
+osStatus_t osSemaphoreAcquire(osSemaphoreId_t semaphore_id, uint32_t timeout)
+{
+  (void)timeout;
+  if ((semaphore_id == NULL) || (tx_semaphore_token == 0))
+  {
+    return osError;
+  }
+  tx_semaphore_token = 0;
+  return osOK;
+}
+
+osStatus_t osSemaphoreRelease(osSemaphoreId_t semaphore_id)
+{
+  if (semaphore_id == NULL)
+  {
+    return osError;
+  }
+  tx_semaphore_token = 1;
+  return osOK;
+}
+
 /** @brief 通信测试使用固定本地时钟，避免依赖 HAL tick。 */
 uint32_t Platform_TimeMilliseconds(void)
 {
   return 0U;
+}
+
+/** @brief 编解码测试使用 1:1 的毫秒到 tick 换算，避免链接真实 RTOS。 */
+uint32_t Platform_MillisecondsToKernelTicks(uint32_t milliseconds)
+{
+  return (milliseconds == 0U) ? 1U : milliseconds;
 }
 
 /** @brief 编解码测试不启动任何 RTOS 线程。 */

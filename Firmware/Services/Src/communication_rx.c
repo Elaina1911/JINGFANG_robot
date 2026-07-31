@@ -5,7 +5,7 @@
 #include "cmsis_os2.h"
 #include "platform.h"
 #include "platform_uart_rx.h"
-#include "protocol_stream.h"
+#include "protocol_byte_stream.h"
 #include "robot_state.h"
 
 #define COMMUNICATION_RECOVERY_DELAY_MS 100U

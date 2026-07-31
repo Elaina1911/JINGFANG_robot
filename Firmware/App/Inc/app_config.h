@@ -67,7 +67,6 @@
 #define APP_TELEMETRY_WHEEL_ODOM_PERIOD_MS     20U
 #define APP_TELEMETRY_IMU_PERIOD_MS            20U
 #define APP_TELEMETRY_TOF_PERIOD_MS            50U
-#define APP_TELEMETRY_BATTERY_PERIOD_MS       500U
 
 /* AB 霍尔编码器基线。 */
 #define APP_ENCODER_POLE_PAIRS                13U

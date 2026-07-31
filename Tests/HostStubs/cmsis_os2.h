@@ -12,6 +12,7 @@
 
 typedef void *osThreadId_t;
 typedef void *osMutexId_t;
+typedef void *osSemaphoreId_t;
 typedef int32_t osStatus_t;
 
 typedef struct
@@ -21,6 +22,14 @@ typedef struct
   void *cb_mem;
   uint32_t cb_size;
 } osMutexAttr_t;
+
+typedef struct
+{
+  const char *name;
+  uint32_t attr_bits;
+  void *cb_mem;
+  uint32_t cb_size;
+} osSemaphoreAttr_t;
 
 typedef struct
 {
@@ -56,5 +65,9 @@ osStatus_t osMutexAcquire(osMutexId_t mutex_id, uint32_t timeout);
 osStatus_t osMutexRelease(osMutexId_t mutex_id);
 osStatus_t osMutexDelete(osMutexId_t mutex_id);
 osStatus_t osDelay(uint32_t ticks);
+osSemaphoreId_t osSemaphoreNew(uint32_t max_count, uint32_t initial_count,
+                               const osSemaphoreAttr_t *attributes);
+osStatus_t osSemaphoreAcquire(osSemaphoreId_t semaphore_id, uint32_t timeout);
+osStatus_t osSemaphoreRelease(osSemaphoreId_t semaphore_id);
 
 #endif /* JINGFANG_TEST_CMSIS_OS2_H */

@@ -30,20 +30,6 @@ target_include_directories(protocol_crc_test PRIVATE
 
 add_test(NAME protocol_crc_test COMMAND protocol_crc_test)
 
-add_executable(protocol_stream_test
-    protocol_stream_test.c
-    crc16_test_backend.c
-    ../Firmware/Protocol/Src/protocol_crc.c
-    ../Firmware/Protocol/Src/protocol_stream.c
-)
-
-target_include_directories(protocol_stream_test PRIVATE
-    ../Firmware/Protocol/Inc
-    ../Firmware/Platform/Inc
-)
-
-add_test(NAME protocol_stream_test COMMAND protocol_stream_test)
-
 add_executable(chassis_protocol_test
     chassis_protocol_test.c
     crc16_test_backend.c

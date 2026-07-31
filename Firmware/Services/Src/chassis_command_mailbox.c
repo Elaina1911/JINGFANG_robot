@@ -3,8 +3,8 @@
  * @brief 通信任务到控制任务的 latest-value 命令邮箱。
  *
  * 发布者用奇数/偶数 sequence 实现轻量 seqlock：奇数表示字段正在写入，偶数
- * 表示一份可读快照。读取者发现首尾 sequence 不一致就重试，因此不会拼出半条
- * 速度命令；邮箱只保留最新命令，不积压历史队列。
+ * 表示一份可读快照。读取者发现发布进行中或首尾 sequence 不一致就放弃本次
+ * 读取，因此不会拼出半条速度命令；邮箱只保留最新命令，不积压历史队列。
  */
 #include "chassis_command_mailbox.h"
 
@@ -60,8 +60,9 @@ bool ChassisCommandMailbox_Publish(const ChassisCommand *command)
 }
 
 /**
- * @brief 读取一份内部一致的最新命令快照。
- * @note 若通信任务正在发布则忙等重试；该函数不阻塞等待“新命令”到达。
+ * @brief 非阻塞读取一份内部一致的最新命令快照。
+ * @note 若通信任务正在发布或本次读取跨越发布边界，立即返回 false；调用者应
+ *       将本周期输出置零并在下个周期重试，不能在高优先级控制任务中忙等。
  */
 bool ChassisCommandMailbox_Read(ChassisCommandSnapshot *snapshot)
 {
@@ -73,39 +74,33 @@ bool ChassisCommandMailbox_Read(ChassisCommandSnapshot *snapshot)
     return false;
   }
 
-  for (;;)
+  start_sequence = atomic_load_explicit(&mailbox_sequence,
+                                        memory_order_acquire);
+  if ((start_sequence & 1U) != 0U)
   {
-    start_sequence = atomic_load_explicit(&mailbox_sequence,
-                                          memory_order_acquire);
-    if ((start_sequence & 1U) != 0U)
-    {
-      continue;
-    }
-
-    snapshot->sequence = start_sequence;
-    snapshot->command.sample_time_ms = atomic_load_explicit(
-        &mailbox_sample_time_ms, memory_order_relaxed);
-    snapshot->command.enabled = atomic_load_explicit(&mailbox_enabled,
-                                                     memory_order_relaxed);
-    snapshot->command.twist.linear_mm_per_s = atomic_load_explicit(
-        &mailbox_linear_mm_per_s, memory_order_relaxed);
-    snapshot->command.twist.angular_mrad_per_s = atomic_load_explicit(
-        &mailbox_angular_mrad_per_s, memory_order_relaxed);
-    snapshot->command.twist.linear_accel_mm_per_s2 = atomic_load_explicit(
-        &mailbox_linear_accel_mm_per_s2, memory_order_relaxed);
-    snapshot->command.twist.angular_accel_mrad_per_s2 = atomic_load_explicit(
-        &mailbox_angular_accel_mrad_per_s2, memory_order_relaxed);
-    snapshot->command.twist.ttl_ms = (uint16_t)atomic_load_explicit(
-        &mailbox_ttl_ms, memory_order_relaxed);
-    snapshot->command.twist.flags = (uint8_t)atomic_load_explicit(
-        &mailbox_flags, memory_order_relaxed);
-
-    end_sequence = atomic_load_explicit(&mailbox_sequence, memory_order_acquire);
-    if (start_sequence == end_sequence)
-    {
-      return true;
-    }
+    return false;
   }
+
+  snapshot->sequence = start_sequence;
+  snapshot->command.sample_time_ms = atomic_load_explicit(
+      &mailbox_sample_time_ms, memory_order_relaxed);
+  snapshot->command.enabled = atomic_load_explicit(&mailbox_enabled,
+                                                   memory_order_relaxed);
+  snapshot->command.twist.linear_mm_per_s = atomic_load_explicit(
+      &mailbox_linear_mm_per_s, memory_order_relaxed);
+  snapshot->command.twist.angular_mrad_per_s = atomic_load_explicit(
+      &mailbox_angular_mrad_per_s, memory_order_relaxed);
+  snapshot->command.twist.linear_accel_mm_per_s2 = atomic_load_explicit(
+      &mailbox_linear_accel_mm_per_s2, memory_order_relaxed);
+  snapshot->command.twist.angular_accel_mrad_per_s2 = atomic_load_explicit(
+      &mailbox_angular_accel_mrad_per_s2, memory_order_relaxed);
+  snapshot->command.twist.ttl_ms = (uint16_t)atomic_load_explicit(
+      &mailbox_ttl_ms, memory_order_relaxed);
+  snapshot->command.twist.flags = (uint8_t)atomic_load_explicit(
+      &mailbox_flags, memory_order_relaxed);
+
+  end_sequence = atomic_load_explicit(&mailbox_sequence, memory_order_acquire);
+  return (start_sequence == end_sequence) && ((end_sequence & 1U) == 0U);
 }
 
 /** @brief 清零命令字段和 seqlock，恢复为禁用零速度。 */

@@ -61,7 +61,6 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Platform/Src/platform_uart_dma_rx.c
     Firmware/Platform/Src/platform_uart_imu.c
     Firmware/Protocol/Src/protocol_crc.c
-    Firmware/Protocol/Src/protocol_stream.c
     Firmware/Protocol/Src/chassis_protocol.c
     Firmware/Services/Src/communication.c
     Firmware/Services/Src/communication_command.c
