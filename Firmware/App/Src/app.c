@@ -4,6 +4,7 @@
 #include "cmsis_os2.h"
 #include "communication.h"
 #include "encoder.h"
+#include "imu.h"
 #include "motor_output.h"
 #include "obstacle.h"
 #include "platform.h"
@@ -34,6 +35,17 @@ void App_Run(void *argument)
     .left_direction_inverted = APP_ENCODER_LEFT_DIRECTION_INVERTED,
     .right_direction_inverted = APP_ENCODER_RIGHT_DIRECTION_INVERTED
   };
+  static const ImuConfig imu_config = {
+    .target_baudrate = APP_IMU_TARGET_BAUDRATE,
+    .fallback_baudrate = APP_IMU_FALLBACK_BAUDRATE,
+    .boot_probe_ms = APP_IMU_BOOT_PROBE_MS,
+    .retry_delay_ms = APP_IMU_RETRY_DELAY_MS,
+    .sample_timeout_ms = APP_IMU_SAMPLE_TIMEOUT_MS,
+    .command_timeout_ms = APP_IMU_COMMAND_TIMEOUT_MS,
+    .report_flags = APP_IMU_REPORT_FLAGS,
+    .return_rate_code = APP_IMU_RETURN_RATE_CODE,
+    .save_after_provision = true
+  };
   uint32_t next_wakeup;
   uint32_t now_ms;
   uint32_t period_ticks;
@@ -59,6 +71,11 @@ void App_Run(void *argument)
   if (!Communication_Start(APP_PROTOCOL_MAX_FRAGMENT_SIZE))
   {
     RobotState_RaiseFault(ROBOT_FAULT_COMMUNICATION);
+    Platform_Panic();
+  }
+  if (!Imu_Start(&imu_config))
+  {
+    RobotState_RaiseFault(ROBOT_FAULT_IMU_SENSOR);
     Platform_Panic();
   }
   if (!Obstacle_Start(&obstacle_config))

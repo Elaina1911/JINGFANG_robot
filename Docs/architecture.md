@@ -16,14 +16,16 @@ the application state machine owns the final permission to move.
   power-device drivers. The HAL-independent RZ7889 and quadrature decoder cores
   plus concrete two-wheel timer/GPIO bindings live here. The MT6701 SSI parser
   and angle tracker stay HAL-independent, while its SPI1/SPI4 board binding is
-  isolated in the device layer. VL53L0X/VL53L1X ST API cores and their
-  board-independent ToF wrappers also live here; obstacle decisions do not
-  belong in the vendor drivers.
+  isolated in the device layer. The Hiwonder 10-axis UART parser and its USART2
+  service adapter stay HAL-independent at the protocol boundary; the service
+  owns provisioning and latest snapshot publication. VL53L0X/VL53L1X ST API
+  cores and their board-independent ToF wrappers also live here; obstacle
+  decisions do not belong in the vendor drivers.
 - `Firmware/Protocol/`: byte-level framing, encoding, decoding, compatibility
   and protocol error mapping. It may use platform transport and CRC services,
   but does not own robot behavior.
-- `Firmware/Services/`: communication, parameters, telemetry and robot safety
-  state.
+- `Firmware/Services/`: communication, IMU, parameters, telemetry and robot
+  safety state.
 - `Firmware/Control/`: incremental PID, wheel-speed controller, kinematics,
   odometry and closed-loop control. This layer should remain independent of HAL
   and FreeRTOS.
@@ -33,10 +35,10 @@ the application state machine owns the final permission to move.
 
 The CubeMX `systemTask` runs at `osPriorityHigh`, calls `App_Run()`, composes the
 runtime services and then updates the safety state and enforces zero motor
-output when motion is not allowed every 10 ms. The
-communication and obstacle services each own one `osPriorityAboveNormal` task.
-Motor control tasks will be created only after the velocity-command path, the
-wheel-controller wiring and the emergency-stop interfaces are fixed.
+output when motion is not allowed every 10 ms. The communication, IMU and
+obstacle services each own one `osPriorityAboveNormal` task. Motor control tasks
+will be created only after the velocity-command path, the wheel-controller
+wiring and the emergency-stop interfaces are fixed.
 
 Current and planned execution model:
 
@@ -47,6 +49,7 @@ Current and planned execution model:
 | Control task (planned) | Dedicated timer notification, 500-1000 Hz | Realtime | Incremental PID wheel speed control and odometry |
 | System task | 10 ms | High | Safety state, command timeout and future watchdog supervision |
 | Communication task | UART DMA HT/TC/idle event | AboveNormal | Zero-copy frame decoding and communication error recovery |
+| IMU task | UART DMA HT/TC/idle event | AboveNormal | Hiwonder provisioning, report parsing, latest snapshot publication and recovery |
 | Obstacle task | 10 ms poll; sensors measure every 33-40 ms | AboveNormal | ToF lifecycle, freshness validation, recovery and directional snapshot publication |
 | Telemetry task (planned) | 20-100 ms | BelowNormal | Low-priority status transmission |
 
@@ -155,10 +158,23 @@ wheel-speed controller. It is not started by the app yet; AB Hall remains the
 active feedback source until bench tests decide whether MT6701 is primary,
 redundant diagnostic feedback or a future replacement.
 
+## IMU receive path
+
+The current IMU wiring uses USART2 on PD5/PD6. `PlatformUartDmaRx` is the shared
+transport helper used by USART1 and USART2; it owns the DMA circular buffer, the
+producer/consumer cursors and the IRQ-to-task wakeup path, while the protocol
+layer stays HAL-independent.
+
+The Hiwonder 10-axis UART parser recognizes `55 55` report frames and `55 AF`
+config frames. Checksum is the low 8 bits of the frame-wide sum. The IMU
+service owns the boot probe, fallback provisioning at 115200, the target
+921600 reconfigure, report enabling and latest snapshot publication. The app
+currently requests 250 Hz active reporting with `RETURNSET=0x1F`.
+
 ## STM32H7 constraints
 
-- DMA1/2 cannot access DTCM. The USART1 RX DMA ring is explicitly placed in the
-  `RAM_D2` `.dma_buffer` section.
+- DMA1/2 cannot access DTCM. The USART1 and USART2 RX DMA rings are explicitly
+  placed in the `RAM_D2` `.dma_buffer` section.
 - D-cache remains disabled until `RAM_D2` is configured as non-cacheable or an
   explicit cache-maintenance policy is implemented.
 - Interrupts that call RTOS APIs use priorities numerically greater than or
@@ -236,7 +252,7 @@ state is added.
   drive-board 12 PPR note or user-provided 13 pole pairs matches the real motor;
 - MT6701 bench validation and whether it is a diagnostic source, commutation
   source or future replacement for AB Hall feedback;
-- IMU model and sample rate;
+- IMU USART2 baud switching and save/reboot behavior on the actual module;
 - physical validation of XSHUT pull-up voltage, I2C rise time and the selected
   obstacle thresholds under the final sensor mounting;
 - directional velocity limiting policy for left/right obstacle detections;

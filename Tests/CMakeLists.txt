@@ -55,6 +55,17 @@ target_include_directories(dma_ring_cursor_test PRIVATE
 
 add_test(NAME dma_ring_cursor_test COMMAND dma_ring_cursor_test)
 
+add_executable(hiwonder_imu_test
+    hiwonder_imu_test.c
+    ../Firmware/Devices/IMU/Src/hiwonder_imu.c
+)
+
+target_include_directories(hiwonder_imu_test PRIVATE
+    ../Firmware/Devices/IMU/Inc
+)
+
+add_test(NAME hiwonder_imu_test COMMAND hiwonder_imu_test)
+
 add_executable(obstacle_policy_test
     obstacle_policy_test.c
     ../Firmware/Services/Src/obstacle_policy.c

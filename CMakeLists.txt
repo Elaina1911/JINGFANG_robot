@@ -50,10 +50,13 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Platform/Src/platform_i2c.c
     Firmware/Platform/Src/dma_ring_cursor.c
     Firmware/Platform/Src/platform_uart_rx.c
+    Firmware/Platform/Src/platform_uart_dma_rx.c
+    Firmware/Platform/Src/platform_uart_imu.c
     Firmware/Protocol/Src/protocol_crc.c
     Firmware/Protocol/Src/protocol_stream.c
     Firmware/Services/Src/communication.c
     Firmware/Services/Src/encoder.c
+    Firmware/Services/Src/imu.c
     Firmware/Services/Src/magnetic_encoder.c
     Firmware/Services/Src/robot_state.c
     Firmware/Services/Src/obstacle.c
@@ -66,6 +69,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Devices/Motor/Src/motor_board.c
     Firmware/Devices/Encoder/Src/quadrature_decoder.c
     Firmware/Devices/Encoder/Src/encoder_board.c
+    Firmware/Devices/IMU/Src/hiwonder_imu.c
     Firmware/Devices/MT6701/Src/mt6701.c
     Firmware/Devices/MT6701/Src/mt6701_board.c
     Firmware/Devices/ToF/VL53L0X/core/src/vl53l0x_api.c
@@ -91,6 +95,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Control/Inc
     Firmware/Devices/Motor/Inc
     Firmware/Devices/Encoder/Inc
+    Firmware/Devices/IMU/Inc
     Firmware/Devices/MT6701/Inc
     Firmware/Devices/ToF/Inc
     Firmware/Devices/ToF/VL53L0X/core/inc

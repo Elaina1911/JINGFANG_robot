@@ -83,6 +83,10 @@ void Error_Handler(void);
 #define DRV1_BI_GPIO_Port GPIOA
 #define DRV1_FI_Pin GPIO_PIN_7
 #define DRV1_FI_GPIO_Port GPIOA
+#define IMU_UART_TX_Pin GPIO_PIN_5
+#define IMU_UART_TX_GPIO_Port GPIOD
+#define IMU_UART_RX_Pin GPIO_PIN_6
+#define IMU_UART_RX_GPIO_Port GPIOD
 
 /* USER CODE BEGIN Private defines */
 

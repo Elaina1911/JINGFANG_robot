@@ -13,6 +13,8 @@
 - RTOS：FreeRTOS，使用 CMSIS-RTOS2 接口。
 - HAL 时基：TIM6；SysTick 留给 FreeRTOS。
 - 主机通信：USART1，115200、8N1、无硬件流控，DMA RX/TX。
+- 串口 IMU：USART2（PD5/PD6），目标 921600、回退 115200，250 Hz 主动上报，
+  `RETURNSET=0x1F`，DMA circular + idle/HT/TC + ring cursor 零拷贝解析。
 - 测距总线：两个 VL53L0X 共用 I2C1（PB6/PB7），一个 VL53L1X 独占 I2C2
   （PF1/PF0），两路均配置为 400 kHz Fast-mode。
 - ToF 拓扑：前向 L1X 为 I2C2 `0x29`/PC2；左 L0X 为 I2C1 `0x30`/PC0；
@@ -20,7 +22,7 @@
 - CAN：当前项目不使用。
 - D-cache：暂不启用，等待 DMA 缓冲区内存区域和一致性策略确定。
 - 控制安全：命令 250 ms 超时，超时后禁止运动并进入故障状态。
-- 任务优先级：系统安全任务 High；通信和避障任务 AboveNormal。
+- 任务优先级：系统安全任务 High；通信、避障和 IMU 任务 AboveNormal。
 - 两轮电机：RZ7889，DRV1 暂定左轮、DRV2 暂定右轮，20 kHz 双输入 PWM。
 - 两路 AB 霍尔：DRV1 `A=PC5/B=PC4` 暂定左轮，DRV2 `A=PA5/B=PA4`
   暂定右轮；TIM7 20 kHz GPIO 采样，按用户给定 13 极对、x4 解码，即
@@ -49,6 +51,7 @@
 | 2026-07-30 | 按原理图接入两路 RZ7889，配置 TIM2/TIM3 四路 20 kHz PWM，增加解耦驱动、板级绑定与唯一安全输出闸门 | RZ7889/安全闸门测试、7 项主机测试、CubeMX 再生成、目标编译 |
 | 2026-07-30 | 接入两路 AB 霍尔测速，配置 PA4/PA5/PC4/PC5 上拉输入和 TIM7 20 kHz 采样，增加四状态解码、无 RTOS ISR、速度估计与 10 ms 快照服务 | 11 项主机测试、目标编译 |
 | 2026-07-31 | 补 MT6701 SSI 磁编码器驱动核心、两路 SPI1/SPI4 板级绑定和磁编码服务适配；完成 CRC6、帧解析、解圈和 speed 估算主机测试 | 12 项主机测试、目标编译 |
+| 2026-07-31 | 串口 IMU 通过 USART2/PD5/PD6 接入，高性能 DMA 环形接收 + 空闲/半传输/全传输唤醒，Hiwonder 10 轴协议解析、`921600/115200` provisioning 和 latest snapshot 服务完成 | `hiwonder_imu_test`、目标编译 |
 
 ## 暂停项：串口图片协议
 
@@ -161,8 +164,8 @@
 | CubeMX CRC16-Modbus 后端及再生成 | 完成 | 当前后端参数正确；新协议仍需重新确认 CRC 规格 |
 | CRC 标准检查值 `0x4B37` | 完成 | 主机测试 + MCU 每次启动自检，仅验证后端 |
 | 旧帧解析器回归向量 | 完成 | 只覆盖流处理机制，不作为有效协议验收 |
-| 主机单元测试 | 完成 | 12/12 通过，新增 RZ7889 真值表/输入边界、MotorOutput 禁止/竞态/写失败、AB 解码、增量 PID、磁编码兼容控制器和 MT6701 core |
-| STM32H723 Debug 目标干净编译 | 完成 | Flash 116,456 B，DTCM 41,088 B，RAM_D2 1 KB |
+| 主机单元测试 | 完成 | 13/13 通过，新增 RZ7889 真值表/输入边界、MotorOutput 禁止/竞态/写失败、AB 解码、增量 PID、磁编码兼容控制器、MT6701 core 和 IMU 协议测试 |
+| STM32H723 Debug 目标干净编译 | 完成 | Flash 126,380 B，DTCM 41,768 B，RAM_D2 2 KB |
 | USART1 RX DMA 模式 | 完成 | `DMA_CIRCULAR` + ReceiveToIdle + HT/TC/IDLE |
 | 实板 CRC 与串口联调 | 未开始 | 需要硬件连接 |
 | VL53L0X/VL53L1X API、板级管理与避障服务编译 | 完成 | 驱动、板级生命周期和任务均已进入最终 ELF |
@@ -199,6 +202,8 @@
   边沿抖动仍需实测；`invalid_transition_count` 应作为线束/采样裕量诊断指标。
 - 编码器方向反转配置暂为 false，必须和电机正方向一起实测；不要靠图纸直接
   认定左右符号。
+- IMU 当前按 `USART2/921600/250Hz/0x1F` 方案落地，但仍需实板确认模块是否会
+  立即切换波特率，以及保存配置后是否要求掉电/重启才生效。
 - 仓库当前跟踪的 `tmp/` PDF/渲染资料与 CubeMX CMake 生成器使用的同名临时文件
   冲突；本次通过生成时临时移走并恢复该目录完成干净再生成。后续应把这些资料
   迁入 `Docs/`，否则直接生成会记录 `FileNotFoundException`，即使主要代码仍会生成。
@@ -228,5 +233,7 @@
 10. 编码器实板验证通过后，建立 500-1000 Hz 控制任务、latest-value
    速度邮箱、斜率限制和轮速闭环；现有 `MotorOutput` 继续作为唯一输出闸门。
 11. 增加 IWDG、任务心跳、栈高水位与控制周期超时监测；随后处理 D-cache 和
-   RWX LOAD 段。
+    RWX LOAD 段。
 12. 等修正版串口协议到位后重新设计通信业务层；图片 ACK/存储继续冻结。
+13. 串口 IMU 实板确认 USART2 PD5/PD6 波形、921600 收包稳定性，以及
+    provisioning 后是否需要重启模块才能让 BAUD 生效。

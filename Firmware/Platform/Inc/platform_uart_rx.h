@@ -12,8 +12,8 @@ extern "C" {
 #endif
 
 #define PLATFORM_UART_RX_BUFFER_SIZE  UINT32_C(1024)
-#define PLATFORM_UART_RX_SIGNAL_DATA  UINT32_C(0x00000001)
-#define PLATFORM_UART_RX_SIGNAL_ERROR UINT32_C(0x00000002)
+#define PLATFORM_UART_RX_SIGNAL_DATA   UINT32_C(0x00000001)
+#define PLATFORM_UART_RX_SIGNAL_ERROR  UINT32_C(0x00000002)
 
 bool PlatformUartRx_Start(osThreadId_t owner_task);
 bool PlatformUartRx_Recover(void);
