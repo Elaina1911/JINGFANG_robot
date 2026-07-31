@@ -111,6 +111,15 @@ non-zero PWM gateway and checks `RobotState_IsMotionAllowed()` both before and
 after a write. A board write failure coasts both motors and raises
 `ROBOT_FAULT_HARDWARE`.
 
+For bench bring-up there is a separate `JINGFANG_motor_test` firmware target
+under `Tests/MotorTest/`. It reuses only the generated HAL/FreeRTOS layer,
+platform registration, `RobotState` and `MotorOutput`; the formal application,
+encoder, IMU, ToF and communication services are not linked. The target runs a
+bounded no-encoder sequence: left forward, left reverse, right forward and
+right reverse. Each segment is limited to a small duty and duration, refreshes
+the command timestamp every 10 ms, and ends with coast. The wheels must be
+lifted off the ground before downloading this test firmware.
+
 FI=BI=0 (bridge outputs open) is the boot, standby, fault and inhibit default.
 FI=BI=1 braking is available explicitly but is not used automatically until
 mechanical stopping distance, current and drivetrain shock are measured. No

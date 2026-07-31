@@ -57,6 +57,7 @@
 | 2026-07-31 | 补最新值底盘命令邮箱 `chassis_command_mailbox`，后续通信层可直接发布速度指令而不堆积队列 | `chassis_command_mailbox_test` |
 | 2026-07-31 | 给底盘控制核心补安全层：绝对速度限幅和斜坡限速，避免命令突跳直接灌进轮速闭环 | `chassis_controller_test` |
 | 2026-07-31 | 给底盘控制核心接入 IMU 航向保持：直行时锁定当前 yaw，靠 PID 自动修正左右轮差速 | `chassis_controller_test` |
+| 2026-07-31 | 将无编码器电机实机点动测试移出正式固件，放入 `Tests/MotorTest/`，新增独立 `JINGFANG_motor_test` 目标 | 独立目标编译、默认正式固件编译 |
 
 ## 已废弃：串口图片协议
 
@@ -228,9 +229,9 @@
 
 ## 下一步
 
-1. 电机供电断开时先量 PA2/PA3/PA6/PA7：确认上电均为低、PWM 为 20 kHz、
+1. 按 [Docs/motor_test.md](motor_test.md) 构建并下载独立 `JINGFANG_motor_test`，架空两轮执行四方向点动，确认 PA2/PA3/PA6/PA7 上电均为低、PWM 为 20 kHz、
    0%/10%/50%/100% 占空比正确，且 FI/BI 不同时出现非预期高电平。
-2. 架空两轮、限流供电并从 5%-10% 占空比开始，确认 DRV1/DRV2 左右对应和
+2. 测试完成后再构建正式 `JINGFANG_robot`；然后架空两轮、限流供电并从 5%-10% 占空比开始，确认 DRV1/DRV2 左右对应和
    正方向；只通过 `APP_MOTOR_*_DIRECTION_INVERTED` 修正逻辑方向。
 3. 测量起转死区、空载电流、堵转趋势和刹车冲击，再决定零速使用滑行还是刹车；
    未完成这些测试前不接入自动 ACTIVE/运动命令。

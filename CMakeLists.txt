@@ -21,6 +21,10 @@ endif()
 # Set the project name
 set(CMAKE_PROJECT_NAME JINGFANG_robot)
 
+option(BUILD_MOTOR_TEST_FIRMWARE
+       "构建独立的无编码器电机实机测试固件"
+       OFF)
+
 # Include toolchain file
 include("cmake/gcc-arm-none-eabi.cmake")
 
@@ -123,3 +127,7 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
     # Add user defined libraries
 )
+
+if(BUILD_MOTOR_TEST_FIRMWARE)
+    add_subdirectory(Tests/MotorTest)
+endif()
