@@ -23,6 +23,7 @@
 - D-cache：暂不启用，等待 DMA 缓冲区内存区域和一致性策略确定。
 - 控制安全：命令 250 ms 超时，超时后禁止运动并进入故障状态。
 - 任务优先级：系统安全任务 High；通信、避障和 IMU 任务 AboveNormal。
+- 底盘几何：两动力轮差速转向，轮径 130 mm，轮距 300 mm，控制和里程计按该基线换算。
 - 两轮电机：RZ7889，DRV1 暂定左轮、DRV2 暂定右轮，20 kHz 双输入 PWM。
 - 两路 AB 霍尔：DRV1 `A=PC5/B=PC4` 暂定左轮，DRV2 `A=PA5/B=PA4`
   暂定右轮；TIM7 20 kHz GPIO 采样，按用户给定 13 极对、x4 解码，即
@@ -213,6 +214,17 @@
   迁入 `Docs/`，否则直接生成会记录 `FileNotFoundException`，即使主要代码仍会生成。
 - ST VL53L0X 原厂代码存在若干未使用参数等编译告警，不修改 Vendor core；
   工程自身代码当前无新增编译错误。
+
+## 通信参数服务收敛（2026-07-31）
+
+- 已确认当前参数服务只实现四个运行时可写项：`0x0050..0x0053`。
+- `0x0001..0x0004` 和 `0x0030..0x0033` 保留为只读硬件/安全配置查询。
+- 修正 `CMD_PARAM_SET` 标志位解释：`SAVE/APPLY_NOW/VERIFY` 分别对应 bit0/bit1/bit2。
+- 当前没有非易失存储，带 `SAVE` 的写请求明确返回 `DENIED`；不会伪报 `PERSISTED`。
+- 运行时参数统一要求 `U16`，写入立即生效；`VERIFY` 请求才回读 `PARAM_VALUE`。
+- 通信服务已按职责拆为 `communication_rx.c`、`communication_command.c`、
+  `communication_parameters.c`、`communication_telemetry.c` 和保留公共入口的
+  `communication.c`；任务、邮箱和协议帧语义保持不变。
 
 ## 下一步
 

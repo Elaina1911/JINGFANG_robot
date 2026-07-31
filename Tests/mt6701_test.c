@@ -1,3 +1,9 @@
+/**
+ * @file mt6701_test.c
+ * @brief JINGFANG 巡检机器人 mt6701_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "mt6701.h"
 
 #include <assert.h>
@@ -13,6 +19,7 @@ typedef struct
   bool fail_next;
 } FakeTransport;
 
+/** @brief 按 MT6701 参考多项式计算 CRC6，作为驱动实现的独立测试基准。 */
 static uint8_t ReferenceCrc6(uint32_t payload)
 {
   const uint32_t polynomial = 0x43U;
@@ -32,6 +39,7 @@ static uint8_t ReferenceCrc6(uint32_t payload)
   return (uint8_t)(remainder & ((1U << MT6701_CRC_BITS) - 1U));
 }
 
+/** @brief 组装 MT6701 角度、状态字段组成的 18 位有效载荷。 */
 static uint32_t Payload(uint16_t raw_angle, uint8_t status)
 {
   return (((uint32_t)raw_angle & MT6701_ANGLE_MASK) <<
@@ -39,6 +47,7 @@ static uint32_t Payload(uint16_t raw_angle, uint8_t status)
          ((uint32_t)status & ((1U << MT6701_STATUS_BITS) - 1U));
 }
 
+/** @brief 组装包含角度、状态和 CRC6 的完整 MT6701 24 位 SSI 帧。 */
 static uint32_t Frame(uint16_t raw_angle, uint8_t status)
 {
   uint32_t payload = Payload(raw_angle, status);
@@ -47,6 +56,7 @@ static uint32_t Frame(uint16_t raw_angle, uint8_t status)
          Mt6701_CalculateCrc6(payload);
 }
 
+/** @brief 根据角度计数差和时间间隔计算预期 milli-rpm 测试值。 */
 static int32_t ExpectedRpmMilli(int32_t delta, uint32_t elapsed_ms)
 {
   return (int32_t)(((int64_t)delta * 60000000LL) /
@@ -54,6 +64,7 @@ static int32_t ExpectedRpmMilli(int32_t delta, uint32_t elapsed_ms)
                     (int64_t)elapsed_ms));
 }
 
+/** @brief 从伪传输接口返回预置 MT6701 帧，模拟 SPI 读取成功或失败。 */
 static bool FakeReadFrame(void *context, uint32_t *frame)
 {
   FakeTransport *transport = (FakeTransport *)context;
@@ -68,6 +79,7 @@ static bool FakeReadFrame(void *context, uint32_t *frame)
   return true;
 }
 
+/** @brief 为本文件测试夹具提供独立的输入、回调或桩实现。 */
 static Mt6701 NewEncoder(FakeTransport *transport, bool direction_inverted)
 {
   Mt6701 encoder;
@@ -81,6 +93,7 @@ static Mt6701 NewEncoder(FakeTransport *transport, bool direction_inverted)
   return encoder;
 }
 
+/** @brief 验证 MT6701 CRC6 实现与独立参考算法一致。 */
 static void Test_CrcMatchesReference(void)
 {
   static const uint32_t payloads[] = {
@@ -99,6 +112,7 @@ static void Test_CrcMatchesReference(void)
   }
 }
 
+/** @brief 验证 MT6701 24 位帧能正确解出角度和状态。 */
 static void Test_ParseFrame(void)
 {
   uint32_t frame = Frame(0x1234U, 0x04U);
@@ -116,6 +130,7 @@ static void Test_ParseFrame(void)
   assert(sample.received_crc == sample.expected_crc);
 }
 
+/** @brief 验证 CRC 错误会计数且不发布有效角度。 */
 static void Test_CrcErrorIsReported(void)
 {
   uint32_t frame = Frame(0x1234U, 0x00U) ^ 0x01U;
@@ -126,6 +141,7 @@ static void Test_CrcErrorIsReported(void)
   assert(sample.received_crc != sample.expected_crc);
 }
 
+/** @brief 验证角度跨 0 点正向解圈和累计位置连续。 */
 static void Test_UpdateUnwrapsForwardAcrossZero(void)
 {
   const uint32_t frames[] = {
@@ -150,6 +166,7 @@ static void Test_UpdateUnwrapsForwardAcrossZero(void)
   assert(snapshot.rpm_milli == ExpectedRpmMilli(434, 10U));
 }
 
+/** @brief 验证方向反相只交换 FI/BI，不改变零停机模式。 */
 static void Test_DirectionInversion(void)
 {
   const uint32_t frames[] = {
@@ -173,6 +190,7 @@ static void Test_DirectionInversion(void)
   assert(snapshot.rpm_milli == ExpectedRpmMilli(-20, 10U));
 }
 
+/** @brief 验证磁场状态异常时位置不前进但错误被记录。 */
 static void Test_StatusErrorDoesNotAdvancePosition(void)
 {
   const uint32_t frames[] = {
@@ -198,6 +216,7 @@ static void Test_StatusErrorDoesNotAdvancePosition(void)
   assert(snapshot.status_error_count == 1U);
 }
 
+/** @brief 验证 SPI 传输失败会计数并清除该路有效位。 */
 static void Test_TransferFailureIsCounted(void)
 {
   const uint32_t frames[] = {
@@ -216,6 +235,7 @@ static void Test_TransferFailureIsCounted(void)
   assert(snapshot.transfer_error_count == 1U);
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   Test_CrcMatchesReference();

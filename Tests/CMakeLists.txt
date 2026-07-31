@@ -44,6 +44,20 @@ target_include_directories(protocol_stream_test PRIVATE
 
 add_test(NAME protocol_stream_test COMMAND protocol_stream_test)
 
+add_executable(chassis_protocol_test
+    chassis_protocol_test.c
+    crc16_test_backend.c
+    ../Firmware/Protocol/Src/protocol_crc.c
+    ../Firmware/Protocol/Src/chassis_protocol.c
+)
+
+target_include_directories(chassis_protocol_test PRIVATE
+    ../Firmware/Protocol/Inc
+    ../Firmware/Platform/Inc
+)
+
+add_test(NAME chassis_protocol_test COMMAND chassis_protocol_test)
+
 add_executable(dma_ring_cursor_test
     dma_ring_cursor_test.c
     ../Firmware/Platform/Src/dma_ring_cursor.c

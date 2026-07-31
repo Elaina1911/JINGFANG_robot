@@ -1,8 +1,15 @@
+/**
+ * @file dma_ring_cursor_test.c
+ * @brief JINGFANG 巡检机器人 dma_ring_cursor_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "dma_ring_cursor.h"
 
 #include <assert.h>
 #include <stdint.h>
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestProducerPositions(void)
 {
   DmaRingCursor cursor;
@@ -29,6 +36,7 @@ static void TestProducerPositions(void)
   assert(!DmaRingCursor_RecordPosition(&cursor, 257U, &produced));
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestConsumeAndWrap(void)
 {
   DmaRingCursor cursor;
@@ -47,6 +55,7 @@ static void TestConsumeAndWrap(void)
   assert(!DmaRingCursor_Consume(&cursor, 185U));
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestOverrunKeepsNewestBytes(void)
 {
   DmaRingCursor cursor;
@@ -67,6 +76,7 @@ static void TestOverrunKeepsNewestBytes(void)
   assert(DmaRingCursor_Available(&cursor) == 0U);
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestMonotonicCounterWrap(void)
 {
   DmaRingCursor cursor;
@@ -77,6 +87,7 @@ static void TestMonotonicCounterWrap(void)
   assert(DmaRingCursor_Available(&cursor) == 16U);
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   TestProducerPositions();

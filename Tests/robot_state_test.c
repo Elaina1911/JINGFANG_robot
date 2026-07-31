@@ -1,9 +1,16 @@
+/**
+ * @file robot_state_test.c
+ * @brief JINGFANG 巡检机器人 robot_state_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "robot_state.h"
 
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 
+/** @brief 验证安全状态启用条件和命令超时自动禁止运动。 */
 static void Test_EnableAndCommandTimeout(void)
 {
   RobotStateSnapshot snapshot;
@@ -28,6 +35,7 @@ static void Test_EnableAndCommandTimeout(void)
   assert(snapshot.state == ROBOT_STATE_STANDBY);
 }
 
+/** @brief 验证锁存故障阻止重新进入 ACTIVE。 */
 static void Test_FaultBlocksEnable(void)
 {
   assert(RobotState_Init(250U));
@@ -37,6 +45,7 @@ static void Test_FaultBlocksEnable(void)
   assert(!RobotState_IsMotionAllowed(10U));
 }
 
+/** @brief 验证毫秒 tick 回绕不破坏样本年龄判断。 */
 static void Test_TimeWraparound(void)
 {
   const uint32_t command_time = UINT32_MAX - 10U;
@@ -47,6 +56,7 @@ static void Test_TimeWraparound(void)
   assert(RobotState_IsMotionAllowed(5U));
 }
 
+/** @brief 验证瞬时运动禁止不会被误记为锁存故障。 */
 static void Test_MotionInhibitIsNotLatchedFault(void)
 {
   RobotStateSnapshot snapshot;
@@ -73,6 +83,7 @@ static void Test_MotionInhibitIsNotLatchedFault(void)
   assert(snapshot.motion_allowed);
 }
 
+/** @brief 验证清除一个禁止位不会清掉其他禁止原因。 */
 static void Test_MotionInhibitBitsDoNotClearEachOther(void)
 {
   RobotStateSnapshot snapshot;
@@ -94,6 +105,7 @@ static void Test_MotionInhibitBitsDoNotClearEachOther(void)
   assert(RobotState_RequestEnable(10U));
 }
 
+/** @brief 验证避障故障恢复后仍需显式重新使能。 */
 static void Test_RecoveredObstacleFaultDoesNotAutoEnable(void)
 {
   RobotStateSnapshot snapshot;
@@ -110,6 +122,7 @@ static void Test_RecoveredObstacleFaultDoesNotAutoEnable(void)
   assert(!snapshot.motion_allowed);
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   Test_EnableAndCommandTimeout();

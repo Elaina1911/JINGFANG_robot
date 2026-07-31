@@ -1,3 +1,9 @@
+/**
+ * @file motor_output_test.c
+ * @brief JINGFANG 巡检机器人 motor_output_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "motor_output.h"
 
 #include <assert.h>
@@ -23,6 +29,7 @@ static unsigned int motion_allowed_count;
 static unsigned int motion_allowed_index;
 static RobotFaultMask raised_faults;
 
+/** @brief 提供电机板级测试桩，记录控制器对硬件输出接口的调用。 */
 bool MotorBoard_Init(const MotorBoardConfig *config)
 {
   assert(config != NULL);
@@ -31,6 +38,7 @@ bool MotorBoard_Init(const MotorBoardConfig *config)
   return board_init_result;
 }
 
+/** @brief 提供电机板级测试桩，记录控制器对硬件输出接口的调用。 */
 bool MotorBoard_SetDuty(int16_t left_duty, int16_t right_duty)
 {
   board_left_duty = left_duty;
@@ -39,6 +47,7 @@ bool MotorBoard_SetDuty(int16_t left_duty, int16_t right_duty)
   return board_write_result;
 }
 
+/** @brief 提供电机板级测试桩，记录控制器对硬件输出接口的调用。 */
 bool MotorBoard_StopAll(Rz7889StopMode mode)
 {
   board_last_stop_mode = mode;
@@ -46,6 +55,7 @@ bool MotorBoard_StopAll(Rz7889StopMode mode)
   return board_stop_result;
 }
 
+/** @brief 提供机器人安全状态测试桩，控制并记录运动闸门或故障上报。 */
 bool RobotState_IsMotionAllowed(uint32_t now_ms)
 {
   (void)now_ms;
@@ -53,11 +63,13 @@ bool RobotState_IsMotionAllowed(uint32_t now_ms)
   return motion_allowed_values[motion_allowed_index++];
 }
 
+/** @brief 提供机器人安全状态测试桩，控制并记录运动闸门或故障上报。 */
 void RobotState_RaiseFault(RobotFaultMask faults)
 {
   raised_faults |= faults;
 }
 
+/** @brief 设置安全闸门桩的返回序列，覆盖先允许后拒绝等路径。 */
 static void SetMotionAllowed(bool first, bool second, unsigned int count)
 {
   motion_allowed_values[0] = first;
@@ -66,6 +78,7 @@ static void SetMotionAllowed(bool first, bool second, unsigned int count)
   motion_allowed_index = 0U;
 }
 
+/** @brief 清零电机板和安全状态桩的调用记录。 */
 static void ResetCalls(void)
 {
   board_write_result = true;
@@ -75,6 +88,7 @@ static void ResetCalls(void)
   raised_faults = ROBOT_FAULT_NONE;
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   assert(MotorOutput_Init(true, false));

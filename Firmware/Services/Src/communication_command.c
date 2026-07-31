@@ -1,0 +1,570 @@
+#include "communication_internal.h"
+
+#include <stdint.h>
+
+#include "chassis_command_mailbox.h"
+#include "platform.h"
+#include "robot_state.h"
+
+/**
+ * @file communication_command.c
+ * @brief 底盘串口命令校验、去重和状态分发。
+ *
+ * 本模块只负责把协议帧转换为底盘命令或状态动作，不参与 DMA 收包和
+ * 遥测调度；命令仍通过 latest-value mailbox 发布。
+ */
+
+/** @brief 判断请求帧是否要求下位机返回 ACK/NACK。 */
+bool Communication_FrameHasAckRequest(const ChassisProtocolFrameView *frame)
+{
+  return (frame != NULL) &&
+         ((frame->flags & CHASSIS_PROTOCOL_FLAG_ACK_REQ) != 0U);
+}
+
+/**
+ * @brief 判断 8 位命令序号是否为重复帧或旧帧。
+ *
+ * 使用模 256 的半范围比较：`sequence - latest` 在 1..127 表示更新，在
+ * 128..255 表示旧帧，0 表示相同序号。因此 255 -> 0 的正常回绕仍会被接受；
+ * 相同序号不在本函数中判旧，业务动作本身必须保持幂等。
+ */
+bool Communication_CommandSequenceIsStale(uint8_t sequence)
+{
+  if (!communication_context.last_command_frame_valid)
+  {
+    return false;
+  }
+
+  /* 半范围规则只拒绝明确落在最新序号“后半圈”的旧帧。 */
+  return (uint8_t)(sequence - communication_context.last_command_frame_seq) >=
+         UINT8_C(0x80);
+}
+
+/** @brief 记录最后一次被业务层接受的命令时间和序号，供 TTL 与去重使用。 */
+void Communication_RecordAcceptedCommand(uint32_t now_ms,
+                                                uint8_t sequence)
+{
+  communication_context.last_command_frame_ms = now_ms;
+  communication_context.last_command_frame_seq = sequence;
+  communication_context.last_command_frame_valid = true;
+}
+
+
+/**
+ * @brief 返回成功响应，包含被响应帧的 TYPE、SEQ、状态和诊断 detail。
+ * @return 协议编码和 UART 发送均成功时返回 true。
+ */
+bool Communication_SendAck(uint8_t ref_type,
+                                  uint8_t ref_seq,
+                                  uint8_t status,
+                                  uint32_t detail)
+{
+  uint8_t payload[12];
+
+  Communication_WriteU32Le(&payload[0], Platform_TimeMilliseconds());
+  payload[4] = ref_type;
+  payload[5] = ref_seq;
+  payload[6] = status;
+  payload[7] = 0U;
+  Communication_WriteU32Le(&payload[8], detail);
+  return Communication_SendFrame(CHASSIS_PROTOCOL_ACK,
+                                 CHASSIS_PROTOCOL_FLAG_RESPONSE,
+                                 payload, sizeof(payload));
+}
+
+/**
+ * @brief 返回拒绝响应，并通过状态码/detail 说明长度、范围或状态错误。
+ */
+bool Communication_SendNack(uint8_t ref_type,
+                                   uint8_t ref_seq,
+                                   uint8_t status,
+                                   uint32_t detail)
+{
+  uint8_t payload[12];
+
+  Communication_WriteU32Le(&payload[0], Platform_TimeMilliseconds());
+  payload[4] = ref_type;
+  payload[5] = ref_seq;
+  payload[6] = status;
+  payload[7] = 0U;
+  Communication_WriteU32Le(&payload[8], detail);
+  return Communication_SendFrame(CHASSIS_PROTOCOL_NACK,
+                                 CHASSIS_PROTOCOL_FLAG_RESPONSE,
+                                 payload, sizeof(payload));
+}
+
+
+/** @brief 判断邮箱中的运动命令是否存在且未超过配置的通信超时。 */
+static bool Communication_CommandFresh(uint32_t now_ms)
+{
+  if (communication_context.command.sample_time_ms == 0U)
+  {
+    return false;
+  }
+
+  return ((uint32_t)(now_ms - communication_context.command.sample_time_ms) <
+          communication_context.command_timeout_ms);
+}
+
+/** @brief 判断模式是否属于允许申请电机使能的运行模式。 */
+static bool Communication_ModeAllowsEnable(uint8_t mode)
+{
+  switch (mode)
+  {
+    case COMMUNICATION_MODE_ACTIVE:
+    case COMMUNICATION_MODE_MANUAL:
+    case COMMUNICATION_MODE_DOCK_ASSIST:
+      return true;
+
+    default:
+      return false;
+  }
+}
+
+/**
+ * @brief 将当前速度目标和 motion_armed 状态原子发布到 latest-value mailbox。
+ * @note 发布只更新控制任务下一周期读取的快照，不直接操作 PWM。
+ */
+void Communication_PublishCommand(void)
+{
+  communication_context.command.enabled = communication_context.motion_armed;
+  (void)ChassisCommandMailbox_Publish(&communication_context.command);
+}
+
+
+/**
+ * @brief 解析并发布 ROS 底盘速度命令。
+ *
+ * payload 单位依次为 mm/s、mrad/s、mm/s^2、mrad/s^2、ms。保留字必须为 0；
+ * SOFT_STOP、HOLD_YAW 等 flags 原样交给控制层解释。合法命令刷新通信看门狗，
+ * 但电机是否允许运动仍由 motion_armed 与 RobotState 的最终闸门决定。
+ */
+static bool Communication_HandleTwist(const ChassisProtocolEvent *event,
+                                      uint32_t now_ms,
+                                      uint8_t *response_status)
+{
+  int16_t linear_mm_per_s = 0;
+  int16_t angular_mrad_per_s = 0;
+  int16_t linear_accel_mm_per_s2 = 0;
+  int16_t angular_accel_mrad_per_s2 = 0;
+  uint16_t ttl_ms = 0U;
+  uint8_t twist_flags = 0U;
+  uint8_t reserved = 0U;
+
+  if ((event == NULL) || (response_status == NULL))
+  {
+    return false;
+  }
+
+  if (!Communication_ReadI16(&event->frame, 0U, &linear_mm_per_s) ||
+      !Communication_ReadI16(&event->frame, 2U, &angular_mrad_per_s) ||
+      !Communication_ReadI16(&event->frame, 4U, &linear_accel_mm_per_s2) ||
+      !Communication_ReadI16(&event->frame, 6U, &angular_accel_mrad_per_s2) ||
+      !Communication_ReadU16(&event->frame, 8U, &ttl_ms) ||
+      !Communication_ReadU8(&event->frame, 10U, &twist_flags) ||
+      !Communication_ReadU8(&event->frame, 11U, &reserved) ||
+      (reserved != 0U))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_LENGTH;
+    return false;
+  }
+
+  /* 先完整校验 payload，再一次性覆盖 latest-value 命令，避免发布半更新状态。 */
+  communication_context.command.sample_time_ms = now_ms;
+  communication_context.command.twist.linear_mm_per_s = linear_mm_per_s;
+  communication_context.command.twist.angular_mrad_per_s = angular_mrad_per_s;
+  communication_context.command.twist.linear_accel_mm_per_s2 =
+      linear_accel_mm_per_s2;
+  communication_context.command.twist.angular_accel_mrad_per_s2 =
+      angular_accel_mrad_per_s2;
+  communication_context.command.twist.ttl_ms = ttl_ms;
+  communication_context.command.twist.flags = twist_flags;
+  RobotState_NotifyCommand(now_ms);
+  Communication_PublishCommand();
+  communication_context.last_command_frame_ms = now_ms;
+  communication_context.last_command_frame_seq = event->frame.sequence;
+  communication_context.last_command_frame_valid = true;
+
+  if (Communication_FrameHasAckRequest(&event->frame))
+  {
+    if (!Communication_SendAck(event->frame.type, event->frame.sequence,
+                              CHASSIS_PROTOCOL_STATUS_OK, 0U))
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_INTERNAL;
+      return false;
+    }
+  }
+
+  *response_status = CHASSIS_PROTOCOL_STATUS_OK;
+  return true;
+}
+
+/**
+ * @brief 执行底盘运行模式切换和使能申请。
+ *
+ * ACTIVE/MANUAL/DOCK_ASSIST 必须已有新鲜速度命令，避免一条孤立使能命令恢复
+ * 历史速度。FAULT_RESET/ESTOP 路径始终撤销 motion_armed；清故障仅作用于
+ * ROBOT_FAULT_CLEARABLE_MASK，不会绕过仍然存在的安全条件。
+ */
+static bool Communication_HandleMode(const ChassisProtocolEvent *event,
+                                     uint32_t now_ms,
+                                     uint8_t *response_status)
+{
+  uint8_t mode = 0U;
+  uint8_t source = 0U;
+  uint8_t flags = 0U;
+  uint8_t reserved = 0U;
+  bool clear_faults = false;
+  bool request_enable = false;
+  bool accepted = false;
+
+  if ((event == NULL) || (response_status == NULL))
+  {
+    return false;
+  }
+
+  if (!Communication_ReadU8(&event->frame, 0U, &mode) ||
+      !Communication_ReadU8(&event->frame, 1U, &source) ||
+      !Communication_ReadU8(&event->frame, 2U, &flags) ||
+      !Communication_ReadU8(&event->frame, 3U, &reserved) ||
+      (reserved != 0U))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_LENGTH;
+    return false;
+  }
+
+  clear_faults = ((flags & UINT8_C(0x01)) != 0U);
+  request_enable = Communication_ModeAllowsEnable(mode);
+
+  if ((mode == COMMUNICATION_MODE_ACTIVE) ||
+      (mode == COMMUNICATION_MODE_MANUAL) ||
+      (mode == COMMUNICATION_MODE_DOCK_ASSIST))
+  {
+    /* 使能前先验证速度命令 TTL，防止“先发速度、很久后再使能”。 */
+    if (!Communication_CommandFresh(now_ms))
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_BAD_STATE;
+      return false;
+    }
+  }
+
+  if (clear_faults || (mode == COMMUNICATION_MODE_FAULT_RESET))
+  {
+    RobotState_ClearFaults(ROBOT_FAULT_CLEARABLE_MASK);
+  }
+
+  switch (mode)
+  {
+    case COMMUNICATION_MODE_STANDBY:
+      communication_context.motion_armed = false;
+      communication_context.current_mode = mode;
+      communication_context.current_source = source;
+      RobotState_RequestDisable();
+      accepted = true;
+      break;
+
+    case COMMUNICATION_MODE_ACTIVE:
+    case COMMUNICATION_MODE_MANUAL:
+    case COMMUNICATION_MODE_DOCK_ASSIST:
+      if (!RobotState_RequestEnable(now_ms))
+      {
+        *response_status = CHASSIS_PROTOCOL_STATUS_BAD_STATE;
+        return false;
+      }
+      communication_context.motion_armed = request_enable;
+      communication_context.current_mode = mode;
+      communication_context.current_source = source;
+      accepted = true;
+      break;
+
+    case COMMUNICATION_MODE_FAULT_RESET:
+      communication_context.motion_armed = false;
+      communication_context.current_mode = mode;
+      communication_context.current_source = source;
+      RobotState_RequestDisable();
+      accepted = true;
+      break;
+
+    case COMMUNICATION_MODE_ESTOP_ASSERT:
+      communication_context.motion_armed = false;
+      communication_context.current_mode = mode;
+      communication_context.current_source = source;
+      RobotState_AssertEstop();
+      RobotState_RequestDisable();
+      accepted = true;
+      break;
+
+    case COMMUNICATION_MODE_ESTOP_RELEASE:
+      communication_context.motion_armed = false;
+      communication_context.current_mode = mode;
+      communication_context.current_source = source;
+      RobotState_ReleaseEstop();
+      RobotState_RequestDisable();
+      accepted = true;
+      break;
+
+    default:
+      *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
+      return false;
+  }
+
+  if (accepted)
+  {
+    Communication_PublishCommand();
+    communication_context.last_command_frame_ms = now_ms;
+    communication_context.last_command_frame_seq = event->frame.sequence;
+    communication_context.last_command_frame_valid = true;
+    if (Communication_FrameHasAckRequest(&event->frame))
+    {
+      if (!Communication_SendAck(event->frame.type, event->frame.sequence,
+                                CHASSIS_PROTOCOL_STATUS_OK, 0U))
+      {
+        *response_status = CHASSIS_PROTOCOL_STATUS_INTERNAL;
+        return false;
+      }
+    }
+    *response_status = CHASSIS_PROTOCOL_STATUS_OK;
+    return true;
+  }
+
+  *response_status = CHASSIS_PROTOCOL_STATUS_BAD_STATE;
+  return false;
+}
+
+/**
+ * @brief 执行急停置位或释放，并强制撤销运动使能。
+ *
+ * 急停释放只解除 estop 锁存，不自动重新使能；上位机必须重新发送新鲜速度命令
+ * 和运行模式命令，旧速度不会恢复。
+ */
+static bool Communication_HandleEstop(const ChassisProtocolEvent *event,
+                                      uint32_t now_ms,
+                                      uint8_t *response_status)
+{
+  uint8_t action = 0U;
+  uint8_t source = 0U;
+  uint8_t reason = 0U;
+  uint8_t reserved = 0U;
+
+  (void)now_ms;
+  if ((event == NULL) || (response_status == NULL))
+  {
+    return false;
+  }
+
+  if (!Communication_ReadU8(&event->frame, 0U, &action) ||
+      !Communication_ReadU8(&event->frame, 1U, &source) ||
+      !Communication_ReadU8(&event->frame, 2U, &reason) ||
+      !Communication_ReadU8(&event->frame, 3U, &reserved) ||
+      (reserved != 0U))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_LENGTH;
+    return false;
+  }
+
+  communication_context.motion_armed = false;
+  communication_context.current_source = source;
+
+  switch (action)
+  {
+    case 0U:
+      communication_context.current_mode = COMMUNICATION_MODE_ESTOP_ASSERT;
+      RobotState_AssertEstop();
+      RobotState_RequestDisable();
+      break;
+
+    case 1U:
+      communication_context.current_mode = COMMUNICATION_MODE_ESTOP_RELEASE;
+      RobotState_ReleaseEstop();
+      RobotState_RequestDisable();
+      break;
+
+    default:
+      *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
+      return false;
+  }
+
+  Communication_PublishCommand();
+  communication_context.last_command_frame_ms = now_ms;
+  communication_context.last_command_frame_seq = event->frame.sequence;
+  communication_context.last_command_frame_valid = true;
+  if (Communication_FrameHasAckRequest(&event->frame))
+  {
+    if (!Communication_SendAck(event->frame.type, event->frame.sequence,
+                              CHASSIS_PROTOCOL_STATUS_OK, reason))
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_INTERNAL;
+      return false;
+    }
+  }
+
+  *response_status = CHASSIS_PROTOCOL_STATUS_OK;
+  return true;
+}
+
+/**
+ * @brief 接收上位机 Unix 毫秒时间并建立有限有效期的时间同步基准。
+ * @note 本接口只更新通信遥测时间基准，不调整 RTOS tick 或 MCU 系统时钟。
+ */
+static bool Communication_HandleTimeSync(const ChassisProtocolEvent *event,
+                                         uint32_t now_ms,
+                                         uint8_t *response_status)
+{
+  uint64_t unix_ms = 0U;
+
+  if ((event == NULL) || (response_status == NULL))
+  {
+    return false;
+  }
+
+  if (!Communication_ReadU64(&event->frame, 0U, &unix_ms))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_LENGTH;
+    return false;
+  }
+
+  communication_context.last_time_sync_unix_ms = unix_ms;
+  communication_context.time_sync_valid = true;
+  communication_context.time_sync_valid_until_ms =
+      now_ms + COMMUNICATION_TIME_SYNC_VALID_MS;
+  communication_context.last_command_frame_ms = now_ms;
+  communication_context.last_command_frame_seq = event->frame.sequence;
+  communication_context.last_command_frame_valid = true;
+
+  if (Communication_FrameHasAckRequest(&event->frame))
+  {
+    if (!Communication_SendAck(event->frame.type, event->frame.sequence,
+                              CHASSIS_PROTOCOL_STATUS_OK, 0U))
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_INTERNAL;
+      return false;
+    }
+  }
+
+  *response_status = CHASSIS_PROTOCOL_STATUS_OK;
+  return true;
+}
+
+/**
+ * @brief 分发一帧已通过协议层 CRC 和固定长度校验的命令。
+ *
+ * 除 PARAM_GET 外，运动与状态类命令先执行 8 位序号新旧判断。明确的旧帧不会
+ * 覆盖当前命令；若请求 ACK，则返回 BAD_STATE 和当前最新序号，便于上位机诊断。
+ * 业务处理失败时按具体 status 返回 NACK，成功动作只记录一次 accepted 序号。
+ */
+bool Communication_HandleCommandFrame(const ChassisProtocolEvent *event,
+                                             uint32_t now_ms)
+{
+  uint8_t status = CHASSIS_PROTOCOL_STATUS_INTERNAL;
+
+  if ((event == NULL) || !event->frame.known_type)
+  {
+    return false;
+  }
+
+  /* PARAM_GET 是幂等查询，不参与运动命令序号窗口。 */
+  if ((event->frame.type != CHASSIS_PROTOCOL_CMD_PARAM_GET) &&
+      Communication_CommandSequenceIsStale(event->frame.sequence))
+  {
+    if (Communication_FrameHasAckRequest(&event->frame))
+    {
+      (void)Communication_SendNack(event->frame.type, event->frame.sequence,
+                                   CHASSIS_PROTOCOL_STATUS_BAD_STATE,
+                                   communication_context.last_command_frame_valid ?
+                                       (uint32_t)communication_context.last_command_frame_seq :
+                                       0U);
+    }
+    return false;
+  }
+
+  switch (event->frame.type)
+  {
+    case CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST:
+      if (!Communication_HandleTwist(event, now_ms, &status))
+      {
+        if (Communication_FrameHasAckRequest(&event->frame))
+        {
+          (void)Communication_SendNack(event->frame.type, event->frame.sequence,
+                                       status, 0U);
+        }
+        return false;
+      }
+      Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
+      return true;
+
+    case CHASSIS_PROTOCOL_CMD_MODE:
+      if (!Communication_HandleMode(event, now_ms, &status))
+      {
+        if (Communication_FrameHasAckRequest(&event->frame))
+        {
+          (void)Communication_SendNack(event->frame.type, event->frame.sequence,
+                                       status, 0U);
+        }
+        return false;
+      }
+      Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
+      return true;
+
+    case CHASSIS_PROTOCOL_CMD_ESTOP:
+      if (!Communication_HandleEstop(event, now_ms, &status))
+      {
+        if (Communication_FrameHasAckRequest(&event->frame))
+        {
+          (void)Communication_SendNack(event->frame.type, event->frame.sequence,
+                                       status, 0U);
+        }
+        return false;
+      }
+      Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
+      return true;
+
+    case CHASSIS_PROTOCOL_CMD_TIME_SYNC:
+      if (!Communication_HandleTimeSync(event, now_ms, &status))
+      {
+        if (Communication_FrameHasAckRequest(&event->frame))
+        {
+          (void)Communication_SendNack(event->frame.type, event->frame.sequence,
+                                       status, 0U);
+        }
+        return false;
+      }
+      Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
+      return true;
+
+    case CHASSIS_PROTOCOL_CMD_PARAM_GET:
+      if (!Communication_HandleParamGet(event, now_ms, &status))
+      {
+        if (Communication_FrameHasAckRequest(&event->frame) &&
+            (status != CHASSIS_PROTOCOL_STATUS_OK))
+        {
+          (void)Communication_SendNack(event->frame.type, event->frame.sequence,
+                                       status, 0U);
+        }
+        return false;
+      }
+      return true;
+
+    case CHASSIS_PROTOCOL_CMD_PARAM_SET:
+      if (!Communication_HandleParamSet(event, now_ms, &status))
+      {
+        if (Communication_FrameHasAckRequest(&event->frame) &&
+            (status != CHASSIS_PROTOCOL_STATUS_OK))
+        {
+          (void)Communication_SendNack(event->frame.type, event->frame.sequence,
+                                       status, 0U);
+        }
+        return false;
+      }
+      Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
+      if (Communication_FrameHasAckRequest(&event->frame) &&
+          (status == CHASSIS_PROTOCOL_STATUS_OK))
+      {
+        (void)Communication_SendAck(event->frame.type, event->frame.sequence,
+                                    CHASSIS_PROTOCOL_STATUS_OK, 0U);
+      }
+      return true;
+
+    default:
+      return false;
+  }
+}

@@ -1,3 +1,9 @@
+/**
+ * @file rz7889_test.c
+ * @brief JINGFANG 巡检机器人 rz7889_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "rz7889.h"
 
 #include <assert.h>
@@ -13,6 +19,7 @@ typedef struct
   bool accept_write;
 } FakeInputs;
 
+/** @brief 记录 RZ7889 逻辑层写入的 FI/BI 占空比。 */
 static bool Fake_WriteInputs(void *context,
                              uint16_t fi_duty,
                              uint16_t bi_duty)
@@ -25,6 +32,7 @@ static bool Fake_WriteInputs(void *context,
   return inputs->accept_write;
 }
 
+/** @brief 验证 RZ7889 FI/BI 互斥真值表和占空比限幅。 */
 static void Test_TruthTableAndDuty(void)
 {
   Rz7889InputDuty inputs;
@@ -46,6 +54,7 @@ static void Test_TruthTableAndDuty(void)
   assert(inputs.bi_duty == RZ7889_DUTY_MAX);
 }
 
+/** @brief 验证方向反相只交换 FI/BI，不改变零停机模式。 */
 static void Test_DirectionInversion(void)
 {
   Rz7889InputDuty inputs;
@@ -59,6 +68,7 @@ static void Test_DirectionInversion(void)
   assert(inputs.bi_duty == 0U);
 }
 
+/** @brief 验证空设备、空回调和越界占空比被拒绝。 */
 static void Test_InvalidInputs(void)
 {
   Rz7889InputDuty inputs;
@@ -69,6 +79,7 @@ static void Test_InvalidInputs(void)
   assert(!Rz7889_ComputeInputs(0, false, RZ7889_STOP_COAST, NULL));
 }
 
+/** @brief 验证 RZ7889 初始化、设定占空比和停止 API 的调用顺序。 */
 static void Test_DeviceApi(void)
 {
   FakeInputs inputs = {
@@ -96,6 +107,7 @@ static void Test_DeviceApi(void)
   assert(inputs.writes == 4U);
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   Test_TruthTableAndDuty();

@@ -1,3 +1,9 @@
+/**
+ * @file protocol_crc_test.c
+ * @brief JINGFANG 巡检机器人 protocol_crc_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "protocol_crc.h"
 
 #include <assert.h>
@@ -5,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/** @brief 验证 CRC16 公开检查值与 Modbus 参考向量一致。 */
 static void TestCheckValue(void)
 {
   static const uint8_t input[] = {
@@ -20,6 +27,7 @@ static void TestCheckValue(void)
   assert(ProtocolCrc16_VerifyLittleEndian(input, sizeof(input), encoded));
 }
 
+/** @brief 验证协议连续数据和跨 span 数据的 CRC 结果一致。 */
 static void TestProtocolVectors(void)
 {
   static const uint8_t data_frame[] = {
@@ -34,6 +42,7 @@ static void TestProtocolVectors(void)
   assert(ProtocolCrc16_VerifyLittleEndian(ack, sizeof(ack), ack_crc));
 }
 
+/** @brief 验证 CRC 空指针、零长度等非法参数返回失败。 */
 static void TestInvalidArguments(void)
 {
   uint8_t encoded[2];
@@ -45,6 +54,7 @@ static void TestInvalidArguments(void)
   assert(!ProtocolCrc16_VerifyLittleEndian(encoded, sizeof(encoded), NULL));
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   TestCheckValue();

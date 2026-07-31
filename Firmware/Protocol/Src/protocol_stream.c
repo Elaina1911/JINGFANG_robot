@@ -1,7 +1,15 @@
+/**
+ * @file protocol_stream.c
+ * @brief 兼容数据分片流的 CRC/双 span 解析器。
+ *
+ * 该解析器保留用于历史分片数据测试；当前底盘串口协议不启用图像传输。实现
+ * 仍展示同一套半包、粘包、错头、超长长度、CRC 错误和跨环零拷贝处理方式。
+ */
 #include "protocol_stream.h"
 
 #include "protocol_crc.h"
 
+/** @brief 检查分片流是否提供完整读取、span 和消费回调。 */
 static bool ProtocolStream_IsValid(const ProtocolStreamSource *source)
 {
   return (source != NULL) && (source->available != NULL) &&
@@ -9,6 +17,7 @@ static bool ProtocolStream_IsValid(const ProtocolStreamSource *source)
          (source->consume != NULL);
 }
 
+/** @brief 通过 peek 读取大端 16 位分片索引或长度字段。 */
 static bool ProtocolStream_ReadU16Be(ProtocolStreamSource *source,
                                      size_t offset, uint16_t *value)
 {
@@ -25,6 +34,7 @@ static bool ProtocolStream_ReadU16Be(ProtocolStreamSource *source,
   return true;
 }
 
+/** @brief 通过 peek 读取小端 CRC 字段。 */
 static bool ProtocolStream_ReadU16Le(ProtocolStreamSource *source,
                                      size_t offset, uint16_t *value)
 {
@@ -41,6 +51,7 @@ static bool ProtocolStream_ReadU16Le(ProtocolStreamSource *source,
   return true;
 }
 
+/** @brief 通过 peek 读取大端 32 位文件/数据总长度。 */
 static bool ProtocolStream_ReadU32Be(ProtocolStreamSource *source,
                                      size_t offset, uint32_t *value)
 {
@@ -66,6 +77,7 @@ static bool ProtocolStream_ReadU32Be(ProtocolStreamSource *source,
   return true;
 }
 
+/** @brief 获取分片 payload 的一或两段零拷贝 span。 */
 static bool ProtocolStream_GetSpans(ProtocolStreamSource *source,
                                     size_t offset, size_t length,
                                     ProtocolByteSpan spans[2],
@@ -91,6 +103,7 @@ static bool ProtocolStream_GetSpans(ProtocolStreamSource *source,
          ((*span_count == 1U) || (*span_count == 2U));
 }
 
+/** @brief 对分片帧前缀和 DATA 计算 CRC16-Modbus。 */
 static bool ProtocolStream_CalculateCrc(ProtocolStreamSource *source,
                                         size_t length, uint16_t *crc)
 {
@@ -113,6 +126,7 @@ static bool ProtocolStream_CalculateCrc(ProtocolStreamSource *source,
       spans[1].data, spans[1].length, crc);
 }
 
+/** @brief 错头/坏 CRC 时丢弃一个字节并累计重同步统计。 */
 static bool ProtocolStream_DiscardOne(ProtocolDataParser *parser,
                                       ProtocolStreamSource *source)
 {
@@ -125,6 +139,7 @@ static bool ProtocolStream_DiscardOne(ProtocolDataParser *parser,
   return true;
 }
 
+/** @brief 初始化历史分片解析器和错误统计。 */
 bool ProtocolDataParser_Init(ProtocolDataParser *parser,
                              uint16_t max_data_length)
 {
@@ -141,6 +156,10 @@ bool ProtocolDataParser_Init(ProtocolDataParser *parser,
   return true;
 }
 
+/**
+ * @brief 解析历史 `AA 55` 分片帧并通过回调发布数据 span。
+ * @note 当前产品协议不使用该接口传图，仅保留为独立数据流组件。
+ */
 size_t ProtocolDataParser_Process(ProtocolDataParser *parser,
                                   ProtocolStreamSource *source,
                                   ProtocolDataEventCallback callback,
@@ -287,6 +306,7 @@ size_t ProtocolDataParser_Process(ProtocolDataParser *parser,
   }
 }
 
+/** @brief 读取历史分片解析统计。 */
 ProtocolDataParserStats ProtocolDataParser_GetStats(
     const ProtocolDataParser *parser)
 {

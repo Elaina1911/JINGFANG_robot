@@ -1,3 +1,9 @@
+/**
+ * @file hiwonder_imu.h
+ * @brief Hiwonder 十轴 UART IMU 帧解析与物理量换算接口。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
+ */
 #ifndef HIWONDER_IMU_H
 #define HIWONDER_IMU_H
 
@@ -56,20 +62,27 @@ typedef enum
   HIWONDER_IMU_FRAME_TYPE_CONFIG = 1U
 } HiwonderImuFrameType;
 
+/** @brief 跨 DMA 环形缓冲区的 IMU 字节片段；只在本次解析回调期间有效。 */
 typedef struct
 {
   const uint8_t *data;
   size_t length;
 } HiwonderImuByteSpan;
 
+/**
+ * @brief IMU 解析器所需的最小流接口。
+ *
+ * 实现通常直接适配 DMA circular ring；解析器只 peek/取双 span，成功后才
+ * consume，因此可以覆盖半包、粘包和环回而不复制完整 payload。
+ */
 typedef struct
 {
   void *context;
-  size_t (*available)(void *context);
-  bool (*peek)(void *context, size_t offset, uint8_t *value);
+  size_t (*available)(void *context); /**< 返回尚未消费的字节数。 */
+  bool (*peek)(void *context, size_t offset, uint8_t *value); /**< 查看偏移字节。 */
   bool (*get_spans)(void *context, size_t offset, size_t length,
                     HiwonderImuByteSpan spans[2], size_t *span_count);
-  bool (*consume)(void *context, size_t length);
+  bool (*consume)(void *context, size_t length); /**< 成功解析后推进消费游标。 */
 } HiwonderImuByteSource;
 
 typedef struct
@@ -176,6 +189,7 @@ void HiwonderImuParser_SetRangeCodes(HiwonderImuParser *parser,
                                      uint8_t acc_range_code,
                                      uint8_t gyro_range_code);
 
+/** @brief 获取半包、超长、校验失败和有效帧统计。 */
 HiwonderImuParserStats HiwonderImuParser_GetStats(
     const HiwonderImuParser *parser);
 
@@ -203,9 +217,13 @@ bool HiwonderImu_DecodeReportFrame(const HiwonderImuParser *parser,
                                    const HiwonderImuFrameView *frame,
                                    HiwonderImuSnapshot *snapshot);
 
+/** @brief 将整数波特率（含 921600 和 115200）映射为配置码。 */
 bool HiwonderImu_EncodeBaudRate(uint32_t baudrate, uint8_t *code);
+/** @brief 将配置码解码为整数波特率。 */
 bool HiwonderImu_DecodeBaudRate(uint8_t code, uint32_t *baudrate);
+/** @brief 将主动上报频率（最高 250 Hz）映射为配置码。 */
 bool HiwonderImu_EncodeReturnRate(uint32_t hertz, uint8_t *code);
+/** @brief 将配置码解码为主动上报频率。 */
 bool HiwonderImu_DecodeReturnRate(uint8_t code, uint32_t *hertz);
 
 #ifdef __cplusplus

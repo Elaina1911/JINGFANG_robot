@@ -1,3 +1,11 @@
+/**
+ * @file obstacle.c
+ * @brief 三路 ToF 轮询、故障退避和避障安全状态服务。
+ *
+ * 传感器顺序为前方 VL53L1X、左/右 VL53L0X。每路独立维护初始化、测量错误和
+ * 恢复退避；前方 blocked 直接映射为全局运动禁止，侧向 blocked 只进入快照供
+ * 导航/上位机使用。任一路持续不可用会置 ROBOT_FAULT_OBSTACLE_SENSOR。
+ */
 #include "obstacle.h"
 
 #include <stddef.h>
@@ -38,6 +46,7 @@ static uint32_t obstacle_snapshot_sequence;
 static osMutexId_t obstacle_snapshot_mutex;
 static osThreadId_t obstacle_task;
 
+/** @brief 校验轮询、超时、恢复退避和每路停止/释放距离的滞回关系。 */
 static bool Obstacle_ConfigValid(const ObstacleConfig *config)
 {
   if ((config == NULL) || (config->poll_period_ms == 0U) ||
@@ -62,6 +71,7 @@ static bool Obstacle_ConfigValid(const ObstacleConfig *config)
   return true;
 }
 
+/** @brief 在 mutex 保护下发布完整三路快照并递增 sequence。 */
 static void Obstacle_Publish(const ObstacleSnapshot *snapshot)
 {
   if (osMutexAcquire(obstacle_snapshot_mutex, osWaitForever) != osOK)
@@ -75,6 +85,7 @@ static void Obstacle_Publish(const ObstacleSnapshot *snapshot)
   (void)osMutexRelease(obstacle_snapshot_mutex);
 }
 
+/** @brief 非阻塞复制最近一次避障快照；ISR 中禁止调用。 */
 bool Obstacle_GetSnapshot(ObstacleSnapshot *snapshot)
 {
   if ((snapshot == NULL) || (obstacle_task == NULL) ||
@@ -93,6 +104,10 @@ bool Obstacle_GetSnapshot(ObstacleSnapshot *snapshot)
   return true;
 }
 
+/**
+ * @brief 安排单路传感器的指数退避恢复，延迟从 initial 加倍到 max。
+ * @note 只改变该路 next_recovery_ms，不影响其他两路正常测量。
+ */
 static void Obstacle_ScheduleRecovery(ObstacleSensorRuntime *runtime,
                                       uint32_t now_ms)
 {
@@ -109,6 +124,10 @@ static void Obstacle_ScheduleRecovery(ObstacleSensorRuntime *runtime,
   }
 }
 
+/**
+ * @brief 在退避截止后尝试启动一路 ToF，并重置该路测量/策略状态。
+ * @note 启动失败保留 start_failed，下一次由指数退避再次尝试。
+ */
 static void Obstacle_TryStartSensor(TofBoardSensor sensor, uint32_t now_ms)
 {
   ObstacleSensorRuntime *runtime = &obstacle_context.sensor[sensor];
@@ -142,6 +161,10 @@ static void Obstacle_TryStartSensor(TofBoardSensor sensor, uint32_t now_ms)
   }
 }
 
+/**
+ * @brief 读取一路 ToF；连续 3 次非 OK 会关闭该路并进入恢复退避。
+ * @note NOT_READY 不计错误，允许 VL53 测量预算尚未完成时正常轮询。
+ */
 static void Obstacle_ReadSensor(TofBoardSensor sensor, uint32_t now_ms)
 {
   ObstacleSensorRuntime *runtime = &obstacle_context.sensor[sensor];
@@ -167,6 +190,7 @@ static void Obstacle_ReadSensor(TofBoardSensor sensor, uint32_t now_ms)
     }
     if (runtime->read_error_count >= OBSTACLE_READ_ERROR_LIMIT)
     {
+      /* 连续错误后先硬件关闭，避免坏状态持续占用 I2C，再走退避重启。 */
       TofBoard_ShutdownSensor(&obstacle_context.board, sensor);
       Obstacle_ScheduleRecovery(runtime, now_ms);
     }
@@ -179,6 +203,12 @@ static void Obstacle_ReadSensor(TofBoardSensor sensor, uint32_t now_ms)
   runtime->sample_time_ms = now_ms;
 }
 
+/**
+ * @brief 合并三路测量、执行停止/释放滞回并更新 RobotState 运动禁止位。
+ *
+ * 初始化完成且样本新鲜才算 all_healthy。前方 blocked 设置 OBSTACLE_FRONT；
+ * 任一路 unavailable 设置 OBSTACLE_SENSOR，安全闸门由 RobotState 决定。
+ */
 static void Obstacle_UpdateSnapshot(uint32_t now_ms)
 {
   ObstacleSnapshot snapshot = {0};
@@ -250,6 +280,7 @@ static void Obstacle_UpdateSnapshot(uint32_t now_ms)
   }
 }
 
+/** @brief 周期轮询三路 ToF、尝试恢复离线设备并发布合并快照。 */
 static void Obstacle_Task(void *argument)
 {
   (void)argument;
@@ -278,6 +309,10 @@ static void Obstacle_Task(void *argument)
   }
 }
 
+/**
+ * @brief 校验配置、建立快照互斥量并创建避障任务。
+ * @note 启动瞬间先置传感器不可用 inhibit，直到三路均初始化且样本新鲜才解除。
+ */
 bool Obstacle_Start(const ObstacleConfig *config)
 {
   static const osMutexAttr_t snapshot_mutex_attributes = {

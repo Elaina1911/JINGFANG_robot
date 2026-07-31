@@ -1,3 +1,10 @@
+/**
+ * @file mt6701_board.c
+ * @brief 两路 MT6701 SPI/片选板级绑定：左轮 SPI4、右轮 SPI1。
+ *
+ * 每次读取拉低对应 CSN，收发 3 字节 SSI 帧后立即拉高；SPI 超时 2 ms。设备
+ * 算法层通过回调获得原始 24 位帧，因此更换 SPI、片选或引脚只需修改本文件。
+ */
 #include "mt6701_board.h"
 
 #include <stddef.h>
@@ -43,6 +50,10 @@ static Mt6701BoardChannel mt6701_channels[MT6701_BOARD_WHEEL_COUNT] = {
 
 static bool mt6701_board_initialized = false;
 
+/**
+ * @brief 通过指定 SPI 和 CSN 读取一帧 24 位 SSI 原始数据。
+ * @note 仅允许任务上下文调用，ISR/RTOS 临界上下文返回 false。
+ */
 static bool Mt6701Board_ReadFrame(void *context, uint32_t *frame)
 {
   static const uint8_t tx_dummy[3] = {0xFFU, 0xFFU, 0xFFU};
@@ -74,6 +85,7 @@ static bool Mt6701Board_ReadFrame(void *context, uint32_t *frame)
   return true;
 }
 
+/** @brief 配置一路 CSN 默认高电平，并注入板级读取回调。 */
 static bool Mt6701Board_InitChannel(Mt6701BoardWheel wheel,
                                     bool direction_inverted)
 {
@@ -89,6 +101,7 @@ static bool Mt6701Board_InitChannel(Mt6701BoardWheel wheel,
   return Mt6701_Init(&mt6701_channels[wheel].encoder, &config);
 }
 
+/** @brief 初始化左右 SPI 通道和 MT6701 算法状态。 */
 bool Mt6701Board_Init(const Mt6701BoardConfig *config)
 {
   if (config == NULL)
@@ -112,6 +125,10 @@ bool Mt6701Board_Init(const Mt6701BoardConfig *config)
   return true;
 }
 
+/**
+ * @brief 依次读取左右 MT6701 并生成同一时间基准的双轮快照。
+ * @note 单轮 CRC/磁场异常只使该轮 valid 位清零，不阻塞另一轮读取。
+ */
 bool Mt6701Board_Update(uint32_t now_ms, Mt6701BoardSnapshot *snapshot)
 {
   Mt6701BoardSnapshot next_snapshot;

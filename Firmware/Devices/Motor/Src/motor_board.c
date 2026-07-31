@@ -1,3 +1,9 @@
+/**
+ * @file motor_board.c
+ * @brief 两路定时器 PWM 到 RZ7889 FI/BI 输入的板级绑定。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明硬件绑定、数据转换和故障边界。
+ */
 #include "motor_board.h"
 
 #include <stddef.h>
@@ -27,6 +33,7 @@ static Rz7889 left_motor;
 static Rz7889 right_motor;
 static bool motor_board_initialized = false;
 
+/** @brief 将 0..RZ7889_DUTY_MAX 线性映射为对应 TIM ARR 比较值。 */
 static uint32_t MotorBoard_DutyToCompare(const MotorPwmBinding *binding,
                                          uint16_t duty)
 {
@@ -37,6 +44,10 @@ static uint32_t MotorBoard_DutyToCompare(const MotorPwmBinding *binding,
   return (uint32_t)(scaled / RZ7889_DUTY_MAX);
 }
 
+/**
+ * @brief 写入一路 FI/BI PWM，并先清除待关闭方向，避免换向重叠导通。
+ * @note RZ7889_ComputeInputs 已保证逻辑互斥；本函数再按 compare=0 清理硬件寄存器。
+ */
 static bool MotorBoard_WriteInputs(void *context,
                                    uint16_t fi_duty,
                                    uint16_t bi_duty)
@@ -55,7 +66,7 @@ static bool MotorBoard_WriteInputs(void *context,
   fi_compare = MotorBoard_DutyToCompare(binding, fi_duty);
   bi_compare = MotorBoard_DutyToCompare(binding, bi_duty);
 
-  /* Clear inactive inputs first so a direction reversal cannot overlap PWM. */
+  /* 先清除即将关闭的方向，换向时绝不让 FI/BI 重叠导通。 */
   if (fi_compare == 0U)
   {
     __HAL_TIM_SET_COMPARE(binding->timer, binding->fi_channel, 0U);
@@ -76,6 +87,7 @@ static bool MotorBoard_WriteInputs(void *context,
   return true;
 }
 
+/** @brief 将一路定时器的 FI/BI 通道置零并启动；任一通道失败则回滚。 */
 static bool MotorBoard_StartBinding(const MotorPwmBinding *binding)
 {
   __HAL_TIM_SET_COMPARE(binding->timer, binding->fi_channel, 0U);
@@ -94,6 +106,7 @@ static bool MotorBoard_StartBinding(const MotorPwmBinding *binding)
   return true;
 }
 
+/** @brief 关闭两路四个 PWM 通道并清零比较寄存器。 */
 static void MotorBoard_StopPwm(void)
 {
   __HAL_TIM_SET_COMPARE(left_binding.timer, left_binding.fi_channel, 0U);
@@ -106,6 +119,7 @@ static void MotorBoard_StopPwm(void)
   (void)HAL_TIM_PWM_Stop(right_binding.timer, right_binding.bi_channel);
 }
 
+/** @brief 启动左右 PWM、注入 RZ7889 回调并确保初始为 coast。 */
 bool MotorBoard_Init(const MotorBoardConfig *config)
 {
   if ((config == NULL) || motor_board_initialized)
@@ -137,6 +151,7 @@ bool MotorBoard_Init(const MotorBoardConfig *config)
   return true;
 }
 
+/** @brief 同时更新左右轮占空比；任一路写失败则双轮 coast。 */
 bool MotorBoard_SetDuty(int16_t left_duty, int16_t right_duty)
 {
   if (!motor_board_initialized)
@@ -154,6 +169,7 @@ bool MotorBoard_SetDuty(int16_t left_duty, int16_t right_duty)
   return true;
 }
 
+/** @brief 以指定模式停止两轮，并返回两路硬件写入是否都成功。 */
 bool MotorBoard_StopAll(Rz7889StopMode mode)
 {
   bool left_stopped;

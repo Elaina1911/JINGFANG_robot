@@ -1,3 +1,9 @@
+/**
+ * @file hiwonder_imu_test.c
+ * @brief JINGFANG 巡检机器人 hiwonder_imu_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "hiwonder_imu.h"
 
 #include <assert.h>
@@ -26,6 +32,7 @@ typedef struct
   uint8_t last_frame_id;
 } FrameCapture;
 
+/** @brief 比较浮点物理量并在超过容差时立即报告测试失败。 */
 static void AssertNear(float actual, float expected, float tolerance)
 {
   float delta = actual - expected;
@@ -38,12 +45,14 @@ static void AssertNear(float actual, float expected, float tolerance)
   assert(delta <= tolerance);
 }
 
+/** @brief 返回测试环形缓冲区当前未消费的字节数，模拟 DMA 生产游标。 */
 static size_t TestRingAvailable(void *context)
 {
   const TestRing *ring = (const TestRing *)context;
   return ring->produced - ring->consumed;
 }
 
+/** @brief 读取测试环形缓冲区指定偏移，不推进消费游标。 */
 static bool TestRingPeek(void *context, size_t offset, uint8_t *value)
 {
   TestRing *ring = (TestRing *)context;
@@ -57,6 +66,7 @@ static bool TestRingPeek(void *context, size_t offset, uint8_t *value)
   return true;
 }
 
+/** @brief 返回 IMU 测试 ring 的双 span 视图，覆盖环回 payload。 */
 static bool TestRingGetSpans(void *context, size_t offset, size_t length,
                              HiwonderImuByteSpan spans[2], size_t *span_count)
 {
@@ -96,6 +106,7 @@ static bool TestRingGetSpans(void *context, size_t offset, size_t length,
   return true;
 }
 
+/** @brief 消费测试环形缓冲区前部数据，模拟协议解析成功后的提交。 */
 static bool TestRingConsume(void *context, size_t length)
 {
   TestRing *ring = (TestRing *)context;
@@ -109,6 +120,7 @@ static bool TestRingConsume(void *context, size_t length)
   return true;
 }
 
+/** @brief 向测试环形缓冲区写入连续数据，覆盖容量和环回场景。 */
 static void TestRingWrite(TestRing *ring, const uint8_t *data, size_t length)
 {
   size_t available = TestRingAvailable(ring);
@@ -121,6 +133,7 @@ static void TestRingWrite(TestRing *ring, const uint8_t *data, size_t length)
   }
 }
 
+/** @brief 构造一条 Hiwonder 上报帧并写入 8 位累加校验。 */
 static size_t BuildReportFrame(uint8_t frame_id,
                               const uint8_t *payload,
                               uint8_t payload_length,
@@ -146,6 +159,7 @@ static size_t BuildReportFrame(uint8_t frame_id,
   return frame_length;
 }
 
+/** @brief 记录 IMU 解析回调收到的有效帧，供用例检查粘包和重同步。 */
 static void CaptureFrame(const HiwonderImuFrameView *frame, void *context)
 {
   FrameCapture *capture = (FrameCapture *)context;
@@ -170,6 +184,7 @@ static void CaptureFrame(const HiwonderImuFrameView *frame, void *context)
   }
 }
 
+/** @brief 初始化 IMU 解析器、测试 ring 和帧捕获器。 */
 static void InitParserAndRing(HiwonderImuParser *parser, TestRing *ring,
                               FrameCapture *capture)
 {
@@ -180,6 +195,7 @@ static void InitParserAndRing(HiwonderImuParser *parser, TestRing *ring,
   capture->parser = parser;
 }
 
+/** @brief 创建绑定测试 ring 的 IMU 字节流数据源。 */
 static HiwonderImuByteSource MakeSource(TestRing *ring)
 {
   HiwonderImuByteSource source = {
@@ -191,6 +207,7 @@ static HiwonderImuByteSource MakeSource(TestRing *ring)
   return source;
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestConfigFrames(void)
 {
   uint8_t frame[8];
@@ -253,6 +270,7 @@ static void TestConfigFrames(void)
                 frame_length) == 0);
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestDecodeTables(void)
 {
   uint32_t baudrate = 0U;
@@ -276,6 +294,7 @@ static void TestDecodeTables(void)
   assert(return_rate == 0U);
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestReportDecodingAndStickyPackets(void)
 {
   static const uint8_t attitude_payload[] = {
@@ -376,6 +395,7 @@ static void TestReportDecodingAndStickyPackets(void)
   }
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestHalfPacketAndResync(void)
 {
   static const uint8_t attitude_payload[] = {
@@ -466,6 +486,7 @@ static void TestHalfPacketAndResync(void)
 
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestWrappedPayloadSpans(void)
 {
   static const uint8_t attitude_payload[] = {
@@ -503,6 +524,7 @@ static void TestWrappedPayloadSpans(void)
   AssertNear(capture.snapshot.roll_deg, 90.0f, 0.01f);
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   TestConfigFrames();

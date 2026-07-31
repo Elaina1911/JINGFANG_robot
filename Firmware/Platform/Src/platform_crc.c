@@ -1,7 +1,18 @@
+/**
+ * @file platform_crc.c
+ * @brief STM32H7 CRC 外设的 CRC16-Modbus 平台适配。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明模块边界、状态流转和错误处理。
+ */
 #include "platform_crc.h"
 
 #include "crc.h"
 
+/**
+ * @brief 使用已配置的 CRC 外设计算连续数据 CRC16-Modbus。
+ * @note 具体多项式、初值、输入/输出反射由 CubeMX CRC 外设配置决定；SelfTest 用
+ * `123456789 -> 0x4B37` 验证固件配置与协议约定一致。
+ */
 bool Platform_Crc16ModbusCalculate(const uint8_t *data, size_t length,
                                    uint16_t *result)
 {
@@ -22,6 +33,7 @@ bool Platform_Crc16ModbusCalculate(const uint8_t *data, size_t length,
   return true;
 }
 
+/** @brief 先 HAL_CRC_Calculate 再 HAL_CRC_Accumulate 处理跨环两段数据。 */
 bool Platform_Crc16ModbusCalculateSegments(const uint8_t *first,
                                            size_t first_length,
                                            const uint8_t *second,
@@ -60,6 +72,7 @@ bool Platform_Crc16ModbusCalculateSegments(const uint8_t *first,
   return true;
 }
 
+/** @brief 执行 Modbus 标准向量自检，返回 CRC 外设配置是否正确。 */
 bool Platform_Crc16ModbusSelfTest(void)
 {
   static const uint8_t check_input[] = {

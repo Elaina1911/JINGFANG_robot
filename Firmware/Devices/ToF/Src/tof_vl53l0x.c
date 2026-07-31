@@ -1,9 +1,16 @@
+/**
+ * @file tof_vl53l0x.c
+ * @brief VL53L0X wrapper 的 7 位地址转换、校准启动和有效性映射实现。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明硬件绑定、数据转换和故障边界。
+ */
 #include "tof_vl53l0x.h"
 
 #include <string.h>
 
 #include "platform_i2c.h"
 
+/** @brief 检查 7 位 I2C 地址是否落在保留地址之外的合法范围。 */
 static bool TofVl53l0x_AddressValid(uint8_t address_7bit)
 {
   return (address_7bit >= 0x08U) && (address_7bit <= 0x77U);
@@ -146,6 +153,12 @@ TofStatus TofVl53l0x_Init(TofVl53l0x *sensor,
   return TofVl53l0x_MapError(sensor, VL53L0X_ERROR_NONE);
 }
 
+/**
+ * @brief 读取一条 VL53L0X 测量。
+ *
+ * 先轮询 data-ready，再读取距离并清中断；range status 非 0 时仍返回 OK，
+ * 但把 sample->valid 置 false，防止无效距离进入避障决策。
+ */
 TofStatus TofVl53l0x_Read(TofVl53l0x *sensor, TofSample *sample)
 {
   VL53L0X_RangingMeasurementData_t measurement;
@@ -189,6 +202,10 @@ TofStatus TofVl53l0x_Read(TofVl53l0x *sensor, TofSample *sample)
   return TofVl53l0x_MapError(sensor, VL53L0X_ERROR_NONE);
 }
 
+/**
+ * @brief 停止 VL53L0X 连续测距。
+ * @note 只有 ST API 成功后才清除 ranging 标志，失败时保留状态供恢复路径诊断。
+ */
 TofStatus TofVl53l0x_Stop(TofVl53l0x *sensor)
 {
   VL53L0X_Error error;

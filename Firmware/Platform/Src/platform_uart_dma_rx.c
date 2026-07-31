@@ -1,3 +1,11 @@
+/**
+ * @file platform_uart_dma_rx.c
+ * @brief 可复用 UART DMA circular + Idle/HT/TC 环形接收实现。
+ *
+ * DMA/中断侧只记录生产位置并通知拥有者任务，任务侧通过消费者游标读取。
+ * 数据跨越缓冲区末尾时暴露为两个 span，协议层可直接解析而无需复制 payload。
+ * 单生产者（ISR）与单消费者（任务）的共享字段在发布/读取游标处使用内存屏障。
+ */
 #include "platform_uart_dma_rx.h"
 
 #include <string.h>
@@ -11,6 +19,7 @@ _Static_assert((PLATFORM_UART_DMA_RX_MAX_INSTANCES > 0U),
 
 static PlatformUartDmaRx *registered_instances[PLATFORM_UART_DMA_RX_MAX_INSTANCES];
 
+/** @brief 根据 HAL UART 句柄查找应接收本次全局回调的 DMA 实例。 */
 static PlatformUartDmaRx *PlatformUartDmaRx_FindByUart(UART_HandleTypeDef *huart)
 {
   for (uint32_t index = 0U; index < PLATFORM_UART_DMA_RX_MAX_INSTANCES; ++index)
@@ -26,6 +35,7 @@ static PlatformUartDmaRx *PlatformUartDmaRx_FindByUart(UART_HandleTypeDef *huart
   return NULL;
 }
 
+/** @brief 将实例加入 HAL 全局回调路由表；重复注册视为成功。 */
 static bool PlatformUartDmaRx_Register(PlatformUartDmaRx *instance)
 {
   for (uint32_t index = 0U; index < PLATFORM_UART_DMA_RX_MAX_INSTANCES; ++index)
@@ -48,6 +58,7 @@ static bool PlatformUartDmaRx_Register(PlatformUartDmaRx *instance)
   return false;
 }
 
+/** @brief 清空生产/消费游标和待处理错误，不改变 UART 绑定与任务绑定。 */
 static void PlatformUartDmaRx_ResetState(PlatformUartDmaRx *instance)
 {
   if (instance == NULL)
@@ -59,6 +70,7 @@ static void PlatformUartDmaRx_ResetState(PlatformUartDmaRx *instance)
   instance->pending_errors = 0U;
 }
 
+/** @brief 以 ReceiveToIdle DMA circular 模式启动底层接收。 */
 static bool PlatformUartDmaRx_StartDma(PlatformUartDmaRx *instance)
 {
   if ((instance == NULL) || (instance->huart == NULL) ||
@@ -71,6 +83,12 @@ static bool PlatformUartDmaRx_StartDma(PlatformUartDmaRx *instance)
                                       instance->dma_buffer_size) == HAL_OK;
 }
 
+/**
+ * @brief 绑定 UART、DMA 缓冲区、拥有者通知位并初始化环形游标。
+ *
+ * 缓冲区容量必须是 2 的幂，便于消费者索引用掩码回绕。同一实例重复初始化时
+ * 只有全部绑定参数一致才返回成功，避免运行中静默换绑外设。
+ */
 bool PlatformUartDmaRx_Init(PlatformUartDmaRx *instance,
                             UART_HandleTypeDef *huart,
                             uint8_t *dma_buffer,
@@ -112,6 +130,7 @@ bool PlatformUartDmaRx_Init(PlatformUartDmaRx *instance,
   return PlatformUartDmaRx_Register(instance);
 }
 
+/** @brief 记录唯一消费者任务、清空旧数据，并开始 DMA circular 接收。 */
 bool PlatformUartDmaRx_Start(PlatformUartDmaRx *instance,
                              osThreadId_t owner_task)
 {
@@ -132,6 +151,10 @@ bool PlatformUartDmaRx_Start(PlatformUartDmaRx *instance,
   return true;
 }
 
+/**
+ * @brief 中止当前接收、清除 UART 错误标志、丢弃不可信缓存并重新启动 DMA。
+ * @return DMA 重新启动成功时返回 true；失败时实例保持 stopped。
+ */
 bool PlatformUartDmaRx_Recover(PlatformUartDmaRx *instance)
 {
   if ((instance == NULL) || !instance->initialized ||
@@ -149,6 +172,10 @@ bool PlatformUartDmaRx_Recover(PlatformUartDmaRx *instance)
   return instance->started;
 }
 
+/**
+ * @brief 在任务上下文中重配波特率，并按原绑定状态重新启动 DMA。
+ * @note 切换期间旧波特率收到的字节会被丢弃，供 IMU provisioning 使用。
+ */
 bool PlatformUartDmaRx_ReconfigureBaud(PlatformUartDmaRx *instance,
                                        uint32_t baudrate)
 {
@@ -184,6 +211,7 @@ bool PlatformUartDmaRx_ReconfigureBaud(PlatformUartDmaRx *instance,
   return true;
 }
 
+/** @brief 获取当前未消费字节数；返回值最多为 DMA 环形缓冲区容量。 */
 size_t PlatformUartDmaRx_Available(const PlatformUartDmaRx *instance)
 {
   if ((instance == NULL) || !instance->initialized)
@@ -191,10 +219,12 @@ size_t PlatformUartDmaRx_Available(const PlatformUartDmaRx *instance)
     return 0U;
   }
 
+  /* 先观察 ISR 已发布的 producer 累计值，再读取 DMA 缓冲区内容。 */
   __DMB();
   return DmaRingCursor_Available(&instance->cursor);
 }
 
+/** @brief 读取消费者游标后指定偏移的一个字节，不推进游标。 */
 bool PlatformUartDmaRx_Peek(const PlatformUartDmaRx *instance, size_t offset,
                             uint8_t *value)
 {
@@ -211,6 +241,12 @@ bool PlatformUartDmaRx_Peek(const PlatformUartDmaRx *instance, size_t offset,
   return true;
 }
 
+/**
+ * @brief 将一段可读区间映射为最多两个直接指向 DMA 缓冲区的 span。
+ *
+ * 若区间不跨缓冲区尾部，second_length 为 0；调用者必须在下一次 Consume 或
+ * overrun 修剪前同步使用这些指针，不能跨任务长期保存。
+ */
 bool PlatformUartDmaRx_GetSpans(const PlatformUartDmaRx *instance,
                                 size_t offset, size_t length,
                                 const uint8_t **first, size_t *first_length,
@@ -246,6 +282,7 @@ bool PlatformUartDmaRx_GetSpans(const PlatformUartDmaRx *instance,
   return true;
 }
 
+/** @brief 提交已处理字节并推进消费者累计游标，禁止消费超过 Available 的长度。 */
 bool PlatformUartDmaRx_Consume(PlatformUartDmaRx *instance, size_t length)
 {
   if ((instance == NULL) || !instance->initialized)
@@ -256,6 +293,10 @@ bool PlatformUartDmaRx_Consume(PlatformUartDmaRx *instance, size_t length)
   return DmaRingCursor_Consume(&instance->cursor, length);
 }
 
+/**
+ * @brief 在生产者覆盖未消费数据后丢弃最旧字节，使消费者回到最新一圈。
+ * @param[out] dropped_bytes 实际丢弃的字节数；未溢出时写 0。
+ */
 bool PlatformUartDmaRx_TrimOverrun(PlatformUartDmaRx *instance,
                                    size_t *dropped_bytes)
 {
@@ -264,10 +305,15 @@ bool PlatformUartDmaRx_TrimOverrun(PlatformUartDmaRx *instance,
     return false;
   }
 
+  /* producer 可能刚在 ISR 中更新，修剪前必须观察到最新累计生产量。 */
   __DMB();
   return DmaRingCursor_TrimOverrun(&instance->cursor, dropped_bytes);
 }
 
+/**
+ * @brief 原子地取出并清空 ISR 累计的 HAL UART 错误位。
+ * @note 临界区只保护一个 32 位读改写，不在关中断期间调用 HAL。
+ */
 uint32_t PlatformUartDmaRx_TakeErrors(PlatformUartDmaRx *instance)
 {
   uint32_t errors;
@@ -291,11 +337,18 @@ uint32_t PlatformUartDmaRx_TakeErrors(PlatformUartDmaRx *instance)
   return errors;
 }
 
+/** @brief 判断错误集合是否包含会破坏连续接收的 ORE 或 DMA 错误。 */
 bool PlatformUartDmaRx_ErrorRequiresRecovery(uint32_t errors)
 {
   return (errors & (HAL_UART_ERROR_ORE | HAL_UART_ERROR_DMA)) != 0U;
 }
 
+/**
+ * @brief 在 Idle、HT 或 TC 回调中发布新的 DMA 生产位置并唤醒消费者任务。
+ *
+ * size 是 HAL 给出的当前写入位置，RecordPosition 将环内位置转换为单调累计
+ * producer。中断路径不扫描帧、不复制 payload，也不做任何阻塞操作。
+ */
 static void PlatformUartDmaRx_HandleRxEvent(UART_HandleTypeDef *huart,
                                            uint16_t size)
 {
@@ -307,6 +360,7 @@ static void PlatformUartDmaRx_HandleRxEvent(UART_HandleTypeDef *huart,
     return;
   }
 
+  /* 确保 DMA 已写入的数据对任务可见后，再发布对应 producer 游标。 */
   __DMB();
   if (!DmaRingCursor_RecordPosition(&instance->cursor, size, &delta))
   {
@@ -324,6 +378,7 @@ static void PlatformUartDmaRx_HandleRxEvent(UART_HandleTypeDef *huart,
   }
 }
 
+/** @brief 累积 HAL 错误位并仅通过线程标志通知任务执行恢复。 */
 static void PlatformUartDmaRx_HandleError(UART_HandleTypeDef *huart)
 {
   PlatformUartDmaRx *instance = PlatformUartDmaRx_FindByUart(huart);
@@ -340,11 +395,13 @@ static void PlatformUartDmaRx_HandleError(UART_HandleTypeDef *huart)
   }
 }
 
+/** @brief HAL UART DMA 接收事件入口，转发给已注册实例。 */
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t size)
 {
   PlatformUartDmaRx_HandleRxEvent(huart, size);
 }
 
+/** @brief HAL UART 错误入口；ISR 仅记录错误，不在此处重启外设。 */
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
   PlatformUartDmaRx_HandleError(huart);

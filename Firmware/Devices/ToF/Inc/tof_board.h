@@ -1,3 +1,9 @@
+/**
+ * @file tof_board.h
+ * @brief 1 路 VL53L1X 加 2 路 VL53L0X 的 XSHUT、地址和采样编排接口。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
+ */
 #ifndef TOF_BOARD_H
 #define TOF_BOARD_H
 
@@ -8,6 +14,7 @@
 #include "tof_vl53l0x.h"
 #include "tof_vl53l1x.h"
 
+/** @brief 三路传感器的物理方向；前方为全局停车判据，左右用于侧向信息。 */
 typedef enum
 {
   TOF_BOARD_SENSOR_FRONT = 0,
@@ -16,10 +23,17 @@ typedef enum
   TOF_BOARD_SENSOR_COUNT
 } TofBoardSensor;
 
+/** @brief 将单路枚举转换成状态位掩码。 */
 #define TOF_BOARD_SENSOR_MASK(sensor) (UINT32_C(1) << (uint32_t)(sensor))
 #define TOF_BOARD_ALL_SENSORS_MASK \
   ((UINT32_C(1) << (uint32_t)TOF_BOARD_SENSOR_COUNT) - UINT32_C(1))
 
+/**
+ * @brief ToF 板级资源及各路初始化状态。
+ *
+ * 左右 VL53L0X 位于 I2C1，前方 VL53L1X 位于 I2C2；三路通过独立 XSHUT
+ * 按顺序启动，避免共享默认地址冲突。
+ */
 typedef struct
 {
   TofVl53l0x left;
@@ -28,12 +42,18 @@ typedef struct
   bool initialized[TOF_BOARD_SENSOR_COUNT];
 } TofBoard;
 
+/** @brief 清零板级状态并关闭三路 XSHUT，建立安全初态。 */
 bool TofBoard_Init(TofBoard *board);
+/** @brief 关闭所有 XSHUT 并清除三路 initialized 标志。 */
 void TofBoard_ShutdownAll(TofBoard *board);
+/** @brief 关闭指定方向传感器，使其不再占用 I2C 地址。 */
 void TofBoard_ShutdownSensor(TofBoard *board, TofBoardSensor sensor);
+/** @brief 按型号、总线和地址策略启动指定方向传感器。 */
 TofStatus TofBoard_StartSensor(TofBoard *board, TofBoardSensor sensor);
+/** @brief 读取指定方向的一条统一 ToF 样本。 */
 TofStatus TofBoard_Read(TofBoard *board, TofBoardSensor sensor,
                         TofSample *sample);
+/** @brief 查询指定方向最近一次初始化是否成功且未被关闭。 */
 bool TofBoard_IsInitialized(const TofBoard *board, TofBoardSensor sensor);
 
 #endif /* TOF_BOARD_H */

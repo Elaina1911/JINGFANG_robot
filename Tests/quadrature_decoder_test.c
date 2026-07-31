@@ -1,9 +1,16 @@
+/**
+ * @file quadrature_decoder_test.c
+ * @brief JINGFANG 巡检机器人 quadrature_decoder_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "quadrature_decoder.h"
 
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 
+/** @brief 按给定 AB 状态序列驱动解码器，模拟连续 GPIO 采样。 */
 static void Feed(QuadratureDecoder *decoder,
                  const uint8_t *states,
                  size_t state_count)
@@ -14,6 +21,7 @@ static void Feed(QuadratureDecoder *decoder,
   }
 }
 
+/** @brief 验证 AB 相正向状态转移累计四倍频计数。 */
 static void Test_ForwardSequence(void)
 {
   static const uint8_t sequence[] = {0U, 1U, 3U, 2U, 0U};
@@ -25,6 +33,7 @@ static void Test_ForwardSequence(void)
   assert(QuadratureDecoder_GetInvalidTransitionCount(&decoder) == 0U);
 }
 
+/** @brief 验证 AB 相反向状态转移产生负计数。 */
 static void Test_ReverseSequence(void)
 {
   static const uint8_t sequence[] = {0U, 2U, 3U, 1U, 0U};
@@ -36,6 +45,7 @@ static void Test_ReverseSequence(void)
   assert(QuadratureDecoder_GetInvalidTransitionCount(&decoder) == 0U);
 }
 
+/** @brief 验证相位不变不会伪造边沿。 */
 static void Test_NoChangeDoesNotMove(void)
 {
   static const uint8_t sequence[] = {1U, 1U, 1U, 1U};
@@ -47,6 +57,7 @@ static void Test_NoChangeDoesNotMove(void)
   assert(QuadratureDecoder_GetState(&decoder) == 1U);
 }
 
+/** @brief 验证非法跳变只计错并重新同步，不污染位置。 */
 static void Test_InvalidTransitionsResync(void)
 {
   static const uint8_t sequence[] = {0U, 3U, 2U, 1U};
@@ -59,6 +70,7 @@ static void Test_InvalidTransitionsResync(void)
   assert(QuadratureDecoder_GetState(&decoder) == 1U);
 }
 
+/** @brief 验证方向反相只交换 FI/BI，不改变零停机模式。 */
 static void Test_DirectionInversion(void)
 {
   static const uint8_t sequence[] = {0U, 1U, 3U, 2U, 0U};
@@ -69,6 +81,7 @@ static void Test_DirectionInversion(void)
   assert(QuadratureDecoder_GetCount(&decoder) == -4);
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   Test_ForwardSequence();

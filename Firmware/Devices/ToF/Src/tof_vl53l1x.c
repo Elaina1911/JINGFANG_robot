@@ -1,3 +1,9 @@
+/**
+ * @file tof_vl53l1x.c
+ * @brief VL53L1X wrapper 的 boot 轮询、连续测距和 ST 错误归一化实现。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明硬件绑定、数据转换和故障边界。
+ */
 #include "tof_vl53l1x.h"
 
 #include <string.h>
@@ -11,6 +17,7 @@
 #define TOF_VL53L1X_BOOT_TIMEOUT_MS 100U
 #define TOF_VL53L1X_BOOT_POLL_MS      2U
 
+/** @brief 将 ST VL53L1X 错误码归一化为应用层 ToF 状态并保存原码。 */
 static TofStatus TofVl53l1x_MapError(TofVl53l1x *sensor, int8_t error)
 {
   sensor->last_api_error = error;
@@ -29,12 +36,17 @@ static TofStatus TofVl53l1x_MapError(TofVl53l1x *sensor, int8_t error)
   return TOF_STATUS_API_ERROR;
 }
 
+/** @brief 在任务上下文延时，供启动轮询避免忙等占满 CPU。 */
 static void TofVl53l1x_Delay(uint32_t milliseconds)
 {
   uint32_t ticks = (osKernelGetTickFreq() * milliseconds + 999U) / 1000U;
   (void)osDelay((ticks == 0U) ? 1U : ticks);
 }
 
+/**
+ * @brief 轮询 boot state，最多等待 100 ms。
+ * @return 启动完成、API/总线错误或超时状态。
+ */
 static TofStatus TofVl53l1x_WaitForBoot(TofVl53l1x *sensor)
 {
   uint32_t start_ms = HAL_GetTick();
@@ -130,6 +142,10 @@ TofStatus TofVl53l1x_Init(TofVl53l1x *sensor,
   return TofVl53l1x_MapError(sensor, VL53L1_ERROR_NONE);
 }
 
+/**
+ * @brief 读取一条 VL53L1X 测量并清除 data-ready 中断。
+ * @note range status 非 0 时保留原始距离供诊断，但 valid 必须为 false。
+ */
 TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
 {
   uint16_t distance_mm;
@@ -177,6 +193,9 @@ TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
   return TofVl53l1x_MapError(sensor, VL53L1_ERROR_NONE);
 }
 
+/**
+ * @brief 停止 VL53L1X 连续测距并更新 wrapper 生命周期标志。
+ */
 TofStatus TofVl53l1x_Stop(TofVl53l1x *sensor)
 {
   int8_t error;

@@ -1,7 +1,17 @@
+/**
+ * @file obstacle_policy.c
+ * @brief 单路 ToF 距离有效性与停止/释放滞回策略。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明模块边界、状态流转和错误处理。
+ */
 #include "obstacle_policy.h"
 
 #include <stddef.h>
 
+/**
+ * @brief 配置单路停止距离、释放距离和样本超时。
+ * @note release_distance_mm 必须大于 stop_distance_mm，避免阈值附近抖动。
+ */
 bool ObstaclePolicy_Init(ObstaclePolicy *policy,
                          uint16_t stop_distance_mm,
                          uint16_t release_distance_mm,
@@ -21,6 +31,7 @@ bool ObstaclePolicy_Init(ObstaclePolicy *policy,
   return true;
 }
 
+/** @brief 清除 blocked 锁存；传感器重新初始化后调用。 */
 void ObstaclePolicy_Reset(ObstaclePolicy *policy)
 {
   if (policy != NULL)
@@ -29,6 +40,12 @@ void ObstaclePolicy_Reset(ObstaclePolicy *policy)
   }
 }
 
+/**
+ * @brief 根据最近有效距离更新滞回状态并报告是否可用。
+ *
+ * 无效样本或年龄达到 sample_timeout_ms 时返回 unavailable=true，并保留已有
+ * blocked 锁存；有效距离低于 stop 置位，高于 release 才解除。
+ */
 ObstaclePolicyResult ObstaclePolicy_Evaluate(ObstaclePolicy *policy,
                                              bool has_valid_sample,
                                              uint16_t distance_mm,

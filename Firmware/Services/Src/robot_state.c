@@ -1,3 +1,11 @@
+/**
+ * @file robot_state.c
+ * @brief 底盘安全状态、故障锁存和运动最终闸门实现。
+ *
+ * 状态机为 BOOT/ STANDBY/ ACTIVE/ FAULT/ ESTOP。active_faults 与
+ * motion_inhibits 使用原子位图，通信、IMU、ToF 和控制任务可并发更新；任何
+ * 故障、禁止位、非 ACTIVE 状态或命令超时都会让 IsMotionAllowed 返回 false。
+ */
 #include "robot_state.h"
 
 #include <stdatomic.h>
@@ -9,6 +17,7 @@ static _Atomic uint32_t last_command_ms = 0U;
 static _Atomic uint32_t command_timeout_ms = 0U;
 static _Atomic bool command_seen = false;
 
+/** @brief 以 release/acquire 语义判断是否收到过且未超时的最新运动命令。 */
 static bool RobotState_IsCommandFresh(uint32_t now_ms)
 {
   uint32_t last_command;
@@ -24,6 +33,10 @@ static bool RobotState_IsCommandFresh(uint32_t now_ms)
   return ((uint32_t)(now_ms - last_command) < timeout);
 }
 
+/**
+ * @brief 清除故障/禁止/命令历史并进入 STANDBY。
+ * @param timeout_ms 命令新鲜度超时，单位 ms，必须非零。
+ */
 bool RobotState_Init(uint32_t timeout_ms)
 {
   if (timeout_ms == 0U)
@@ -40,6 +53,28 @@ bool RobotState_Init(uint32_t timeout_ms)
   return true;
 }
 
+/** @brief 原子更新后续命令新鲜度判断使用的超时毫秒数。 */
+bool RobotState_SetCommandTimeout(uint32_t timeout_ms)
+{
+  if (timeout_ms == 0U)
+  {
+    return false;
+  }
+
+  atomic_store(&command_timeout_ms, timeout_ms);
+  return true;
+}
+
+/** @brief 读取当前命令超时毫秒数。 */
+uint32_t RobotState_GetCommandTimeout(void)
+{
+  return atomic_load(&command_timeout_ms);
+}
+
+/**
+ * @brief 周期检查 ACTIVE 状态的命令新鲜度，超时则锁存 COMMAND_TIMEOUT 故障。
+ * @note 不在这里直接改 PWM；电机输出通过 IsMotionAllowed 看到故障后停车。
+ */
 void RobotState_Update(uint32_t now_ms)
 {
   if ((RobotState)atomic_load(&state_value) != ROBOT_STATE_ACTIVE)
@@ -53,12 +88,17 @@ void RobotState_Update(uint32_t now_ms)
   }
 }
 
+/** @brief 发布一条新鲜命令的时间戳，先写时间再 release 发布 command_seen。 */
 void RobotState_NotifyCommand(uint32_t now_ms)
 {
   atomic_store_explicit(&last_command_ms, now_ms, memory_order_relaxed);
   atomic_store_explicit(&command_seen, true, memory_order_release);
 }
 
+/**
+ * @brief 在无故障、无禁止且命令新鲜时将 STANDBY 原子切换到 ACTIVE。
+ * @return 条件满足且没有并发状态抢先改变时返回 true。
+ */
 bool RobotState_RequestEnable(uint32_t now_ms)
 {
   uint32_t expected_state = ROBOT_STATE_STANDBY;
@@ -84,14 +124,29 @@ bool RobotState_RequestEnable(uint32_t now_ms)
                                          ROBOT_STATE_ACTIVE);
 }
 
+/** @brief 撤销 ACTIVE；根据 ESTOP/其他故障选择 ESTOP、FAULT 或 STANDBY。 */
 void RobotState_RequestDisable(void)
 {
-  RobotState next_state = (atomic_load(&active_faults) == ROBOT_FAULT_NONE)
-                            ? ROBOT_STATE_STANDBY
-                            : ROBOT_STATE_FAULT;
+  uint32_t faults = atomic_load(&active_faults);
+  RobotState next_state;
+
+  if ((faults & ROBOT_FAULT_ESTOP) != 0U)
+  {
+    next_state = ROBOT_STATE_ESTOP;
+  }
+  else
+  {
+    next_state = (faults == ROBOT_FAULT_NONE)
+                   ? ROBOT_STATE_STANDBY
+                   : ROBOT_STATE_FAULT;
+  }
   atomic_store(&state_value, (uint32_t)next_state);
 }
 
+/**
+ * @brief 原子置位故障并推进状态：ESTOP 优先进入 ESTOP，其余进入 FAULT。
+ * @note 故障只增不减，清除必须走显式 ClearFaults/故障复位命令。
+ */
 void RobotState_RaiseFault(RobotFaultMask faults)
 {
   if (faults == ROBOT_FAULT_NONE)
@@ -100,13 +155,23 @@ void RobotState_RaiseFault(RobotFaultMask faults)
   }
 
   atomic_fetch_or(&active_faults, faults);
-  atomic_store(&state_value, ROBOT_STATE_FAULT);
+  if ((faults & ROBOT_FAULT_ESTOP) != 0U)
+  {
+    atomic_store(&state_value, ROBOT_STATE_ESTOP);
+  }
+  else if ((RobotState)atomic_load(&state_value) != ROBOT_STATE_ESTOP)
+  {
+    atomic_store(&state_value, ROBOT_STATE_FAULT);
+  }
 }
 
+/**
+ * @brief 清除指定故障位并按剩余位重新计算状态。
+ * @note 未清除的 ESTOP 或其他故障始终保持 ESTOP/FAULT，不会误回 STANDBY。
+ */
 void RobotState_ClearFaults(RobotFaultMask faults)
 {
   uint32_t remaining_faults;
-  uint32_t expected_state;
 
   if (faults == ROBOT_FAULT_NONE)
   {
@@ -114,22 +179,49 @@ void RobotState_ClearFaults(RobotFaultMask faults)
   }
 
   remaining_faults = atomic_fetch_and(&active_faults, ~faults) & ~faults;
+  if ((remaining_faults & ROBOT_FAULT_ESTOP) != 0U)
+  {
+    atomic_store(&state_value, ROBOT_STATE_ESTOP);
+    return;
+  }
   if (remaining_faults != ROBOT_FAULT_NONE)
   {
+    atomic_store(&state_value, ROBOT_STATE_FAULT);
     return;
   }
 
-  expected_state = ROBOT_STATE_FAULT;
-  (void)atomic_compare_exchange_strong(&state_value,
-                                        &expected_state,
-                                        ROBOT_STATE_STANDBY);
-
   if (atomic_load(&active_faults) != ROBOT_FAULT_NONE)
   {
-    atomic_store(&state_value, ROBOT_STATE_FAULT);
+    if ((atomic_load(&active_faults) & ROBOT_FAULT_ESTOP) != 0U)
+    {
+      atomic_store(&state_value, ROBOT_STATE_ESTOP);
+    }
+    else
+    {
+      atomic_store(&state_value, ROBOT_STATE_FAULT);
+    }
+  }
+  else
+  {
+    atomic_store(&state_value, ROBOT_STATE_STANDBY);
   }
 }
 
+/** @brief 锁存 ESTOP 故障并立即使状态进入 ESTOP。 */
+void RobotState_AssertEstop(void)
+{
+  RobotState_RaiseFault(ROBOT_FAULT_ESTOP);
+}
+
+/**
+ * @brief 清除 ESTOP 位，但不自动进入 ACTIVE 或恢复旧速度命令。
+ */
+void RobotState_ReleaseEstop(void)
+{
+  RobotState_ClearFaults(ROBOT_FAULT_ESTOP);
+}
+
+/** @brief 原子设置或清除 ToF/IMU/调度等运动禁止位。 */
 void RobotState_SetMotionInhibit(RobotMotionInhibitMask inhibits,
                                  bool active)
 {
@@ -148,6 +240,12 @@ void RobotState_SetMotionInhibit(RobotMotionInhibitMask inhibits,
   }
 }
 
+/**
+ * @brief 计算电机输出前的最终运动闸门。
+ *
+ * 必须同时满足 ACTIVE、无任何 active_faults、无任何 motion_inhibits 且命令未
+ * 超时；任一条件失败均返回 false，调用者必须输出安全停止而不是沿用旧 PWM。
+ */
 bool RobotState_IsMotionAllowed(uint32_t now_ms)
 {
   if ((RobotState)atomic_load(&state_value) != ROBOT_STATE_ACTIVE)
@@ -168,6 +266,7 @@ bool RobotState_IsMotionAllowed(uint32_t now_ms)
   return RobotState_IsCommandFresh(now_ms);
 }
 
+/** @brief 原子读取状态、故障、禁止位和 motion_allowed 组成的诊断快照。 */
 RobotStateSnapshot RobotState_GetSnapshot(uint32_t now_ms)
 {
   RobotStateSnapshot snapshot;
@@ -178,5 +277,7 @@ RobotStateSnapshot RobotState_GetSnapshot(uint32_t now_ms)
   snapshot.last_command_ms = atomic_load(&last_command_ms);
   snapshot.command_seen = atomic_load(&command_seen);
   snapshot.motion_allowed = RobotState_IsMotionAllowed(now_ms);
+  snapshot.estop_latched =
+    (snapshot.active_faults & ROBOT_FAULT_ESTOP) != 0U;
   return snapshot;
 }

@@ -1,3 +1,10 @@
+/**
+ * @file magnetic_encoder.c
+ * @brief 双 MT6701 磁编码器服务：SPI 采样、解圈和统一轮反馈发布。
+ *
+ * 该服务只在 APP_USE_MAGNETIC_ENCODER=1 时参与底盘反馈，与 AB 霍尔服务二选一；
+ * 两个 MT6701 的 SPI/片选绑定位于 Mt6701Board，服务层只处理快照生命周期。
+ */
 #include "magnetic_encoder.h"
 
 #include <stddef.h>
@@ -27,6 +34,7 @@ static MagneticEncoderSnapshot magnetic_encoder_snapshot;
 static uint32_t magnetic_encoder_snapshot_sequence;
 static osMutexId_t magnetic_encoder_snapshot_mutex;
 
+/** @brief 在 mutex 保护下发布两路 MT6701 快照并递增 sequence。 */
 static void MagneticEncoder_Publish(
   const MagneticEncoderSnapshot *snapshot)
 {
@@ -43,6 +51,7 @@ static void MagneticEncoder_Publish(
   (void)osMutexRelease(magnetic_encoder_snapshot_mutex);
 }
 
+/** @brief 初始化两路 SPI 磁编码器板级绑定和快照 mutex。 */
 bool MagneticEncoder_Start(const MagneticEncoderConfig *config)
 {
   static const osMutexAttr_t snapshot_mutex_attributes = {
@@ -87,6 +96,7 @@ bool MagneticEncoder_Start(const MagneticEncoderConfig *config)
   return true;
 }
 
+/** @brief 读取两路 MT6701 解圈快照并发布统一的轮位置/速度状态。 */
 void MagneticEncoder_Update(uint32_t now_ms)
 {
   Mt6701BoardSnapshot board_snapshot;
@@ -114,6 +124,7 @@ void MagneticEncoder_Update(uint32_t now_ms)
   MagneticEncoder_Publish(&snapshot);
 }
 
+/** @brief 非阻塞读取最近一次磁编码器服务快照。 */
 bool MagneticEncoder_GetSnapshot(MagneticEncoderSnapshot *snapshot)
 {
   if ((snapshot == NULL) || !magnetic_encoder_context.started ||
@@ -132,6 +143,7 @@ bool MagneticEncoder_GetSnapshot(MagneticEncoderSnapshot *snapshot)
   return true;
 }
 
+/** @brief 将 MT6701 快照适配为底盘控制器统一的轮速反馈结构。 */
 bool MagneticEncoder_GetWheelSpeedFeedback(
   WheelSpeedFeedbackSnapshot *feedback)
 {

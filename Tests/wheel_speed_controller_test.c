@@ -1,9 +1,16 @@
+/**
+ * @file wheel_speed_controller_test.c
+ * @brief JINGFANG 巡检机器人 wheel_speed_controller_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "wheel_speed_controller.h"
 
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 
+/** @brief 构造使用确定性 PID 和底盘限幅参数的控制器测试夹具。 */
 static WheelSpeedController NewController(void)
 {
   WheelSpeedController controller;
@@ -31,6 +38,7 @@ static WheelSpeedController NewController(void)
   return controller;
 }
 
+/** @brief 构造指定来源且左右轮均有效的速度反馈快照。 */
 static WheelSpeedFeedbackSnapshot NewFeedback(WheelSpeedFeedbackSource source,
                                               uint32_t sample_time_ms)
 {
@@ -46,6 +54,7 @@ static WheelSpeedFeedbackSnapshot NewFeedback(WheelSpeedFeedbackSource source,
   return feedback;
 }
 
+/** @brief 验证磁编码器来源能进入双轮速度闭环。 */
 static void Test_MagneticFeedback(void)
 {
   WheelSpeedController controller = NewController();
@@ -65,6 +74,7 @@ static void Test_MagneticFeedback(void)
   assert(output.source[1] == WHEEL_SPEED_FEEDBACK_SOURCE_MAGNETIC);
 }
 
+/** @brief 验证 AB 霍尔来源能进入双轮速度闭环。 */
 static void Test_AbHallFeedback(void)
 {
   WheelSpeedController controller = NewController();
@@ -84,6 +94,7 @@ static void Test_AbHallFeedback(void)
   assert(output.duty[1] == 50);
 }
 
+/** @brief 验证轮速反馈过期会复位对应 PID。 */
 static void Test_StaleFeedbackResets(void)
 {
   WheelSpeedController controller = NewController();
@@ -101,6 +112,7 @@ static void Test_StaleFeedbackResets(void)
   assert(output.duty[1] == 0);
 }
 
+/** @brief 验证缺少任一路轮速反馈时整帧控制被拒绝。 */
 static void Test_MissingWheelIsRejected(void)
 {
   WheelSpeedController controller = NewController();
@@ -116,6 +128,7 @@ static void Test_MissingWheelIsRejected(void)
                                       10U, &output));
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   Test_MagneticFeedback();

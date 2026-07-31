@@ -1,3 +1,9 @@
+/**
+ * @file encoder_board.h
+ * @brief 两路 AB 霍尔 GPIO 采样、边沿统计和可换引脚板级接口。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
+ */
 #ifndef ENCODER_BOARD_H
 #define ENCODER_BOARD_H
 
@@ -10,6 +16,7 @@ extern "C" {
 
 #define ENCODER_BOARD_SAMPLE_FREQUENCY_HZ 20000U
 
+/** @brief 两路 AB 编码器对应的轮子索引。 */
 typedef enum
 {
   ENCODER_BOARD_WHEEL_LEFT = 0,
@@ -17,12 +24,20 @@ typedef enum
   ENCODER_BOARD_WHEEL_COUNT
 } EncoderBoardWheel;
 
+/** @brief 编码器板级方向反相配置，便于更换接线而不改解码器。 */
 typedef struct
 {
   bool left_direction_inverted;
   bool right_direction_inverted;
 } EncoderBoardConfig;
 
+/**
+ * @brief 从 ISR 快照出的 AB 编码器计数与测速信息。
+ * @param count 四倍频累计计数，单位 edge；有符号表示方向。
+ * @param edge_count 最近统计窗口的边沿数。
+ * @param last_edge_period_ms 最近两次有效边沿间隔，单位 ms。
+ * @param invalid_transition_count 非法 AB 状态跳变次数。
+ */
 typedef struct
 {
   int32_t count[ENCODER_BOARD_WHEEL_COUNT];
@@ -41,8 +56,11 @@ typedef struct
  * The pins stay concentrated in encoder_board.c and CubeMX. The quadrature
  * decoder has no HAL dependency, so changing pins does not touch it.
  */
+/** @brief 初始化两路解码器并建立当前 GPIO 相位安全初态。 */
 bool EncoderBoard_Init(const EncoderBoardConfig *config);
+/** @brief 在任务上下文原子复制最近一次编码器快照。 */
 bool EncoderBoard_GetSnapshot(EncoderBoardSnapshot *snapshot);
+/** @brief 由 TIM7 ISR 高频采样 AB GPIO，不能执行阻塞操作。 */
 void EncoderBoard_SampleFromISR(uint32_t now_ms);
 
 #ifdef __cplusplus

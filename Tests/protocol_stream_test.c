@@ -1,3 +1,9 @@
+/**
+ * @file protocol_stream_test.c
+ * @brief JINGFANG 巡检机器人 protocol_stream_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "protocol_stream.h"
 
 #include <assert.h>
@@ -30,12 +36,14 @@ typedef struct
   size_t last_payload_length;
 } EventCapture;
 
+/** @brief 返回测试环形缓冲区当前未消费的字节数，模拟 DMA 生产游标。 */
 static size_t TestRingAvailable(void *context)
 {
   TestRing *ring = context;
   return ring->produced - ring->consumed;
 }
 
+/** @brief 读取测试环形缓冲区指定偏移，不推进消费游标。 */
 static bool TestRingPeek(void *context, size_t offset, uint8_t *value)
 {
   TestRing *ring = context;
@@ -49,6 +57,7 @@ static bool TestRingPeek(void *context, size_t offset, uint8_t *value)
   return true;
 }
 
+/** @brief 返回历史分片测试 ring 的双 span 视图。 */
 static bool TestRingGetSpans(void *context, size_t offset, size_t length,
                              ProtocolByteSpan spans[2], size_t *span_count)
 {
@@ -88,6 +97,7 @@ static bool TestRingGetSpans(void *context, size_t offset, size_t length,
   return true;
 }
 
+/** @brief 消费测试环形缓冲区前部数据，模拟协议解析成功后的提交。 */
 static bool TestRingConsume(void *context, size_t length)
 {
   TestRing *ring = context;
@@ -101,6 +111,7 @@ static bool TestRingConsume(void *context, size_t length)
   return true;
 }
 
+/** @brief 向测试环形缓冲区写入连续数据，覆盖容量和环回场景。 */
 static void TestRingWrite(TestRing *ring, const uint8_t *data, size_t length)
 {
   assert(length <= (TEST_RING_SIZE - TestRingAvailable(ring)));
@@ -111,6 +122,7 @@ static void TestRingWrite(TestRing *ring, const uint8_t *data, size_t length)
   }
 }
 
+/** @brief 把测试环形缓冲区适配成协议解析器需要的双 span 数据源。 */
 static ProtocolStreamSource TestRingSource(TestRing *ring)
 {
   ProtocolStreamSource source = {
@@ -122,6 +134,7 @@ static ProtocolStreamSource TestRingSource(TestRing *ring)
   return source;
 }
 
+/** @brief 构造历史分片帧，供半包、CRC 和超长测试使用。 */
 static size_t BuildDataFrame(uint32_t file_size, uint16_t fragment_index,
                              const uint8_t *payload, uint16_t payload_length,
                              uint8_t *output, size_t capacity)
@@ -156,6 +169,7 @@ static size_t BuildDataFrame(uint32_t file_size, uint16_t fragment_index,
   return frame_size;
 }
 
+/** @brief 记录协议解析回调收到的事件，供用例检查帧类型和错误码。 */
 static void CaptureEvent(const ProtocolDataEvent *event, void *context)
 {
   EventCapture *capture = context;
@@ -191,6 +205,7 @@ static void CaptureEvent(const ProtocolDataEvent *event, void *context)
   }
 }
 
+/** @brief 初始化历史分片解析器和事件捕获夹具。 */
 static void InitParserAndRing(ProtocolDataParser *parser, TestRing *ring,
                               EventCapture *capture)
 {
@@ -199,6 +214,7 @@ static void InitParserAndRing(ProtocolDataParser *parser, TestRing *ring,
   assert(ProtocolDataParser_Init(parser, TEST_MAX_FRAGMENT_SIZE));
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestHalfPacket(void)
 {
   static const uint8_t payload[] = {1U, 2U, 3U, 4U};
@@ -233,6 +249,7 @@ static void TestHalfPacket(void)
   assert(TestRingAvailable(&ring) == 0U);
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestStickyPackets(void)
 {
   static const uint8_t first_payload[] = {0x10U, 0x11U};
@@ -262,6 +279,7 @@ static void TestStickyPackets(void)
   assert(TestRingAvailable(&ring) == 0U);
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestWrongHeaderRecovery(void)
 {
   static const uint8_t noise[] = {0x00U, 0xAAU, 0x00U, 0xAAU};
@@ -287,6 +305,7 @@ static void TestWrongHeaderRecovery(void)
          sizeof(noise));
 }
 
+/** @brief 验证历史分片解析器对超长数据声明快速重同步。 */
 static void TestOversizedLengthRecovery(void)
 {
   static const uint8_t oversized_prefix[PROTOCOL_DATA_PREFIX_SIZE] = {
@@ -313,6 +332,7 @@ static void TestOversizedLengthRecovery(void)
   assert(capture.last_fragment_index == 8U);
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestCrcErrorRecovery(void)
 {
   static const uint8_t payload[] = {0x51U, 0x52U, 0x53U};
@@ -342,6 +362,7 @@ static void TestCrcErrorRecovery(void)
   assert(capture.last_fragment_index == 10U);
 }
 
+/** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestWrappedZeroCopyFrame(void)
 {
   uint8_t payload[20];
@@ -373,6 +394,7 @@ static void TestWrappedZeroCopyFrame(void)
   assert(memcmp(capture.last_payload, payload, sizeof(payload)) == 0);
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   TestHalfPacket();

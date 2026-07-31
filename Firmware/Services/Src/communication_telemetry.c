@@ -1,0 +1,505 @@
+#include "communication_internal.h"
+
+#include <stdint.h>
+
+#include "app_config.h"
+#include "chassis_kinematics.h"
+#include "encoder.h"
+#include "imu.h"
+#include "magnetic_encoder.h"
+#include "obstacle.h"
+#include "robot_state.h"
+
+/**
+ * @file communication_telemetry.c
+ * @brief 底盘状态、里程计、IMU、ToF 和电池遥测组包与调度。
+ *
+ * 该模块只读取各服务的 latest snapshot 并编码发送，不改变控制状态。
+ */
+
+/**
+ * @brief 编码左右轮反馈来源和方向反相状态。
+ *
+ * bit0/1 表示左右轮使用 AB 霍尔，bit2/3 表示左右轮使用 MT6701，bit4/5
+ * 表示编译期方向反相。霍尔与磁编码器由 APP_USE_MAGNETIC_ENCODER 二选一。
+ */
+static uint8_t Communication_BuildWheelSourceFlags(const WheelSpeedFeedbackSnapshot *feedback)
+{
+  uint8_t flags = 0U;
+
+  if (feedback == NULL)
+  {
+    return 0U;
+  }
+
+  if ((feedback->valid_mask & WHEEL_ID_MASK(WHEEL_ID_LEFT)) != 0U)
+  {
+    if (feedback->source[WHEEL_ID_LEFT] == WHEEL_SPEED_FEEDBACK_SOURCE_AB_HALL)
+    {
+      flags |= UINT8_C(0x01);
+    }
+    else if (feedback->source[WHEEL_ID_LEFT] ==
+             WHEEL_SPEED_FEEDBACK_SOURCE_MAGNETIC)
+    {
+      flags |= UINT8_C(0x04);
+    }
+  }
+
+  if ((feedback->valid_mask & WHEEL_ID_MASK(WHEEL_ID_RIGHT)) != 0U)
+  {
+    if (feedback->source[WHEEL_ID_RIGHT] == WHEEL_SPEED_FEEDBACK_SOURCE_AB_HALL)
+    {
+      flags |= UINT8_C(0x02);
+    }
+    else if (feedback->source[WHEEL_ID_RIGHT] ==
+             WHEEL_SPEED_FEEDBACK_SOURCE_MAGNETIC)
+    {
+      flags |= UINT8_C(0x08);
+    }
+  }
+
+  if (APP_ENCODER_LEFT_DIRECTION_INVERTED)
+  {
+    flags |= UINT8_C(0x10);
+  }
+  if (APP_ENCODER_RIGHT_DIRECTION_INVERTED)
+  {
+    flags |= UINT8_C(0x20);
+  }
+
+  return flags;
+}
+
+/** @brief 按编译期编码器选择读取统一的左右轮速度/位置快照。 */
+static bool Communication_GetWheelFeedback(WheelSpeedFeedbackSnapshot *feedback)
+{
+#if APP_USE_MAGNETIC_ENCODER
+  return MagneticEncoder_GetWheelSpeedFeedback(feedback);
+#else
+  return Encoder_GetWheelSpeedFeedback(feedback);
+#endif
+}
+
+/** @brief 读取 1 路前向 VL53L1X 和 2 路侧向 VL53L0X 的合并快照。 */
+static bool Communication_GetTofSnapshot(ObstacleSnapshot *snapshot)
+{
+  return Obstacle_GetSnapshot(snapshot);
+}
+
+/** @brief 读取 IMU 服务已经完成单位换算的 latest snapshot。 */
+static bool Communication_GetImuSnapshot(ImuSnapshot *snapshot)
+{
+  return Imu_GetSnapshot(snapshot);
+}
+
+/**
+ * @brief 发送底盘安全状态、模式、故障、最后命令年龄和传感器在线位图。
+ *
+ * motion_allowed 来自 RobotState 的最终安全判定，motion_armed 来自通信模式；
+ * 两者同时为真才在 payload 中报告电机已使能。命令年龄超过 uint16_t 范围时
+ * 钳位为 65535 ms，未收到过命令同样使用 65535。
+ */
+bool Communication_SendBaseState(uint32_t now_ms)
+{
+  uint8_t payload[24];
+  RobotStateSnapshot robot_snapshot;
+  WheelSpeedFeedbackSnapshot wheel_feedback;
+  ImuSnapshot imu_snapshot;
+  ObstacleSnapshot obstacle_snapshot;
+  uint32_t last_cmd_age_ms;
+  uint16_t last_cmd_age_u16;
+  uint16_t last_cmd_seq_u16;
+  uint8_t link_status;
+
+  robot_snapshot = RobotState_GetSnapshot(now_ms);
+  (void)Communication_GetWheelFeedback(&wheel_feedback);
+  (void)Communication_GetImuSnapshot(&imu_snapshot);
+  (void)Communication_GetTofSnapshot(&obstacle_snapshot);
+
+  last_cmd_age_ms = communication_context.last_command_frame_valid ?
+      Communication_ClampElapsedToU16(now_ms -
+                                      communication_context.last_command_frame_ms) :
+      UINT16_MAX;
+  last_cmd_age_u16 = (uint16_t)last_cmd_age_ms;
+  last_cmd_seq_u16 = communication_context.last_command_frame_valid ?
+      (uint16_t)communication_context.last_command_frame_seq : 0U;
+
+  link_status = 0U;
+  if (communication_context.last_command_frame_valid &&
+      (last_cmd_age_ms < communication_context.command_timeout_ms))
+  {
+    link_status |= UINT8_C(0x01);
+  }
+  link_status |= UINT8_C(0x02);
+  if (communication_context.time_sync_valid &&
+      ((int32_t)(now_ms - communication_context.time_sync_valid_until_ms) < 0))
+  {
+    link_status |= UINT8_C(0x04);
+  }
+  if ((imu_snapshot.sample_time_ms != 0U) &&
+      ((uint32_t)(now_ms - imu_snapshot.sample_time_ms) <
+       APP_IMU_SAMPLE_TIMEOUT_MS))
+  {
+    link_status |= UINT8_C(0x08);
+  }
+  if ((wheel_feedback.sample_time_ms != 0U) &&
+      ((uint32_t)(now_ms - wheel_feedback.sample_time_ms) <
+       APP_WHEEL_SPEED_CONTROLLER_FEEDBACK_TIMEOUT_MS))
+  {
+    link_status |= UINT8_C(0x10);
+  }
+  if ((obstacle_snapshot.published_time_ms != 0U) &&
+      ((uint32_t)(now_ms - obstacle_snapshot.published_time_ms) <
+       APP_OBSTACLE_SAMPLE_TIMEOUT_MS))
+  {
+    link_status |= UINT8_C(0x20);
+  }
+
+  Communication_WriteU32Le(&payload[0], now_ms);
+  payload[4] = (uint8_t)robot_snapshot.state;
+  payload[5] = communication_context.current_mode;
+  payload[6] = communication_context.current_source;
+  payload[7] = (uint8_t)((robot_snapshot.motion_allowed &&
+                          communication_context.motion_armed) ? 1U : 0U);
+  Communication_WriteU16Le(&payload[8], (uint16_t)robot_snapshot.motion_inhibits);
+  Communication_WriteU16Le(&payload[10], 0U);
+  Communication_WriteU32Le(&payload[12], robot_snapshot.active_faults);
+  Communication_WriteU16Le(&payload[16], last_cmd_seq_u16);
+  Communication_WriteU16Le(&payload[18], last_cmd_age_u16);
+  payload[20] = robot_snapshot.estop_latched ? 1U : 0U;
+  payload[21] = (uint8_t)((communication_context.motion_armed &&
+                           robot_snapshot.motion_allowed) ? 1U : 0U);
+  payload[22] = link_status;
+  payload[23] = 0U;
+  return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_BASE_STATE,
+                                 CHASSIS_PROTOCOL_FLAG_RESPONSE,
+                                 payload, sizeof(payload));
+}
+
+/**
+ * @brief 发送左右轮累计计数、轮速和差速底盘速度估计。
+ *
+ * 轮速单位为 milli-rpm，底盘线速度为 mm/s、角速度为 mrad/s。status_flags
+ * 区分快照存在、双轮有效、运动学换算成功和数据新鲜，不能用零值代替有效性。
+ */
+bool Communication_SendWheelOdom(uint32_t now_ms)
+{
+  uint8_t payload[36];
+  WheelSpeedFeedbackSnapshot feedback = {0};
+  ChassisTwist twist = {0};
+  uint8_t status_flags = 0U;
+  uint8_t source_flags = 0U;
+  uint32_t sample_period_us;
+  bool feedback_ok;
+
+  feedback_ok = Communication_GetWheelFeedback(&feedback);
+  if (feedback_ok)
+  {
+    status_flags |= UINT8_C(0x01);
+    if ((feedback.valid_mask & WHEEL_ID_MASK(WHEEL_ID_LEFT)) != 0U)
+    {
+      status_flags |= UINT8_C(0x02);
+    }
+    if (ChassisKinematics_WheelFeedbackToTwist(&communication_kinematics,
+                                               &feedback, &twist))
+    {
+      status_flags |= UINT8_C(0x04);
+    }
+    if ((uint32_t)(now_ms - feedback.sample_time_ms) <
+        communication_context.telemetry_wheel_period_ms)
+    {
+      status_flags |= UINT8_C(0x08);
+    }
+    source_flags = Communication_BuildWheelSourceFlags(&feedback);
+  }
+
+  /* 这里报告的是遥测发布周期，不是编码器底层采样窗口。 */
+  sample_period_us = communication_context.telemetry_wheel_period_ms * 1000U;
+  Communication_WriteU32Le(&payload[0], feedback_ok ? feedback.sample_time_ms : now_ms);
+  Communication_WriteI32Le(&payload[4], feedback_ok ? feedback.position_count[WHEEL_ID_LEFT] : 0);
+  Communication_WriteI32Le(&payload[8], feedback_ok ? feedback.position_count[WHEEL_ID_RIGHT] : 0);
+  Communication_WriteI32Le(&payload[12], feedback_ok ? feedback.rpm_milli[WHEEL_ID_LEFT] : 0);
+  Communication_WriteI32Le(&payload[16], feedback_ok ? feedback.rpm_milli[WHEEL_ID_RIGHT] : 0);
+  Communication_WriteI32Le(&payload[20], twist.linear_mm_per_s);
+  Communication_WriteI32Le(&payload[24], twist.angular_mrad_per_s);
+  Communication_WriteU32Le(&payload[28], sample_period_us);
+  Communication_WriteU16Le(&payload[32], status_flags);
+  Communication_WriteU16Le(&payload[34], source_flags);
+  return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_WHEEL_ODOM,
+                                 CHASSIS_PROTOCOL_FLAG_RESPONSE,
+                                 payload, sizeof(payload));
+}
+
+/**
+ * @brief 将 IMU latest snapshot 定点化后发送给上位机。
+ *
+ * 四元数使用 Q14；角速度为 mdps；加速度为 mg；温度为 0.01 摄氏度；磁场
+ * 保留模块原始计数。status_flags 分别标识姿态、加速度/陀螺、磁场、温度、
+ * 完整 10 轴组合和 100 ms 内的新鲜度。
+ */
+bool Communication_SendImu(uint32_t now_ms)
+{
+  uint8_t payload[46];
+  ImuSnapshot snapshot = {0};
+  uint16_t qw_q14;
+  uint16_t qx_q14;
+  uint16_t qy_q14;
+  uint16_t qz_q14;
+  int16_t mx;
+  int16_t my;
+  int16_t mz;
+  int16_t temp_cdeg;
+  uint16_t status_flags = 0U;
+  bool snapshot_ok;
+
+  snapshot_ok = Communication_GetImuSnapshot(&snapshot);
+  if (snapshot_ok)
+  {
+    if ((snapshot.frame_mask & (HIWONDER_IMU_FRAME_MASK_ATTITUDE |
+                                HIWONDER_IMU_FRAME_MASK_QUATERNION)) != 0U)
+    {
+      status_flags |= UINT16_C(0x0001);
+    }
+    if ((snapshot.frame_mask & HIWONDER_IMU_FRAME_MASK_ACC_GYRO) != 0U)
+    {
+      status_flags |= UINT16_C(0x0002) | UINT16_C(0x0004) | UINT16_C(0x0010);
+    }
+    if ((snapshot.frame_mask & HIWONDER_IMU_FRAME_MASK_MAG) != 0U)
+    {
+      status_flags |= UINT16_C(0x0008);
+    }
+    if ((snapshot.frame_mask & HIWONDER_IMU_FRAME_MASK_BARO) != 0U)
+    {
+      status_flags |= UINT16_C(0x0010);
+    }
+    if ((uint32_t)(now_ms - snapshot.sample_time_ms) <
+        APP_IMU_SAMPLE_TIMEOUT_MS)
+    {
+      status_flags |= UINT16_C(0x0040);
+    }
+    if ((snapshot.frame_mask & (HIWONDER_IMU_FRAME_MASK_ATTITUDE |
+                                HIWONDER_IMU_FRAME_MASK_QUATERNION |
+                                HIWONDER_IMU_FRAME_MASK_ACC_GYRO |
+                                HIWONDER_IMU_FRAME_MASK_MAG)) ==
+        (HIWONDER_IMU_FRAME_MASK_ATTITUDE |
+         HIWONDER_IMU_FRAME_MASK_QUATERNION |
+         HIWONDER_IMU_FRAME_MASK_ACC_GYRO |
+         HIWONDER_IMU_FRAME_MASK_MAG))
+    {
+      status_flags |= UINT16_C(0x0020);
+    }
+  }
+
+  qw_q14 = (uint16_t)Communication_ClampInt32ToI16(
+      Communication_RoundFloatToI32(snapshot.q0, 16384.0f));
+  qx_q14 = (uint16_t)Communication_ClampInt32ToI16(
+      Communication_RoundFloatToI32(snapshot.q1, 16384.0f));
+  qy_q14 = (uint16_t)Communication_ClampInt32ToI16(
+      Communication_RoundFloatToI32(snapshot.q2, 16384.0f));
+  qz_q14 = (uint16_t)Communication_ClampInt32ToI16(
+      Communication_RoundFloatToI32(snapshot.q3, 16384.0f));
+  mx = snapshot_ok ? snapshot.mx_raw : 0;
+  my = snapshot_ok ? snapshot.my_raw : 0;
+  mz = snapshot_ok ? snapshot.mz_raw : 0;
+  temp_cdeg = (int16_t)Communication_ClampInt32ToI16(
+      Communication_RoundFloatToI32(snapshot.gyro_temperature_c, 100.0f));
+
+  Communication_WriteU32Le(&payload[0], snapshot_ok ? snapshot.sample_time_ms : now_ms);
+  Communication_WriteI16Le(&payload[4], (int16_t)qw_q14);
+  Communication_WriteI16Le(&payload[6], (int16_t)qx_q14);
+  Communication_WriteI16Le(&payload[8], (int16_t)qy_q14);
+  Communication_WriteI16Le(&payload[10], (int16_t)qz_q14);
+  Communication_WriteI32Le(&payload[12], Communication_RoundFloatToI32(snapshot.gx_dps, 1000.0f));
+  Communication_WriteI32Le(&payload[16], Communication_RoundFloatToI32(snapshot.gy_dps, 1000.0f));
+  Communication_WriteI32Le(&payload[20], Communication_RoundFloatToI32(snapshot.gz_dps, 1000.0f));
+  Communication_WriteI32Le(&payload[24], Communication_RoundFloatToI32(snapshot.ax_g, 1000.0f));
+  Communication_WriteI32Le(&payload[28], Communication_RoundFloatToI32(snapshot.ay_g, 1000.0f));
+  Communication_WriteI32Le(&payload[32], Communication_RoundFloatToI32(snapshot.az_g, 1000.0f));
+  Communication_WriteI16Le(&payload[36], mx);
+  Communication_WriteI16Le(&payload[38], my);
+  Communication_WriteI16Le(&payload[40], mz);
+  Communication_WriteI16Le(&payload[42], temp_cdeg);
+  Communication_WriteU16Le(&payload[44], status_flags);
+  return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_IMU,
+                                 CHASSIS_PROTOCOL_FLAG_RESPONSE,
+                                 payload, sizeof(payload));
+}
+
+/**
+ * @brief 发送三路 ToF 距离、range status、有效/阻挡/不可用/健康位图。
+ *
+ * 传感器顺序固定为 front、left、right，距离单位为 mm。前方阻挡参与全局停车；
+ * 左右阻挡目前用于方向信息发布，不在此层改变电机状态。
+ */
+bool Communication_SendTof(uint32_t now_ms)
+{
+  uint8_t payload[20];
+  ObstacleSnapshot snapshot = {0};
+  uint8_t valid_mask = 0U;
+  uint8_t blocked_mask = 0U;
+  uint8_t unavailable_mask = 0U;
+  uint8_t health_mask = 0U;
+  uint8_t flags = 0U;
+  bool snapshot_ok;
+
+  snapshot_ok = Communication_GetTofSnapshot(&snapshot);
+  if (snapshot_ok)
+  {
+    valid_mask = (uint8_t)(snapshot.valid_mask & TOF_BOARD_ALL_SENSORS_MASK);
+    blocked_mask = (uint8_t)(snapshot.blocked_mask & TOF_BOARD_ALL_SENSORS_MASK);
+    unavailable_mask = (uint8_t)(snapshot.unavailable_mask & TOF_BOARD_ALL_SENSORS_MASK);
+    health_mask = (uint8_t)(snapshot.initialized_mask & ~snapshot.unavailable_mask);
+    if ((blocked_mask & TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT)) != 0U)
+    {
+      flags |= UINT8_C(0x01);
+    }
+    if ((blocked_mask & TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_LEFT)) != 0U)
+    {
+      flags |= UINT8_C(0x02);
+    }
+    if ((blocked_mask & TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_RIGHT)) != 0U)
+    {
+      flags |= UINT8_C(0x04);
+    }
+    if ((blocked_mask | unavailable_mask) != 0U)
+    {
+      flags |= UINT8_C(0x08);
+    }
+  }
+
+  Communication_WriteU32Le(&payload[0], snapshot_ok ? snapshot.published_time_ms : now_ms);
+  Communication_WriteU16Le(&payload[4], snapshot_ok ? snapshot.distance_mm[TOF_BOARD_SENSOR_FRONT] : 0U);
+  Communication_WriteU16Le(&payload[6], snapshot_ok ? snapshot.distance_mm[TOF_BOARD_SENSOR_LEFT] : 0U);
+  Communication_WriteU16Le(&payload[8], snapshot_ok ? snapshot.distance_mm[TOF_BOARD_SENSOR_RIGHT] : 0U);
+  payload[10] = snapshot_ok ? snapshot.range_status[TOF_BOARD_SENSOR_FRONT] : 0U;
+  payload[11] = snapshot_ok ? snapshot.range_status[TOF_BOARD_SENSOR_LEFT] : 0U;
+  payload[12] = snapshot_ok ? snapshot.range_status[TOF_BOARD_SENSOR_RIGHT] : 0U;
+  payload[13] = valid_mask;
+  payload[14] = blocked_mask;
+  payload[15] = unavailable_mask;
+  payload[16] = health_mask;
+  payload[17] = flags;
+  Communication_WriteU16Le(&payload[18], 0U);
+  return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_TOF,
+                                 CHASSIS_PROTOCOL_FLAG_RESPONSE,
+                                 payload, sizeof(payload));
+}
+
+/**
+ * @brief 发送当前版本的电池遥测占位帧。
+ * @warning 硬件电压/电流采样尚未接入，除时间戳外字段均为 0，不能视为有效电量。
+ */
+bool Communication_SendBattery(uint32_t now_ms)
+{
+  uint8_t payload[16] = {0};
+
+  Communication_WriteU32Le(&payload[0], now_ms);
+  return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_BATTERY,
+                                 CHASSIS_PROTOCOL_FLAG_RESPONSE,
+                                 payload, sizeof(payload));
+}
+
+
+/**
+ * @brief 发送所有已经到期的遥测类型并更新各自下一截止时间。
+ * @note 采用 `now + period` 跳过积压周期，链路阻塞恢复后不会突发补发历史遥测。
+ */
+void Communication_SendDueTelemetry(uint32_t now_ms)
+{
+  if ((int32_t)(now_ms - communication_context.next_base_state_ms) >= 0)
+  {
+    (void)Communication_SendBaseState(now_ms);
+    communication_context.next_base_state_ms = now_ms +
+        communication_context.telemetry_base_period_ms;
+  }
+
+  if ((int32_t)(now_ms - communication_context.next_wheel_odom_ms) >= 0)
+  {
+    (void)Communication_SendWheelOdom(now_ms);
+    communication_context.next_wheel_odom_ms = now_ms +
+        communication_context.telemetry_wheel_period_ms;
+  }
+
+  if ((int32_t)(now_ms - communication_context.next_imu_ms) >= 0)
+  {
+    (void)Communication_SendImu(now_ms);
+    communication_context.next_imu_ms = now_ms +
+        communication_context.telemetry_imu_period_ms;
+  }
+
+  if ((int32_t)(now_ms - communication_context.next_tof_ms) >= 0)
+  {
+    (void)Communication_SendTof(now_ms);
+    communication_context.next_tof_ms = now_ms +
+        communication_context.telemetry_tof_period_ms;
+  }
+
+  if ((int32_t)(now_ms - communication_context.next_battery_ms) >= 0)
+  {
+    (void)Communication_SendBattery(now_ms);
+    communication_context.next_battery_ms = now_ms +
+        communication_context.telemetry_battery_period_ms;
+  }
+}
+
+/**
+ * @brief 计算距离最近遥测截止时间的等待毫秒数。
+ * @return 任一类型已到期时返回 0，否则返回五类遥测截止时间中的最小正差值。
+ */
+uint32_t Communication_NextTelemetryWaitMs(uint32_t now_ms)
+{
+  uint32_t wait_ms = UINT32_MAX;
+  uint32_t candidate;
+
+  candidate = communication_context.next_base_state_ms;
+  if ((int32_t)(candidate - now_ms) > 0)
+  {
+    wait_ms = candidate - now_ms;
+  }
+  else
+  {
+    wait_ms = 0U;
+  }
+
+  candidate = communication_context.next_wheel_odom_ms;
+  if ((int32_t)(candidate - now_ms) > 0)
+  {
+    uint32_t delta = candidate - now_ms;
+    if (delta < wait_ms)
+    {
+      wait_ms = delta;
+    }
+  }
+
+  candidate = communication_context.next_imu_ms;
+  if ((int32_t)(candidate - now_ms) > 0)
+  {
+    uint32_t delta = candidate - now_ms;
+    if (delta < wait_ms)
+    {
+      wait_ms = delta;
+    }
+  }
+
+  candidate = communication_context.next_tof_ms;
+  if ((int32_t)(candidate - now_ms) > 0)
+  {
+    uint32_t delta = candidate - now_ms;
+    if (delta < wait_ms)
+    {
+      wait_ms = delta;
+    }
+  }
+
+  candidate = communication_context.next_battery_ms;
+  if ((int32_t)(candidate - now_ms) > 0)
+  {
+    uint32_t delta = candidate - now_ms;
+    if (delta < wait_ms)
+    {
+      wait_ms = delta;
+    }
+  }
+
+  return wait_ms;
+}

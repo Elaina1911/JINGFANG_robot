@@ -1,9 +1,16 @@
+/**
+ * @file obstacle_policy_test.c
+ * @brief JINGFANG 巡检机器人 obstacle_policy_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "obstacle_policy.h"
 
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 
+/** @brief 验证停止/释放距离滞回避免障碍边界抖动。 */
 static void Test_Hysteresis(void)
 {
   ObstaclePolicy policy;
@@ -24,6 +31,7 @@ static void Test_Hysteresis(void)
   assert(!result.blocked && !result.unavailable);
 }
 
+/** @brief 验证缺失或超时样本进入不可用状态。 */
 static void Test_MissingAndStaleSamples(void)
 {
   ObstaclePolicy policy;
@@ -40,6 +48,7 @@ static void Test_MissingAndStaleSamples(void)
   assert(result.blocked && result.unavailable);
 }
 
+/** @brief 验证毫秒 tick 回绕不破坏样本年龄判断。 */
 static void Test_TimeWraparound(void)
 {
   ObstaclePolicy policy;
@@ -51,6 +60,7 @@ static void Test_TimeWraparound(void)
   assert(!result.blocked && !result.unavailable);
 }
 
+/** @brief 验证无效距离不能错误释放已阻挡状态。 */
 static void Test_InvalidMeasurementCannotChangeBlockedState(void)
 {
   ObstaclePolicy policy;
@@ -72,6 +82,7 @@ static void Test_InvalidMeasurementCannotChangeBlockedState(void)
   assert(!result.blocked && result.unavailable);
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   Test_Hysteresis();

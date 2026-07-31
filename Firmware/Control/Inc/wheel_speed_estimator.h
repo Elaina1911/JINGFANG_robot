@@ -1,3 +1,9 @@
+/**
+ * @file wheel_speed_estimator.h
+ * @brief 编码器累计计数/边沿时间到 milli-rpm 的测速接口。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
+ */
 #ifndef WHEEL_SPEED_ESTIMATOR_H
 #define WHEEL_SPEED_ESTIMATOR_H
 
@@ -10,8 +16,11 @@ extern "C" {
 
 typedef struct
 {
+  /** 每机械圈计数，AB 霍尔通常为极对数×4，单位 count/rev。 */
   uint16_t counts_per_revolution;
+  /** 无新边沿后判定停止的超时，单位 ms。 */
   uint32_t stop_timeout_ms;
+  /** 窗口测速与周期测速的最小计数差阈值。 */
   uint8_t window_min_counts;
 } WheelSpeedEstimatorConfig;
 
@@ -46,6 +55,9 @@ typedef struct
 
 bool WheelSpeedEstimator_Init(WheelSpeedEstimator *estimator,
                               const WheelSpeedEstimatorConfig *config);
+/**
+ * @brief 根据计数差和边沿周期估算 milli-rpm，覆盖高速窗口、低速周期和回绕。
+ */
 bool WheelSpeedEstimator_Update(WheelSpeedEstimator *estimator,
                                 const WheelSpeedEstimatorInput *input,
                                 uint32_t now_ms,

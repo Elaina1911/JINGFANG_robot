@@ -90,7 +90,12 @@ current motor-output path gates every non-zero PWM update with
 
 ## Motor output path
 
-The current chassis baseline uses two RZ7889 bridges. DRV1 is assigned to the
+The current chassis baseline is a two-wheel differential drive: 130 mm wheel
+diameter, 300 mm track width, one left drive wheel and one right drive wheel.
+Those constants are the kinematics baseline for control, odometry and ROS
+bridging until the hardware changes.
+
+The current motor hardware uses two RZ7889 bridges. DRV1 is assigned to the
 left wheel and DRV2 to the right wheel until the harness is checked on the
 bench. CubeMX owns the pin mux and 20 kHz PWM configuration:
 
@@ -255,6 +260,28 @@ until the full frame is available. CRC can be calculated directly over one or
 two ring spans, and a synchronous parser callback can consume two read-only
 payload spans without copying. UART overrun or DMA errors trigger task-context
 reception recovery.
+
+The communication service is split into concrete responsibilities while keeping
+one task and one latest-value command mailbox:
+
+- `communication_rx.c` owns the USART1 DMA-ring source adapter, parser wake-up,
+  overrun handling and UART recovery;
+- `communication_command.c` owns sequence freshness, ACK/NACK, mode/estop/time
+  sync and twist dispatch;
+- `communication_parameters.c` owns the intentionally small runtime parameter
+  registry and its protocol mapping;
+- `communication_telemetry.c` owns snapshot reads, frame encoding and periodic
+  telemetry scheduling;
+- `communication.c` retains shared framing helpers, service initialization,
+  protocol event accounting and the public `Communication_Start()` API.
+
+The split is an internal translation-unit boundary only: task priority, parser
+state, mailbox semantics and public communication APIs remain unchanged.
+
+Parameter writes are intentionally narrow at this stage. Only command timeout
+and telemetry periods are runtime-writable; geometry, direction and ToF
+thresholds are read-only build-time configuration. There is no NVM backend yet,
+so `SAVE` is rejected explicitly and never reported as persisted.
 
 The checked-in parser still recognizes the withdrawn protocol's `AA 55` header,
 128-byte payload limit and CRC16-Modbus framing so the DMA/ring/stream mechanics

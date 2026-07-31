@@ -1,7 +1,16 @@
+/**
+ * @file hiwonder_imu.c
+ * @brief Hiwonder 十轴 UART IMU 协议的无 HAL 解析与配置帧编码实现。
+ *
+ * 上报帧为 `55 55 ID LEN DATA SUM`，配置帧为 `55 AF ID LEN DATA SUM`；SUM
+ * 是从两个帧头开始到 DATA 末尾的 8 位累加和。解析器只引用环形缓冲区 span，
+ * 支持 55 55/55 AF 混流、半包、粘包、错头和错误校验恢复。
+ */
 #include "hiwonder_imu.h"
 
 #include <string.h>
 
+/** @brief 从最多两个 span 的逻辑连续空间读取一个字节，不复制整帧。 */
 static bool HiwonderImu_ReadSpanByte(const HiwonderImuByteSpan spans[2],
                                      size_t span_count, size_t offset,
                                      uint8_t *value)
@@ -30,6 +39,7 @@ static bool HiwonderImu_ReadSpanByte(const HiwonderImuByteSpan spans[2],
   return false;
 }
 
+/** @brief 从 IMU payload 读取小端有符号 16 位原始量。 */
 static bool HiwonderImu_ReadLe16(const HiwonderImuByteSpan spans[2],
                                  size_t span_count, size_t offset,
                                  int16_t *value)
@@ -48,6 +58,7 @@ static bool HiwonderImu_ReadLe16(const HiwonderImuByteSpan spans[2],
   return true;
 }
 
+/** @brief 从 IMU payload 读取小端有符号 32 位原始量。 */
 static bool HiwonderImu_ReadLe32(const HiwonderImuByteSpan spans[2],
                                  size_t span_count, size_t offset,
                                  int32_t *value)
@@ -71,6 +82,7 @@ static bool HiwonderImu_ReadLe32(const HiwonderImuByteSpan spans[2],
   return true;
 }
 
+/** @brief 将加速度量程码转换为每 g 的 LSB 数（±2/4/8/16 g）。 */
 static float HiwonderImu_AccLsbPerG(uint8_t range_code)
 {
   switch (range_code & 0x03U)
@@ -86,6 +98,7 @@ static float HiwonderImu_AccLsbPerG(uint8_t range_code)
   }
 }
 
+/** @brief 将陀螺量程码转换为每 dps 的 LSB 数（±250/500/1000/2000）。 */
 static float HiwonderImu_GyroLsbPerDps(uint8_t range_code)
 {
   switch (range_code & 0x03U)
@@ -101,6 +114,7 @@ static float HiwonderImu_GyroLsbPerDps(uint8_t range_code)
   }
 }
 
+/** @brief 校验五类主动上报帧 ID 与固定 payload 长度是否匹配。 */
 static bool HiwonderImu_IsValidReportFrame(uint8_t frame_id, uint8_t length)
 {
   switch ((HiwonderImuFrameId)frame_id)
@@ -125,6 +139,7 @@ static bool HiwonderImu_IsValidReportFrame(uint8_t frame_id, uint8_t length)
   }
 }
 
+/** @brief 计算 Hiwonder 帧头至 DATA 末尾的 8 位累加和。 */
 uint8_t HiwonderImu_Checksum(const uint8_t *data, size_t length)
 {
   uint16_t sum = 0U;
@@ -142,6 +157,12 @@ uint8_t HiwonderImu_Checksum(const uint8_t *data, size_t length)
   return (uint8_t)sum;
 }
 
+/**
+ * @brief 编码配置读/写帧。
+ *
+ * 读命令将 command_id 置 bit7 且 LEN=0；写命令 LEN 为 data_length。输出末尾
+ * 追加从两个帧头开始计算的低 8 位累加和，供 115200 provisioning 使用。
+ */
 bool HiwonderImu_BuildConfigFrame(uint8_t command_id,
                                   const uint8_t *data,
                                   size_t data_length,
@@ -179,6 +200,7 @@ bool HiwonderImu_BuildConfigFrame(uint8_t command_id,
   return true;
 }
 
+/** @brief 清零解析统计并设置默认量程和最大 payload=32。 */
 void HiwonderImuParser_Init(HiwonderImuParser *parser)
 {
   if (parser == NULL)
@@ -192,6 +214,7 @@ void HiwonderImuParser_Init(HiwonderImuParser *parser)
   parser->max_payload_length = HIWONDER_IMU_MAX_PAYLOAD_LENGTH;
 }
 
+/** @brief 更新后续 Acc/Gyro 原始量换算所使用的 2 位量程码。 */
 void HiwonderImuParser_SetRangeCodes(HiwonderImuParser *parser,
                                      uint8_t acc_range_code,
                                      uint8_t gyro_range_code)
@@ -205,6 +228,7 @@ void HiwonderImuParser_SetRangeCodes(HiwonderImuParser *parser,
   parser->gyro_range_code = (uint8_t)(gyro_range_code & 0x03U);
 }
 
+/** @brief 返回半包、超长、校验失败和有效帧统计快照。 */
 HiwonderImuParserStats HiwonderImuParser_GetStats(
     const HiwonderImuParser *parser)
 {
@@ -218,6 +242,13 @@ HiwonderImuParserStats HiwonderImuParser_GetStats(
   return stats;
 }
 
+/**
+ * @brief 将一个已校验的报告帧解码到物理量快照。
+ *
+ * 姿态角按 raw*180/32768；四元数按 raw/32768；加速度按量程换算为 g；
+ * 角速度换算为 dps；气压为 Pa、海拔为 cm、温度为摄氏度。frame_mask 允许
+ * 服务层把五种不同频率的报告帧合并到同一个 latest snapshot。
+ */
 bool HiwonderImu_DecodeReportFrame(const HiwonderImuParser *parser,
                                    const HiwonderImuFrameView *frame,
                                    HiwonderImuSnapshot *snapshot)
@@ -404,6 +435,7 @@ bool HiwonderImu_DecodeReportFrame(const HiwonderImuParser *parser,
   }
 }
 
+/** @brief 将 921600/115200 等支持的波特率映射为模块配置码。 */
 bool HiwonderImu_EncodeBaudRate(uint32_t baudrate, uint8_t *code)
 {
   if (code == NULL)
@@ -451,6 +483,7 @@ bool HiwonderImu_EncodeBaudRate(uint32_t baudrate, uint8_t *code)
   }
 }
 
+/** @brief 将模块返回的 BAUD 配置码解码为整数波特率。 */
 bool HiwonderImu_DecodeBaudRate(uint8_t code, uint32_t *baudrate)
 {
   if (baudrate == NULL)
@@ -499,6 +532,7 @@ bool HiwonderImu_DecodeBaudRate(uint8_t code, uint32_t *baudrate)
   }
 }
 
+/** @brief 将主动上报频率（最高 250 Hz）映射为配置码。 */
 bool HiwonderImu_EncodeReturnRate(uint32_t hertz, uint8_t *code)
 {
   if (code == NULL)
@@ -543,6 +577,7 @@ bool HiwonderImu_EncodeReturnRate(uint32_t hertz, uint8_t *code)
   }
 }
 
+/** @brief 将主动上报频率配置码解码为整数 Hz。 */
 bool HiwonderImu_DecodeReturnRate(uint8_t code, uint32_t *hertz)
 {
   if (hertz == NULL)
@@ -588,6 +623,14 @@ bool HiwonderImu_DecodeReturnRate(uint8_t code, uint32_t *hertz)
   }
 }
 
+/**
+ * @brief 从 IMU DMA 环形源解析并同步消费完整帧。
+ *
+ * 遇到错头或 checksum 错误只消费一个字节重新找帧头；长度超过 32 也不按
+ * 声明长度跳过，避免恶意长度吞掉后续数据。合法报告帧要求 ID/LEN 固定匹配，
+ * 配置帧则允许任意不超限 payload。payload span 仅在 callback 返回前有效。
+ * @return 本次回调的合法帧数，不包括被丢弃的错误帧。
+ */
 size_t HiwonderImuParser_Process(HiwonderImuParser *parser,
                                  HiwonderImuByteSource *source,
                                  HiwonderImuFrameCallback callback,
@@ -613,6 +656,7 @@ size_t HiwonderImuParser_Process(HiwonderImuParser *parser,
       break;
     }
 
+    /* 错头逐字节滑动，保留可能作为下一个帧头的第二个 0x55。 */
     if (first != HIWONDER_IMU_REPORT_HEADER_FIRST)
     {
       parser->stats.discarded_bytes++;
@@ -656,6 +700,7 @@ size_t HiwonderImuParser_Process(HiwonderImuParser *parser,
       break;
     }
 
+    /* 超长 LEN 不可信，只丢一个字节而不是跳过未知长度。 */
     if (payload_length > parser->max_payload_length)
     {
       parser->stats.oversize_frames++;
@@ -665,6 +710,7 @@ size_t HiwonderImuParser_Process(HiwonderImuParser *parser,
     }
 
     frame_length = 5U + (size_t)payload_length;
+    /* 头和 LEN 已知但数据不足，保留半包等待下一次输入。 */
     if (source->available(source->context) < frame_length)
     {
       break;
@@ -691,6 +737,7 @@ size_t HiwonderImuParser_Process(HiwonderImuParser *parser,
     {
       parser->stats.checksum_errors++;
       parser->stats.discarded_bytes++;
+      /* 校验错误只滑动一个字节，兼容粘包中紧随其后的合法帧。 */
       (void)source->consume(source->context, 1U);
       continue;
     }

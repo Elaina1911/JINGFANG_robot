@@ -1,3 +1,11 @@
+/**
+ * @file encoder.c
+ * @brief AB 相霍尔编码器服务：板级采样、13 极对计数测速和快照发布。
+ *
+ * 该服务只在 APP_USE_MAGNETIC_ENCODER=0 时参与底盘反馈；与 MT6701 服务共享
+ * WheelSpeedFeedbackSnapshot 接口，但不同时驱动两种编码器。每圈计数、方向反相
+ * 和低速测速窗口由配置注入，AB 引脚绑定留在 EncoderBoard。
+ */
 #include "encoder.h"
 
 #include <stddef.h>
@@ -31,6 +39,7 @@ static EncoderSnapshot encoder_snapshot;
 static uint32_t encoder_snapshot_sequence;
 static osMutexId_t encoder_snapshot_mutex;
 
+/** @brief 校验 13 极对对应的每圈计数、停车超时和测速窗口参数。 */
 static bool Encoder_ConfigValid(const EncoderConfig *config)
 {
   return (config != NULL) &&
@@ -39,6 +48,7 @@ static bool Encoder_ConfigValid(const EncoderConfig *config)
          (config->window_min_counts != 0U);
 }
 
+/** @brief 在 mutex 保护下发布左右轮计数/速度快照并递增 sequence。 */
 static void Encoder_Publish(const EncoderSnapshot *snapshot)
 {
   if (osMutexAcquire(encoder_snapshot_mutex, osWaitForever) != osOK)
@@ -52,6 +62,10 @@ static void Encoder_Publish(const EncoderSnapshot *snapshot)
   (void)osMutexRelease(encoder_snapshot_mutex);
 }
 
+/**
+ * @brief 初始化两路 AB 解码器、测速估计器和快照 mutex。
+ * @return 已启动或成功建立底层采样资源时返回 true。
+ */
 bool Encoder_Start(const EncoderConfig *config)
 {
   static const osMutexAttr_t snapshot_mutex_attributes = {
@@ -111,6 +125,10 @@ bool Encoder_Start(const EncoderConfig *config)
   return true;
 }
 
+/**
+ * @brief 读取板级 AB 计数快照，执行两路测速并发布统一轮反馈。
+ * @note 编码器计数和边沿时间来自中断/定时器，测速计算在任务上下文完成。
+ */
 void Encoder_Update(uint32_t now_ms)
 {
   EncoderBoardSnapshot board_snapshot;
@@ -162,6 +180,7 @@ void Encoder_Update(uint32_t now_ms)
   Encoder_Publish(&snapshot);
 }
 
+/** @brief 非阻塞复制最近一次 AB 编码器服务快照。 */
 bool Encoder_GetSnapshot(EncoderSnapshot *snapshot)
 {
   if ((snapshot == NULL) || !encoder_context.started ||
@@ -180,6 +199,7 @@ bool Encoder_GetSnapshot(EncoderSnapshot *snapshot)
   return true;
 }
 
+/** @brief 将 AB 快照适配为底盘控制器统一的轮速反馈结构。 */
 bool Encoder_GetWheelSpeedFeedback(WheelSpeedFeedbackSnapshot *feedback)
 {
   EncoderSnapshot snapshot;

@@ -1,3 +1,11 @@
+/**
+ * @file encoder_board.c
+ * @brief 两路 AB 霍尔 GPIO 采样与定时器周期边沿统计板级实现。
+ *
+ * 左轮使用 DRV1_A/DRV1_B，右轮使用 DRV2_A/DRV2_B；引脚绑定集中在
+ * EncoderGpioBinding，解码核心不依赖具体 GPIO。TIM7 中断周期调用 ISR 采样，
+ * 任务通过临界区复制一致快照；13 极对及四倍频每圈换算在服务层配置。
+ */
 #include "encoder_board.h"
 
 #include <stddef.h>
@@ -45,6 +53,7 @@ static EncoderChannelRuntime encoder_channels[ENCODER_BOARD_WHEEL_COUNT] = {
 
 static bool encoder_board_initialized = false;
 
+/** @brief 直接读取 GPIO IDR 的 A/B 两位并编码为 phase_state。 */
 static uint8_t EncoderBoard_ReadState(const EncoderGpioBinding *binding)
 {
   uint8_t state = 0U;
@@ -61,6 +70,7 @@ static uint8_t EncoderBoard_ReadState(const EncoderGpioBinding *binding)
   return state;
 }
 
+/** @brief 初始化一路方向解码器并用当前 GPIO 电平建立初始状态。 */
 static bool EncoderBoard_InitChannel(EncoderBoardWheel wheel,
                                      bool direction_inverted)
 {
@@ -80,6 +90,7 @@ static bool EncoderBoard_InitChannel(EncoderBoardWheel wheel,
   return true;
 }
 
+/** @brief 初始化左右解码器并启动 TIM7 周期采样中断。 */
 bool EncoderBoard_Init(const EncoderBoardConfig *config)
 {
   if ((config == NULL) || encoder_board_initialized)
@@ -105,6 +116,10 @@ bool EncoderBoard_Init(const EncoderBoardConfig *config)
   return true;
 }
 
+/**
+ * @brief 在短临界区内复制两路计数、边沿周期和错误统计。
+ * @note 不在 ISR 中调用；__DMB 保证读取到完整的 32 位字段组。
+ */
 bool EncoderBoard_GetSnapshot(EncoderBoardSnapshot *snapshot)
 {
   uint32_t primask;
@@ -144,6 +159,12 @@ bool EncoderBoard_GetSnapshot(EncoderBoardSnapshot *snapshot)
   return true;
 }
 
+/**
+ * @brief TIM7 ISR 采样两路 AB 电平并更新边沿时间统计。
+ *
+ * ISR 只访问 GPIO/解码器内存，不调用 RTOS、HAL 阻塞 API 或发布 mutex 快照；
+ * 每个合法增量记录方向、累计边沿数和相邻边沿周期供低速测速。
+ */
 void EncoderBoard_SampleFromISR(uint32_t now_ms)
 {
   if (!encoder_board_initialized)

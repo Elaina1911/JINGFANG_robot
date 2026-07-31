@@ -1,8 +1,15 @@
+/**
+ * @file chassis_controller_test.c
+ * @brief JINGFANG 巡检机器人 chassis_controller_test.c 主机测试。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明测试夹具、输入边界和回归目标。
+ */
 #include "chassis_controller.h"
 
 #include <assert.h>
 #include <stdio.h>
 
+/** @brief 构造使用确定性 PID 和底盘限幅参数的控制器测试夹具。 */
 static ChassisController NewController(void)
 {
   ChassisController controller;
@@ -52,6 +59,7 @@ static ChassisController NewController(void)
   return controller;
 }
 
+/** @brief 构造左右轮反馈均有效的测试快照。 */
 static WheelSpeedFeedbackSnapshot NewFeedback(uint32_t sample_time_ms)
 {
   WheelSpeedFeedbackSnapshot feedback = {
@@ -69,6 +77,7 @@ static WheelSpeedFeedbackSnapshot NewFeedback(uint32_t sample_time_ms)
   return feedback;
 }
 
+/** @brief 构造控制器测试使用的使能/速度命令。 */
 static ChassisCommand NewCommand(uint32_t sample_time_ms,
                                  bool enabled,
                                  int32_t linear_mm_per_s,
@@ -86,6 +95,7 @@ static ChassisCommand NewCommand(uint32_t sample_time_ms,
   return command;
 }
 
+/** @brief 验证有效命令和新鲜轮速反馈能够产生受限的双轮目标。 */
 static void Test_ValidMotion(void)
 {
   ChassisController controller = NewController();
@@ -107,6 +117,7 @@ static void Test_ValidMotion(void)
   assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 8400);
 }
 
+/** @brief 验证线速度和角速度均遵守每周期斜率限制。 */
 static void Test_SlewLimit(void)
 {
   ChassisController controller = NewController();
@@ -126,6 +137,29 @@ static void Test_SlewLimit(void)
   assert(output.limited_twist.angular_mrad_per_s == 500);
 }
 
+/** @brief 验证软停先将目标归零，再经过加速度限制平滑减速。 */
+static void Test_SoftStop(void)
+{
+  ChassisController controller = NewController();
+  ChassisCommand first = NewCommand(20U, true, 1000, 500);
+  ChassisCommand stop = NewCommand(35U, true, 1000, 500);
+  WheelSpeedFeedbackSnapshot first_feedback = NewFeedback(20U);
+  WheelSpeedFeedbackSnapshot feedback = NewFeedback(35U);
+  ChassisControllerOutput output;
+
+  stop.twist.flags = CHASSIS_COMMAND_FLAG_SOFT_STOP;
+
+  assert(ChassisController_Update(&controller, &first, &first_feedback, NULL,
+                                  25U, &output));
+  assert(ChassisController_Update(&controller, &stop, &feedback, NULL,
+                                  35U, &output));
+  assert(output.command_valid);
+  assert(output.feedback_valid);
+  assert(output.limited_twist.linear_mm_per_s == 0);
+  assert(output.limited_twist.angular_mrad_per_s == 0);
+}
+
+/** @brief 验证显式 HOLD_YAW 且 IMU 新鲜时航向 PID 参与控制。 */
 static void Test_HeadingHold(void)
 {
   ChassisController controller = NewController();
@@ -145,6 +179,8 @@ static void Test_HeadingHold(void)
   };
   ChassisControllerOutput output;
 
+  command.twist.flags = CHASSIS_COMMAND_FLAG_HOLD_YAW;
+
   assert(ChassisController_Update(&controller, &command, &feedback,
                                   &heading0, 25U, &output));
   assert(output.command_valid);
@@ -161,6 +197,43 @@ static void Test_HeadingHold(void)
   assert(output.limited_twist.angular_mrad_per_s == -100);
 }
 
+/** @brief 验证倒车时航向保持仍按线速度绝对值判断。 */
+static void Test_HeadingHoldReverse(void)
+{
+  ChassisController controller = NewController();
+  ChassisCommand command = NewCommand(20U, true, -200, 0);
+  WheelSpeedFeedbackSnapshot feedback = NewFeedback(20U);
+  ChassisHeadingFeedback heading0 = {
+    .sample_time_ms = 20U,
+    .valid = true,
+    .yaw_mdeg = 0,
+    .yaw_rate_mdps = 0
+  };
+  ChassisHeadingFeedback heading1 = {
+    .sample_time_ms = 35U,
+    .valid = true,
+    .yaw_mdeg = 1000,
+    .yaw_rate_mdps = 0
+  };
+  ChassisControllerOutput output;
+
+  command.twist.flags = CHASSIS_COMMAND_FLAG_HOLD_YAW;
+
+  assert(ChassisController_Update(&controller, &command, &feedback,
+                                  &heading0, 25U, &output));
+  assert(output.command_valid);
+  assert(output.heading_hold_active);
+  assert(output.heading_correction_mrad_per_s == 0);
+
+  assert(ChassisController_Update(&controller, &command, &feedback,
+                                  &heading1, 35U, &output));
+  assert(output.command_valid);
+  assert(output.heading_hold_active);
+  assert(output.heading_correction_mrad_per_s == -100);
+  assert(output.limited_twist.angular_mrad_per_s == -100);
+}
+
+/** @brief 验证命令超时会清除历史速度并输出安全零目标。 */
 static void Test_StaleCommand(void)
 {
   ChassisController controller = NewController();
@@ -176,6 +249,7 @@ static void Test_StaleCommand(void)
   assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 0);
 }
 
+/** @brief 验证轮速反馈过期时闭环输出被拒绝并复位 PID。 */
 static void Test_StaleFeedback(void)
 {
   ChassisController controller = NewController();
@@ -192,6 +266,7 @@ static void Test_StaleFeedback(void)
   assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 0);
 }
 
+/** @brief 验证 disabled 命令不会驱动轮速控制器。 */
 static void Test_DisabledCommand(void)
 {
   ChassisController controller = NewController();
@@ -207,11 +282,14 @@ static void Test_DisabledCommand(void)
   assert(output.wheel_output.duty[WHEEL_ID_LEFT] == 0);
 }
 
+/** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   Test_ValidMotion();
   Test_SlewLimit();
+  Test_SoftStop();
   Test_HeadingHold();
+  Test_HeadingHoldReverse();
   Test_StaleCommand();
   Test_StaleFeedback();
   Test_DisabledCommand();

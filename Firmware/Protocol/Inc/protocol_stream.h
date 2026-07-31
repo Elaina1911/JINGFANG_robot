@@ -1,3 +1,9 @@
+/**
+ * @file protocol_stream.h
+ * @brief 历史分片数据流的双 span 解析接口；当前底盘协议不启用图传。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
+ */
 #ifndef PROTOCOL_STREAM_H
 #define PROTOCOL_STREAM_H
 
@@ -9,26 +15,32 @@
 extern "C" {
 #endif
 
+/** @brief 历史数据流测试协议；当前底盘 UART 协议不启用图片/文件传输。 */
 #define PROTOCOL_HEADER_FIRST          UINT8_C(0xAA)
 #define PROTOCOL_HEADER_SECOND         UINT8_C(0x55)
 #define PROTOCOL_DATA_PREFIX_SIZE      10U
 #define PROTOCOL_DATA_CRC_SIZE          2U
 #define PROTOCOL_DATA_FRAME_OVERHEAD   12U
 
+/** @brief 跨 ring 环回的只读字节片段。 */
 typedef struct
 {
   const uint8_t *data;
   size_t length;
 } ProtocolByteSpan;
 
+/**
+ * @brief 历史分片解析器使用的最小流接口。
+ * @deprecated 当前产品串口协议不传图片，此接口仅保留已有测试兼容性。
+ */
 typedef struct
 {
   void *context;
-  size_t (*available)(void *context);
-  bool (*peek)(void *context, size_t offset, uint8_t *value);
+  size_t (*available)(void *context); /**< 返回未消费字节数。 */
+  bool (*peek)(void *context, size_t offset, uint8_t *value); /**< 查看偏移字节。 */
   bool (*get_spans)(void *context, size_t offset, size_t length,
                     ProtocolByteSpan spans[2], size_t *span_count);
-  bool (*consume)(void *context, size_t length);
+  bool (*consume)(void *context, size_t length); /**< 成功处理后消费字节。 */
 } ProtocolStreamSource;
 
 typedef struct

@@ -1,3 +1,10 @@
+/**
+ * @file platform_uart_dma_rx.h
+ * @brief UART DMA circular 环形接收的可复用平台接口。
+ *
+ * 一个实例对应一个 UART、一个 DMA 缓冲区和一个消费任务。ISR 是唯一生产者，
+ * owner_task 是唯一消费者；协议层通过 Peek/GetSpans/Consume 完成零拷贝解析。
+ */
 #ifndef PLATFORM_UART_DMA_RX_H
 #define PLATFORM_UART_DMA_RX_H
 
@@ -38,7 +45,8 @@ typedef struct
  * @param dma_buffer_size 缓冲区大小，必须为 2 的幂。
  * @param data_signal 数据到达时通知任务的线程标志位。
  * @param error_signal 错误到达时通知任务的线程标志位。
- * @retval true 成功。
+ * @retval true 绑定成功，或实例已以完全相同参数初始化。
+ * @retval false 参数非法、容量不是 2 的幂或注册表已满。
  */
 bool PlatformUartDmaRx_Init(PlatformUartDmaRx *instance,
                             UART_HandleTypeDef *huart,
@@ -51,7 +59,8 @@ bool PlatformUartDmaRx_Init(PlatformUartDmaRx *instance,
  * @brief 启动 DMA 环形接收。
  * @param instance 接收实例。
  * @param owner_task 负责消费数据的任务句柄。
- * @retval true 成功。
+ * @retval true DMA 已启动。
+ * @retval false 参数无效或 HAL 启动失败。
  */
 bool PlatformUartDmaRx_Start(PlatformUartDmaRx *instance,
                              osThreadId_t owner_task);
@@ -59,7 +68,7 @@ bool PlatformUartDmaRx_Start(PlatformUartDmaRx *instance,
 /**
  * @brief 恢复接收链路并重新启动 DMA。
  * @param instance 接收实例。
- * @retval true 成功。
+ * @retval true 错误状态已清理且 DMA 已重新启动。
  */
 bool PlatformUartDmaRx_Recover(PlatformUartDmaRx *instance);
 
@@ -67,22 +76,41 @@ bool PlatformUartDmaRx_Recover(PlatformUartDmaRx *instance);
  * @brief 动态修改 UART 波特率并重新启动 DMA。
  * @param instance 接收实例。
  * @param baudrate 新波特率。
- * @retval true 成功。
+ * @retval true UART 重初始化成功；已有 owner_task 时还要求 DMA 重启成功。
  */
 bool PlatformUartDmaRx_ReconfigureBaud(PlatformUartDmaRx *instance,
                                        uint32_t baudrate);
 
+/**
+ * @brief 返回当前可读取字节数。
+ * @note 若真实积压超过容量，返回值会钳位到容量；任务应先调用 TrimOverrun。
+ */
 size_t PlatformUartDmaRx_Available(const PlatformUartDmaRx *instance);
+
+/** @brief 只读查看消费者游标后 offset 处的字节，不推进游标。 */
 bool PlatformUartDmaRx_Peek(const PlatformUartDmaRx *instance, size_t offset,
                            uint8_t *value);
+
+/**
+ * @brief 获取指定可读区间对应的一个或两个 DMA 原始内存片段。
+ * @note 片段在 Consume、TrimOverrun 或恢复接收后失效。
+ */
 bool PlatformUartDmaRx_GetSpans(const PlatformUartDmaRx *instance,
                                 size_t offset, size_t length,
                                 const uint8_t **first, size_t *first_length,
                                 const uint8_t **second, size_t *second_length);
+
+/** @brief 消费 length 个已处理字节；超过当前可读长度时拒绝。 */
 bool PlatformUartDmaRx_Consume(PlatformUartDmaRx *instance, size_t length);
+
+/** @brief 丢弃已被 DMA 覆盖的最旧数据，并返回丢弃字节数。 */
 bool PlatformUartDmaRx_TrimOverrun(PlatformUartDmaRx *instance,
                                    size_t *dropped_bytes);
+
+/** @brief 原子取出并清空 ISR 累计的 HAL UART 错误位。 */
 uint32_t PlatformUartDmaRx_TakeErrors(PlatformUartDmaRx *instance);
+
+/** @brief 判断错误位是否要求中止并重启 UART DMA 接收。 */
 bool PlatformUartDmaRx_ErrorRequiresRecovery(uint32_t errors);
 
 #ifdef __cplusplus

@@ -1,8 +1,15 @@
+/**
+ * @file wheel_speed_controller.c
+ * @brief 左右轮独立增量 PID 速度闭环实现。
+ *
+ * 本文件使用 UTF-8 中文 Doxygen 注释，说明控制计算、限幅和安全边界。
+ */
 #include "wheel_speed_controller.h"
 
 #include <limits.h>
 #include <stddef.h>
 
+/** @brief 校验反馈超时和两路 PID 输出是否可安全窄化为 int16_t 占空比。 */
 static bool WheelSpeedController_ConfigValid(
   const WheelSpeedControllerConfig *config)
 {
@@ -26,6 +33,7 @@ static bool WheelSpeedController_ConfigValid(
   return true;
 }
 
+/** @brief 清零双轮占空比并把反馈状态标记为无效。 */
 static void WheelSpeedController_ZeroOutput(WheelSpeedControllerOutput *output)
 {
   if (output == NULL)
@@ -42,6 +50,7 @@ static void WheelSpeedController_ZeroOutput(WheelSpeedControllerOutput *output)
   }
 }
 
+/** @brief 初始化左右轮两个相互独立的增量 PID。 */
 bool WheelSpeedController_Init(WheelSpeedController *controller,
                                const WheelSpeedControllerConfig *config)
 {
@@ -63,6 +72,7 @@ bool WheelSpeedController_Init(WheelSpeedController *controller,
   return true;
 }
 
+/** @brief 将两路 PID 输出和误差历史复位为零。 */
 void WheelSpeedController_Reset(WheelSpeedController *controller)
 {
   if (controller == NULL)
@@ -76,6 +86,13 @@ void WheelSpeedController_Reset(WheelSpeedController *controller)
   }
 }
 
+/**
+ * @brief 用统一编码器反馈计算左右轮有符号 PWM 占空比。
+ *
+ * setpoint 与 feedback 均使用 milli-rpm。只有左右轮 valid_mask 全部有效且快照
+ * 未超过 feedback_timeout_ms 才更新 PID；任一路失败会同时复位两路并返回零
+ * 输出，避免单轮继续驱动导致车辆突然偏转。
+ */
 bool WheelSpeedController_Update(WheelSpeedController *controller,
                                  const WheelSpeedSetpoint *setpoint,
                                  const WheelSpeedFeedbackSnapshot *feedback,

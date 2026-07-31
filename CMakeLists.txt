@@ -54,7 +54,12 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Platform/Src/platform_uart_imu.c
     Firmware/Protocol/Src/protocol_crc.c
     Firmware/Protocol/Src/protocol_stream.c
+    Firmware/Protocol/Src/chassis_protocol.c
     Firmware/Services/Src/communication.c
+    Firmware/Services/Src/communication_command.c
+    Firmware/Services/Src/communication_parameters.c
+    Firmware/Services/Src/communication_rx.c
+    Firmware/Services/Src/communication_telemetry.c
     Firmware/Services/Src/chassis_command_mailbox.c
     Firmware/Services/Src/encoder.c
     Firmware/Services/Src/imu.c

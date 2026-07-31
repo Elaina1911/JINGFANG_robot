@@ -1,3 +1,10 @@
+/**
+ * @file mt6701.c
+ * @brief MT6701 三线 SSI 24 位帧解析、校验、解圈和测速实现。
+ *
+ * 帧从高到低为 angle[13:0]、status[3:0]、crc[5:0]。本文件不绑定 SPI 句柄
+ * 和片选引脚，两个轮子的 SPI 读取均通过 Mt6701ReadFrameFn 注入。
+ */
 #include "mt6701.h"
 
 #include <stddef.h>
@@ -9,11 +16,13 @@
 #define MT6701_STATUS_OVERSPEED_MASK 0x08U
 #define MT6701_RPM_MILLI_PER_COUNT_MINUTE 60000000LL
 
+/** @brief 检查板级 24 位读取回调是否已绑定。 */
 static bool Mt6701_ConfigValid(const Mt6701Config *config)
 {
   return (config != NULL) && (config->read_frame != NULL);
 }
 
+/** @brief 判断 CRC、磁场强度和超速状态是否允许该采样参与里程计。 */
 static bool Mt6701_SampleStatusUsable(const Mt6701Sample *sample)
 {
   return (sample != NULL) && sample->crc_ok &&
@@ -21,6 +30,10 @@ static bool Mt6701_SampleStatusUsable(const Mt6701Sample *sample)
          !sample->overspeed;
 }
 
+/**
+ * @brief 将 14 位角度差归一化到 [-8192, 8192]，消除跨零跳变。
+ * @note 假设两次有效采样间转动不超过半圈；overspeed 状态用于拒绝不可靠采样。
+ */
 static int32_t Mt6701_UnwrapDelta(uint16_t current, uint16_t previous)
 {
   int32_t delta = (int32_t)current - (int32_t)previous;
@@ -39,11 +52,17 @@ static int32_t Mt6701_UnwrapDelta(uint16_t current, uint16_t previous)
   return delta;
 }
 
+/** @brief 按左右轮机械安装配置反相角度增量。 */
 static int32_t Mt6701_ApplyDirection(const Mt6701 *encoder, int32_t value)
 {
   return encoder->config.direction_inverted ? -value : value;
 }
 
+/**
+ * @brief 计算 MT6701 18 位 angle+status payload 的 CRC6。
+ *
+ * 按最高位到最低位输入，初值为 0，多项式低位表示为 0x03，最终仅保留 6 位。
+ */
 uint8_t Mt6701_CalculateCrc6(uint32_t payload)
 {
   uint8_t crc = 0U;
@@ -65,6 +84,10 @@ uint8_t Mt6701_CalculateCrc6(uint32_t payload)
   return (uint8_t)(crc & ((1U << MT6701_CRC_BITS) - 1U));
 }
 
+/**
+ * @brief 拆解 24 位 SSI 帧并计算角度、状态和 CRC 结果。
+ * @return 参数有效时返回 true；CRC 是否正确由 sample->crc_ok 单独报告。
+ */
 bool Mt6701_ParseFrame(uint32_t frame, Mt6701Sample *sample)
 {
   uint32_t payload;
@@ -95,6 +118,7 @@ bool Mt6701_ParseFrame(uint32_t frame, Mt6701Sample *sample)
   return true;
 }
 
+/** @brief 绑定板级读取回调、方向配置并清零历史快照。 */
 bool Mt6701_Init(Mt6701 *encoder, const Mt6701Config *config)
 {
   if ((encoder == NULL) || !Mt6701_ConfigValid(config))
@@ -108,6 +132,7 @@ bool Mt6701_Init(Mt6701 *encoder, const Mt6701Config *config)
   return true;
 }
 
+/** @brief 通过注入的 SPI/SSI 回调读取一帧并完成纯协议解析。 */
 bool Mt6701_ReadSample(Mt6701 *encoder, Mt6701Sample *sample)
 {
   uint32_t frame;
@@ -124,6 +149,13 @@ bool Mt6701_ReadSample(Mt6701 *encoder, Mt6701Sample *sample)
   return Mt6701_ParseFrame(frame, sample);
 }
 
+/**
+ * @brief 更新连续位置和 milli-rpm 快照。
+ *
+ * SPI 传输失败返回 false 并累计 transfer_error；CRC 或磁场/超速异常返回 true，
+ * 但 snapshot.valid=false 且不推进最后有效角度。首个有效采样仅建立位置基准；
+ * 后续采样经跨零解圈后累计 position_count，并按有效采样时间差计算 milli-rpm。
+ */
 bool Mt6701_Update(Mt6701 *encoder, uint32_t now_ms,
                    Mt6701Snapshot *snapshot)
 {
@@ -216,6 +248,7 @@ bool Mt6701_Update(Mt6701 *encoder, uint32_t now_ms,
   return true;
 }
 
+/** @brief 复制最近一次快照，包括无效采样的错误计数和状态。 */
 bool Mt6701_GetLastSnapshot(const Mt6701 *encoder,
                             Mt6701Snapshot *snapshot)
 {
