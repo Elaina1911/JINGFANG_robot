@@ -55,6 +55,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Protocol/Src/protocol_crc.c
     Firmware/Protocol/Src/protocol_stream.c
     Firmware/Services/Src/communication.c
+    Firmware/Services/Src/chassis_command_mailbox.c
     Firmware/Services/Src/encoder.c
     Firmware/Services/Src/imu.c
     Firmware/Services/Src/magnetic_encoder.c

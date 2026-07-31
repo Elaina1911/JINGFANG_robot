@@ -4,24 +4,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "chassis_command.h"
 #include "chassis_kinematics.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * @brief 底盘控制指令。
- *
- * 这是后续通信层、任务层和控制层之间共享的纯数据结构，
- * 不包含任何 HAL 或 RTOS 依赖。
- */
-typedef struct
-{
-  uint32_t sample_time_ms;
-  bool enabled;
-  ChassisTwist twist;
-} ChassisCommand;
 
 typedef struct
 {
@@ -60,4 +48,3 @@ bool ChassisController_Update(ChassisController *controller,
 #endif
 
 #endif /* CHASSIS_CONTROLLER_H */
-

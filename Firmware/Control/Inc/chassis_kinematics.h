@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "chassis_command.h"
 #include "wheel_speed_controller.h"
 
 #ifdef __cplusplus
@@ -22,17 +23,6 @@ typedef struct
   int32_t track_width_mm;
 } ChassisKinematicsConfig;
 
-/**
- * @brief 底盘速度指令。
- *
- * 线速度单位为 mm/s，角速度单位为 mrad/s。
- */
-typedef struct
-{
-  int32_t linear_mm_per_s;
-  int32_t angular_mrad_per_s;
-} ChassisTwist;
-
 bool ChassisKinematics_IsValid(const ChassisKinematicsConfig *config);
 bool ChassisKinematics_TwistToWheelSetpoint(const ChassisKinematicsConfig *config,
                                             const ChassisTwist *twist,
@@ -46,4 +36,3 @@ bool ChassisKinematics_WheelFeedbackToTwist(const ChassisKinematicsConfig *confi
 #endif
 
 #endif /* CHASSIS_KINEMATICS_H */
-

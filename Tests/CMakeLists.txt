@@ -135,6 +135,18 @@ target_include_directories(chassis_controller_test PRIVATE
 
 add_test(NAME chassis_controller_test COMMAND chassis_controller_test)
 
+add_executable(chassis_command_mailbox_test
+    chassis_command_mailbox_test.c
+    ../Firmware/Services/Src/chassis_command_mailbox.c
+)
+
+target_include_directories(chassis_command_mailbox_test PRIVATE
+    ../Firmware/Control/Inc
+    ../Firmware/Services/Inc
+)
+
+add_test(NAME chassis_command_mailbox_test COMMAND chassis_command_mailbox_test)
+
 add_executable(wheel_speed_controller_test
     wheel_speed_controller_test.c
     ../Firmware/Control/Src/incremental_pid.c
