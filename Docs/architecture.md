@@ -57,6 +57,22 @@ Velocity commands must use a latest-value mailbox with a timestamp. They must
 not form a backlog in a FIFO queue. A command older than 250 ms prevents motion
 and raises `ROBOT_FAULT_COMMAND_TIMEOUT`.
 
+## ROS navigation boundary
+
+The upper computer is the right place for localization and planning:
+
+- `wheel_odom` from the wheel encoders and `imu/data` from the IMU are fused by
+  `robot_localization` to produce `odom -> base_link`;
+- `AMCL` corrects `map -> odom`;
+- `Nav2` consumes the fused pose and publishes `cmd_vel`;
+- the STM32 side never runs SLAM, AMCL or Nav2, and it should not treat
+  discrete "forward/left/right" button semantics as its primary control API.
+
+The UART link therefore carries continuous twist commands and raw telemetry
+snapshots, not UI button events. `ToF` can feed both the MCU hard-stop path and
+an upper-level obstacle topic, but the emergency-stop and motion-inhibit logic
+must remain valid even if ROS is disconnected.
+
 ## State model
 
 `BOOT -> STANDBY -> ACTIVE` is the normal path. Any active fault moves the robot
@@ -220,6 +236,10 @@ starts after 500 ms and exponentially backs off to 5 s. A front obstacle uses
 future velocity gate can suppress only motion toward the blocked side. Any
 sensor being unavailable inhibits all motion and raises the auto-recoverable
 obstacle-sensor fault.
+
+The same ToF snapshot can also be forwarded to ROS for costmaps or health
+monitoring, but that is an additional publication path only; it never replaces
+the MCU-side safety gate.
 
 ## USART1 receive framework (business protocol frozen)
 

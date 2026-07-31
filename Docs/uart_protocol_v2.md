@@ -1,0 +1,681 @@
+# STM32H7 ↔ RK3576 底盘链路协议 V2（草案）
+
+## 背景
+
+现有 `AA 55` 图传帧协议已经退役，只保留回归测试，不作为任何底盘产品协议。
+新的串口链路必须同时覆盖：
+
+- RK3576/ROS2 向 STM32H7 下发连续速度指令；
+- STM32H7 回传编码器里程计、IMU、ToF、电量、故障与控制状态；
+- 低频模式切换、高风险动作和参数读写；
+- 最新值控制，不允许命令 FIFO 堆积；
+- 与 `cmd_vel`、`odom`、`imu` 和故障状态的 ROS2 对接。
+
+图像上传继续走 RK3576 → HTTP → 客户服务器，不进入这条底盘串口链路。
+
+## 设计目标
+
+- 语义清晰：控制命令、状态遥测、事件上报、参数管理分开；
+- 最新值：速度命令只保留最新一条，不排队；
+- 可扩展：消息头固定，payload 按版本扩展；
+- 低开销：STM32 侧可零拷贝解析，字段按小端定长编码；
+- 安全优先：心跳超时立即停车，故障后不自动恢复；
+- ROS 友好：上位机只负责导航与规划，底盘只吃 `Twist` 和少量模式命令。
+
+## 物理层建议
+
+- 传输：UART + DMA circular + idle/HT/TC 唤醒
+- 编码：二进制小端
+- 校验：CRC16-Modbus
+- 推荐波特率：
+  - 最低可用：115200（仅适合紧凑遥测）
+  - 推荐：460800
+  - 富余方案：921600
+
+如果后续同时回传 odom、IMU、ToF、电量和 fault，115200 会很紧；460800 以上更舒服。
+
+## 帧头
+
+```text
+0      1      2      3      4      5      6      7      8..n   n+1  n+2
++------+------+------+------+------+------+------+------+------+------+
+| 0xAA | 0x55 | VER  | TYPE | SEQ  | FLAGS| LEN_L| LEN_H| PAYLOAD  | CRC |
++------+------+------+------+------+------+------+------+------+------+
+```
+
+- `VER`：协议版本，当前建议 `0x02`
+- `TYPE`：消息类型
+- `SEQ`：序号，便于丢包/乱序诊断
+- `FLAGS`：保留位，后续可放压缩、加密、分片等
+- `LEN`：payload 长度，单位字节
+- `CRC`：对 `VER..PAYLOAD` 做 CRC16-Modbus
+
+## 消息分类
+
+### 上位机 → STM32H7
+
+| Type | 名称 | 用途 |
+| --- | --- | --- |
+| `0x10` | `CMD_CHASSIS_TWIST` | 速度闭环主命令 |
+| `0x11` | `CMD_MODE` | 使能、停机、故障复位、回仓/人工模式切换 |
+| `0x12` | `CMD_PARAM_SET` | 运行参数写入 |
+| `0x13` | `CMD_PARAM_GET` | 运行参数查询 |
+| `0x14` | `CMD_TIME_SYNC` | 可选时间同步 |
+| `0x1F` | `CMD_ESTOP` | 急停/急停释放，最高优先级 |
+
+### STM32H7 → 上位机
+
+| Type | 名称 | 用途 |
+| --- | --- | --- |
+| `0x80` | `TELEM_BASE_STATE` | 状态、模式、故障、抑制、命令年龄 |
+| `0x81` | `TELEM_WHEEL_ODOM` | 编码器里程计、轮速、累计计数、车体速度 |
+| `0x82` | `TELEM_IMU` | 姿态、角速度、加速度、温度 |
+| `0x83` | `TELEM_TOF` | 前/左/右测距与有效标志 |
+| `0x84` | `TELEM_BATTERY` | 电压、电流、电量、充电状态 |
+| `0x85` | `EVENT_FAULT` | 故障/恢复事件 |
+| `0x86` | `ACK` | 仅用于模式/参数/急停等低频命令确认 |
+| `0x87` | `NACK` | 命令拒绝或解析失败 |
+
+## 命令语义
+
+### 1. `CMD_CHASSIS_TWIST`
+
+这是 RK3576 ROS2 `geometry_msgs/Twist` 的串口化版本，但只使用差速底盘真正需要的字段：
+
+- `linear.x` → 纵向速度 `vx`
+- `angular.z` → 偏航角速度 `wz`
+- 其余 4 个自由度应为 0 或被桥接节点显式忽略
+
+建议 payload：
+
+| 字段 | 类型 | 单位 | 说明 |
+| --- | --- | --- | --- |
+| `vx_mm_s` | `int16`/`int32` | mm/s | 前进为正 |
+| `wz_mrad_s` | `int16`/`int32` | mrad/s | 左转为正 |
+| `ax_mm_s2` | `int16`/`int32` | mm/s² | 可选，限加速度 |
+| `aw_mrad_s2` | `int16`/`int32` | mrad/s² | 可选，限角加速度 |
+| `ttl_ms` | `uint16` | ms | 命令有效期，STM32 侧仍保留 250 ms 硬超时 |
+| `mode` | `uint8` | - | 速度/回仓/手动/停机等 |
+| `flags` | `uint8` | bit | 使能、航向保持、软停、故障恢复等 |
+
+建议：
+
+- 速度命令走 latest-value mailbox，不允许排队；
+- 仅最新序号命令生效；
+- 命令过期必须停车；
+- 直行时可设置航向保持标志，由 STM32 用 IMU 做 yaw hold。
+- “前进/后退/左转/右转”只应存在于上位机 UI 的快捷键或手动遥控层；
+  线上的协议只表达连续速度、模式和约束，不表达按钮语义。
+
+### 2. `CMD_MODE`
+
+用于低频状态切换，不参与高频控制：
+
+- `STANDBY`
+- `ACTIVE`
+- `FAULT_RESET`
+- `ESTOP_ASSERT`
+- `ESTOP_RELEASE`
+- `DOCK_ASSIST`
+
+### 3. `CMD_PARAM_SET/GET`
+
+用于调参与标定，不走高频链路。
+例如：
+
+- 轮距、轮周长、方向反转；
+- 轮速 PID；
+- 航向保持 PID；
+- ToF 阈值；
+- 电量/告警阈值。
+
+## 遥测建议
+
+### 1. `TELEM_BASE_STATE`
+
+建议包含：
+
+- `robot_state`
+- `active_faults`
+- `motion_inhibits`
+- `motion_allowed`
+- `current_mode`
+- `last_cmd_seq`
+- `last_cmd_age_ms`
+- `control_active`
+
+### 2. `TELEM_WHEEL_ODOM`
+
+这帧是上位机做里程计/融合的核心输入。建议包含：
+
+- 左/右轮累计计数
+- 左/右轮速度（milli-rpm）
+- 左/右轮最近边沿时间/周期（可选）
+- 车体线速度 `vx`
+- 车体角速度 `wz`
+- 可选的本地死 reckoning 位姿 `x_mm / y_mm / yaw_mdeg`
+- 采样时间戳 `stamp_ms` 或单调 tick
+
+说明：
+
+- STM32 侧的主输出应是原始轮速/累计计数和必要诊断；
+- RK3576 侧把它和 IMU 做融合，再喂给 ROS2 的 `/odom` 和 TF；
+- 如果后续希望上位机自己融合，MCU 仍可只回传原始轮速/累计计数，不回传位姿。
+
+### 3. `TELEM_IMU`
+
+建议包含：
+
+- `roll_mdeg / pitch_mdeg / yaw_mdeg`
+- `gx_mdps / gy_mdps / gz_mdps`
+- `ax_mg / ay_mg / az_mg`
+- 温度、时间戳、有效标志
+- 采样时间戳 `stamp_ms` 或单调 tick
+
+这帧和轮式里程计一起回传，给 ROS2 做融合或航向约束。
+
+### 4. `TELEM_TOF`
+
+建议包含：
+
+- 前、左、右距离
+- 有效/阻挡/不可用标志
+- 传感器健康状态
+
+### 5. `TELEM_BATTERY`
+
+建议包含：
+
+- 电压、电流、SOC、充电状态、欠压/低电标志
+
+### 6. `EVENT_FAULT`
+
+建议用于异步上报：
+
+- 新故障置位
+- 故障清除
+- 传感器失联/恢复
+- 急停/急停释放
+
+## ROS2 映射建议
+
+### 下发
+
+- `cmd_vel` → `CMD_CHASSIS_TWIST`
+- 手动/自动模式切换 → `CMD_MODE`
+- 急停按钮 → `CMD_ESTOP`
+
+### 回传
+
+- `TELEM_WHEEL_ODOM` + `TELEM_IMU` → ROS2 `odom` / TF / 融合定位
+- `TELEM_BASE_STATE` → 机器人状态面板
+- `TELEM_TOF` → 近距离避障与回仓策略
+- `TELEM_BATTERY` → 电量与告警
+- `EVENT_FAULT` → 故障弹窗和日志
+
+## 实现版帧定义
+
+### 通用约定
+
+- 所有多字节字段均为小端；
+- 所有整数字段均为有符号/无符号定长整数，不传 C 结构体填充；
+- `LEN` 只统计 `PAYLOAD` 字节数；
+- `LEN_MAX` 建议为 `64`，超出则直接拒绝；后续扩展需升级协议版本；
+- `CRC16-Modbus` 覆盖 `VER..PAYLOAD`，CRC 低字节先发；
+- `SEQ` 为 8 位递增序号，发送方自行回绕；
+- 解析失败、CRC 错误、长度不匹配：直接丢弃并计数，不回 `NACK`；
+- 语义错误、越界、状态不允许：在 `ACK_REQ=1` 时回 `NACK`。
+
+### 1. 帧头
+
+```text
+0      1      2      3      4      5      6      7      8..n   n+1  n+2
++------+------+------+------+------+------+------+------+------+------+ 
+| 0xAA | 0x55 | VER  | TYPE | SEQ  | FLAGS| LEN_L| LEN_H| PAYLOAD  | CRC |
++------+------+------+------+------+------+------+------+------+------+
+```
+
+`FLAGS` 位定义：
+
+- bit0：`ACK_REQ`，请求对方回 `ACK/NACK`
+- bit1：`RESPONSE`，本帧是响应帧
+- bit2：`URGENT`，高优先级，优先解析
+- bit3：`VOLATILE`，仅当前生效，不落盘
+- bit4..7：保留
+
+### 2. 上位机 → STM32H7
+
+#### 2.1 `CMD_CHASSIS_TWIST` `0x10`
+
+底盘主控制命令，等价于 `Twist` 的差速子集。
+
+| 偏移 | 字段 | 类型 | 单位 | 说明 |
+| --- | --- | --- | --- | --- |
+| 0 | `vx_mm_s` | `int16` | mm/s | 车体前向速度，正为前进 |
+| 2 | `wz_mrad_s` | `int16` | mrad/s | 车体角速度，正为左转 |
+| 4 | `ax_mm_s2` | `int16` | mm/s² | 纵向加速度限制，0 表示用默认值 |
+| 6 | `aw_mrad_s2` | `int16` | mrad/s² | 角加速度限制，0 表示用默认值 |
+| 8 | `ttl_ms` | `uint16` | ms | 指令有效期，0 表示用默认超时 |
+| 10 | `flags` | `uint8` | bit | 控制标志 |
+| 11 | `reserved` | `uint8` | - | 必须为 0 |
+
+`flags` 位定义：
+
+- bit0：`HOLD_YAW`，直行时锁航向
+- bit1：`SOFT_STOP`，请求柔性减速停机
+- bit2：`RESET_INTEGRATOR`，清零控制积分
+- bit3..7：保留
+
+#### 2.2 `CMD_MODE` `0x11`
+
+低频模式切换命令。
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `mode` | `uint8` | 目标模式 |
+| 1 | `source` | `uint8` | 来源：UI / ROS / Safety / Test |
+| 2 | `flags` | `uint8` | 辅助标志 |
+| 3 | `reserved` | `uint8` | 必须为 0 |
+
+`mode` 枚举：
+
+| 值 | 名称 |
+| --- | --- |
+| `0` | `STANDBY` |
+| `1` | `ACTIVE` |
+| `2` | `MANUAL` |
+| `3` | `DOCK_ASSIST` |
+| `4` | `FAULT_RESET` |
+| `5` | `ESTOP_ASSERT` |
+| `6` | `ESTOP_RELEASE` |
+| `7` | 保留 |
+
+`flags` 位定义：
+
+- bit0：`CLEAR_FAULTS`
+- bit1：`REQUIRE_SAFE_STOP`
+- bit2：`FORCE`
+- bit3..7：保留
+
+`source` 建议值：
+
+| 值 | 来源 |
+| --- | --- |
+| `0` | `UI` |
+| `1` | `ROS` |
+| `2` | `SAFETY` |
+| `3` | `SCRIPT` |
+| `4` | `TEST` |
+| `5` | `MAINTENANCE` |
+| `6` | `REMOTE` |
+| `7` | 保留 |
+
+#### 2.3 `CMD_PARAM_SET` `0x12`
+
+标定和调参命令，仅支持 32 位标量。
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `param_id` | `uint16` | 参数 ID |
+| 2 | `value_type` | `uint8` | 取值类型 |
+| 3 | `flags` | `uint8` | 写入行为 |
+| 4 | `value_raw` | `uint32` | 原始值位模式 |
+
+`value_type` 枚举：
+
+| 值 | 类型 |
+| --- | --- |
+| `0` | `U8` |
+| `1` | `I8` |
+| `2` | `U16` |
+| `3` | `I16` |
+| `4` | `U32` |
+| `5` | `I32` |
+| `6` | `F32` |
+| `7` | `BOOL` |
+
+`flags` 位定义：
+
+- bit0：`SAVE`，写入后保存到非易失存储
+- bit1：`APPLY_NOW`，立即生效
+- bit2：`VERIFY`，要求下位机回读确认
+- bit3..7：保留
+
+#### 2.4 `CMD_PARAM_GET` `0x13`
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `param_id` | `uint16` | 参数 ID |
+| 2 | `value_type_hint` | `uint8` | 0 表示不关心 |
+| 3 | `reserved` | `uint8` | 必须为 0 |
+
+#### 2.5 `CMD_TIME_SYNC` `0x14`
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `unix_ms` | `uint64` | UTC 毫秒时间戳 |
+
+#### 2.6 `CMD_ESTOP` `0x1F`
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `action` | `uint8` | `0=ASSERT`, `1=RELEASE` |
+| 1 | `source` | `uint8` | 来源 |
+| 2 | `reason` | `uint8` | 原因码 |
+| 3 | `reserved` | `uint8` | 必须为 0 |
+
+`reason` 建议值：
+
+| 值 | 原因 |
+| --- | --- |
+| `0` | `MANUAL` |
+| `1` | `NAVIGATION` |
+| `2` | `OBSTACLE` |
+| `3` | `LOW_BATTERY` |
+| `4` | `FAULT` |
+| `5` | `WATCHDOG` |
+| `6` | `TEST` |
+| `7` | 保留 |
+
+### 3. STM32H7 → 上位机
+
+#### 3.1 `TELEM_BASE_STATE` `0x80`
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `stamp_ms` | `uint32` | 本地单调时基 |
+| 4 | `robot_state` | `uint8` | 实际状态 |
+| 5 | `mode` | `uint8` | 当前模式 |
+| 6 | `source` | `uint8` | 当前控制来源 |
+| 7 | `motion_allowed` | `uint8` | 0/1 |
+| 8 | `motion_inhibits` | `uint16` | 抑制位图 |
+| 10 | `reserved0` | `uint16` | 必须为 0 |
+| 12 | `active_faults` | `uint32` | 故障位图 |
+| 16 | `last_cmd_seq` | `uint16` | 最近指令序号 |
+| 18 | `last_cmd_age_ms` | `uint16` | 最近指令年龄 |
+| 20 | `estop_latched` | `uint8` | 0/1 |
+| 21 | `control_active` | `uint8` | 0/1 |
+| 22 | `link_status` | `uint8` | 链路状态位 |
+| 23 | `reserved1` | `uint8` | 必须为 0 |
+
+`link_status` 位定义：
+
+- bit0：`CMD_RX_ALIVE`
+- bit1：`TELEM_TX_ALIVE`
+- bit2：`TIME_SYNC_VALID`
+- bit3：`IMU_VALID`
+- bit4：`ODOM_VALID`
+- bit5：`TOF_VALID`
+- bit6：`BATTERY_VALID`
+- bit7：保留
+
+`robot_state` 枚举：
+
+| 值 | 名称 |
+| --- | --- |
+| `0` | `BOOT` |
+| `1` | `STANDBY` |
+| `2` | `ACTIVE` |
+| `3` | `FAULT` |
+| `4` | `ESTOP` |
+| `5` | `DOCK_ASSIST` |
+| `6` | 保留 |
+
+#### 3.2 `TELEM_WHEEL_ODOM` `0x81`
+
+底盘原始轮速/计数遥测，供上位机做 `robot_localization` 融合。
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `stamp_ms` | `uint32` | 本地单调时基 |
+| 4 | `left_ticks` | `int32` | 左轮累计计数 |
+| 8 | `right_ticks` | `int32` | 右轮累计计数 |
+| 12 | `left_mrpm` | `int32` | 左轮转速 |
+| 16 | `right_mrpm` | `int32` | 右轮转速 |
+| 20 | `vx_mm_s` | `int32` | 车体线速度 |
+| 24 | `wz_mrad_s` | `int32` | 车体角速度 |
+| 28 | `sample_period_us` | `uint32` | 本次估计窗口 |
+| 32 | `status_flags` | `uint16` | 质量/诊断位图 |
+| 34 | `source_flags` | `uint16` | 反馈源位图 |
+
+`source_flags` 建议位定义：
+
+- bit0：左轮 AB 霍尔有效
+- bit1：右轮 AB 霍尔有效
+- bit2：左轮 MT6701 有效
+- bit3：右轮 MT6701 有效
+- bit4：左轮方向反转
+- bit5：右轮方向反转
+- bit6：本地积分位姿有效
+- bit7：保留
+
+#### 3.3 `TELEM_IMU` `0x82`
+
+IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布。
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `stamp_ms` | `uint32` | 本地单调时基 |
+| 4 | `qw_q14` | `int16` | 四元数，Q14 |
+| 6 | `qx_q14` | `int16` | 四元数，Q14 |
+| 8 | `qy_q14` | `int16` | 四元数，Q14 |
+| 10 | `qz_q14` | `int16` | 四元数，Q14 |
+| 12 | `gx_mdps` | `int32` | 角速度 |
+| 16 | `gy_mdps` | `int32` | 角速度 |
+| 20 | `gz_mdps` | `int32` | 角速度 |
+| 24 | `ax_mg` | `int32` | 加速度 |
+| 28 | `ay_mg` | `int32` | 加速度 |
+| 32 | `az_mg` | `int32` | 加速度 |
+| 36 | `mx_uT10` | `int16` | 磁场，0.1 µT |
+| 38 | `my_uT10` | `int16` | 磁场，0.1 µT |
+| 40 | `mz_uT10` | `int16` | 磁场，0.1 µT |
+| 42 | `temp_cdeg` | `int16` | 温度，0.01 ℃ |
+| 44 | `status_flags` | `uint16` | IMU 质量位图 |
+
+`status_flags` 位定义：
+
+- bit0：`QUAT_VALID`
+- bit1：`GYRO_VALID`
+- bit2：`ACC_VALID`
+- bit3：`MAG_VALID`
+- bit4：`TEMP_VALID`
+- bit5：`CALIBRATED`
+- bit6：`FRESH`
+- bit7：保留
+
+#### 3.4 `TELEM_TOF` `0x83`
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `stamp_ms` | `uint32` | 本地单调时基 |
+| 4 | `front_mm` | `uint16` | 前向距离 |
+| 6 | `left_mm` | `uint16` | 左向距离 |
+| 8 | `right_mm` | `uint16` | 右向距离 |
+| 10 | `front_status` | `uint8` | 原始量测状态 |
+| 11 | `left_status` | `uint8` | 原始量测状态 |
+| 12 | `right_status` | `uint8` | 原始量测状态 |
+| 13 | `valid_mask` | `uint8` | 有效位图 |
+| 14 | `blocked_mask` | `uint8` | 阻挡位图 |
+| 15 | `unavailable_mask` | `uint8` | 不可用位图 |
+| 16 | `health_mask` | `uint8` | 健康位图 |
+| 17 | `flags` | `uint8` | 全局标志 |
+| 18 | `reserved` | `uint16` | 必须为 0 |
+
+`flags` 位定义：
+
+- bit0：前向触发
+- bit1：左向触发
+- bit2：右向触发
+- bit3：全局运动抑制
+- bit4..7：保留
+
+#### 3.5 `TELEM_BATTERY` `0x84`
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `stamp_ms` | `uint32` | 本地单调时基 |
+| 4 | `voltage_mv` | `uint16` | 毫伏 |
+| 6 | `current_ma` | `int16` | 毫安 |
+| 8 | `soc_x10` | `uint16` | 0.1% |
+| 10 | `battery_state` | `uint8` | 充放电状态 |
+| 11 | `battery_flags` | `uint8` | 告警位图 |
+| 12 | `temp_cdeg` | `int16` | 电池温度，0.01 ℃ |
+| 14 | `reserved` | `uint16` | 必须为 0 |
+
+`battery_state` 建议值：
+
+- `0`：未知
+- `1`：放电
+- `2`：充电
+- `3`：满电
+- `4`：故障
+
+`battery_flags` 位定义：
+
+- bit0：`LOW`
+- bit1：`CRITICAL`
+- bit2：`CHARGING`
+- bit3：`ONLINE`
+- bit4：`BMS_FAULT`
+- bit5..7：保留
+
+#### 3.6 `EVENT_FAULT` `0x85`
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `stamp_ms` | `uint32` | 本地单调时基 |
+| 4 | `event_type` | `uint8` | 置位/清除/恢复 |
+| 5 | `source` | `uint8` | 故障来源 |
+| 6 | `fault_id` | `uint16` | 单项故障 ID |
+| 8 | `active_faults` | `uint32` | 当前故障位图 |
+| 12 | `detail` | `uint16` | 附加信息 |
+| 14 | `reserved` | `uint16` | 必须为 0 |
+
+`event_type` 建议值：
+
+- `0`：SET
+- `1`：CLEAR
+- `2`：LATCHED
+- `3`：INFO
+
+`source` 建议值：
+
+- `0`：通信
+- `1`：电机
+- `2`：编码器
+- `3`：IMU
+- `4`：ToF
+- `5`：电量
+- `6`：急停
+- `7`：应用层
+
+#### 3.7 `ACK` `0x86` / `NACK` `0x87`
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `stamp_ms` | `uint32` | 本地单调时基 |
+| 4 | `ref_type` | `uint8` | 被应答帧类型 |
+| 5 | `ref_seq` | `uint8` | 被应答帧序号 |
+| 6 | `status` | `uint8` | 应答状态码 |
+| 7 | `reserved` | `uint8` | 必须为 0 |
+| 8 | `detail` | `uint32` | 详细错误/参数 ID |
+
+`status` 建议值：
+
+- `0`：OK
+- `1`：BAD_LENGTH
+- `2`：BAD_RANGE
+- `3`：BAD_STATE
+- `4`：BUSY
+- `5`：DENIED
+- `6`：UNKNOWN_TYPE
+- `7`：INTERNAL
+
+#### 3.8 `PARAM_VALUE` `0x88`
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `stamp_ms` | `uint32` | 本地单调时基 |
+| 4 | `param_id` | `uint16` | 参数 ID |
+| 6 | `value_type` | `uint8` | 取值类型 |
+| 7 | `flags` | `uint8` | 结果标志 |
+| 8 | `value_raw` | `uint32` | 原始值位模式 |
+
+`flags` 位定义：
+
+- bit0：`PERSISTED`
+- bit1：`APPLIED`
+- bit2：`READ_ONLY`
+- bit3..7：保留
+
+### 4. 参数 ID 建议
+
+| ID | 名称 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| `0x0001` | `wheel_base_mm` | `I16/U16` | 轮距 |
+| `0x0002` | `wheel_radius_mm` | `I16/U16` | 轮半径 |
+| `0x0003` | `left_drive_invert` | `BOOL` | 左轮方向反转 |
+| `0x0004` | `right_drive_invert` | `BOOL` | 右轮方向反转 |
+| `0x0010` | `wheel_pid_kp` | `F32` | 轮速 PID P |
+| `0x0011` | `wheel_pid_ki` | `F32` | 轮速 PID I |
+| `0x0012` | `wheel_pid_kd` | `F32` | 轮速 PID D |
+| `0x0013` | `wheel_pid_out_max` | `F32` | 轮速 PID 限幅 |
+| `0x0020` | `yaw_hold_kp` | `F32` | 航向保持 P |
+| `0x0021` | `yaw_hold_ki` | `F32` | 航向保持 I |
+| `0x0022` | `yaw_hold_kd` | `F32` | 航向保持 D |
+| `0x0030` | `tof_front_stop_mm` | `U16` | 前向停车阈值 |
+| `0x0031` | `tof_front_release_mm` | `U16` | 前向释放阈值 |
+| `0x0032` | `tof_side_stop_mm` | `U16` | 侧向停车阈值 |
+| `0x0033` | `tof_side_release_mm` | `U16` | 侧向释放阈值 |
+| `0x0040` | `battery_low_mv` | `U16` | 低电阈值 |
+| `0x0041` | `battery_critical_mv` | `U16` | 欠压阈值 |
+| `0x0050` | `command_timeout_ms` | `U16` | 指令超时 |
+| `0x0051` | `telemetry_period_ms` | `U16` | 遥测周期 |
+| `0x0052` | `wheel_odom_period_ms` | `U16` | 轮速上报周期 |
+| `0x0053` | `imu_period_ms` | `U16` | IMU 上报周期 |
+
+### 5. 解析规则
+
+1. 帧头必须是 `AA 55`；
+2. `LEN` 必须等于对应 `TYPE` 的固定长度；
+3. `CRC` 错误直接丢弃；
+4. `CMD_CHASSIS_TWIST` 到达后覆盖上一条最新值；
+5. `CMD_MODE`、`CMD_PARAM_SET`、`CMD_ESTOP` 和 `CMD_TIME_SYNC` 可以回 `ACK/NACK`；
+6. 遥测帧不需要对方确认；
+7. 任何超过 `LEN_MAX` 的帧直接丢弃并重同步。
+
+### 6. 资源预算建议
+
+下面是按当前帧长估算的常用节拍。这里的“总帧长”已经包含帧头和 CRC。
+
+| 帧 | 总长 | 建议频率 | 约占带宽 |
+| --- | --- | --- | --- |
+| `CMD_CHASSIS_TWIST` | 22 B | 20~50 Hz | 3.5~8.8 kbps |
+| `TELEM_WHEEL_ODOM` | 46 B | 20~50 Hz | 7.4~18.4 kbps |
+| `TELEM_IMU` | 56 B | 20~50 Hz | 9.0~22.4 kbps |
+| `TELEM_TOF` | 30 B | 10~20 Hz | 2.4~4.8 kbps |
+| `TELEM_BASE_STATE` | 34 B | 5~10 Hz | 1.4~2.7 kbps |
+| `TELEM_BATTERY` | 26 B | 1~5 Hz | 0.2~1.0 kbps |
+
+在这个配置下，115200 可以勉强跑，但余量不大；如果想保留更稳的抖动空间和后续扩展，还是推荐 460800。
+
+## 安全规则
+
+1. 速度命令只保留最新一条；
+2. 超过 250 ms 没有新命令，STM32 立即停车；
+3. 故障、急停、传感器失效优先级高于速度命令；
+4. 故障恢复后不得自动恢复旧速度，只能重新下发命令；
+5. 直行航向保持只做“修正”，不替代轮速闭环；
+6. 图像传输完全不属于这条底盘链路，底盘串口只承载控制、遥测、事件和参数。
+
+## 迁移建议
+
+1. 旧图传协议只保留回归测试壳，不再作为任何新功能的承载层；
+2. 新建底盘链路协议解析器，按上述消息类型实现；
+3. RK3576 上写一个 ROS2 串口桥接节点：
+   - 订阅 `cmd_vel`
+   - 发布 `odom` / `imu` / `state`
+4. STM32 侧把控制核心输出改成：
+   - 命令邮箱 → `ChassisController`
+   - `ChassisController` → `MotorOutput`
+   - 轮式里程计/IMU/ToF/电量 → 遥测帧
