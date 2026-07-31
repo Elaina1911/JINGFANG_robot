@@ -31,6 +31,18 @@ the application state machine owns the final permission to move.
   and FreeRTOS.
 - `Firmware/App/`: startup and task composition only.
 
+## Host-test boundary
+
+`Tests/` is a host-only verification layer and is never linked into the
+`JINGFANG_robot` firmware target. Pure logic is tested against the production
+source directly; service tests replace board, RTOS and UART edges with explicit
+stubs. Current coverage includes protocol/CRC/stream parsing, UART DMA ring
+cursor and zero-copy spans, communication field encoding and command sequence
+windows, AB Hall/MT6701 snapshot adapters, IMU/ToF service lifecycle, motor
+safety output, kinematics, controllers, PID and obstacle hysteresis. STM32 pin
+mux, vendor ToF APIs, actual SPI/I2C timing and task scheduling still require
+target or bench tests.
+
 ## Runtime model
 
 The CubeMX `systemTask` runs at `osPriorityHigh`, calls `App_Run()`, composes the

@@ -1,0 +1,54 @@
+/**
+ * @file hardware_test_config.h
+ * @brief 传感器实机测试目标的公共配置。
+ */
+#ifndef HARDWARE_TEST_CONFIG_H
+#define HARDWARE_TEST_CONFIG_H
+
+#include <stdint.h>
+
+/** @brief 每圈 AB 霍尔计数：13 极对 × 四倍频。 */
+#define HARDWARE_TEST_ENCODER_COUNTS_PER_REVOLUTION 52U
+/** @brief AB 编码器停止超时，单位 ms。 */
+#define HARDWARE_TEST_ENCODER_STOP_TIMEOUT_MS 1000U
+/** @brief AB 编码器窗口测速最小计数差。 */
+#define HARDWARE_TEST_ENCODER_WINDOW_MIN_COUNTS 2U
+
+/** @brief 诊断文本周期，单位 ms。 */
+#define HARDWARE_TEST_LOG_PERIOD_MS 100U
+/** @brief 任务轮询周期，单位 ms。 */
+#define HARDWARE_TEST_POLL_PERIOD_MS 20U
+
+/** @brief IMU 默认目标波特率。 */
+#define HARDWARE_TEST_IMU_TARGET_BAUDRATE 921600U
+/** @brief IMU provisioning 回退波特率。 */
+#define HARDWARE_TEST_IMU_FALLBACK_BAUDRATE 115200U
+/** @brief IMU 首次探测窗口，单位 ms。 */
+#define HARDWARE_TEST_IMU_BOOT_PROBE_MS 300U
+/** @brief IMU 重新尝试间隔，单位 ms。 */
+#define HARDWARE_TEST_IMU_RETRY_DELAY_MS 1000U
+/** @brief IMU 样本超时，单位 ms。 */
+#define HARDWARE_TEST_IMU_SAMPLE_TIMEOUT_MS 100U
+/** @brief IMU 配置命令发送超时，单位 ms。 */
+#define HARDWARE_TEST_IMU_COMMAND_TIMEOUT_MS 20U
+/** @brief IMU 十轴数据全量主动上报。 */
+#define HARDWARE_TEST_IMU_REPORT_FLAGS 0x1FU
+/** @brief Hiwonder 250 Hz 返回速率编码。 */
+#define HARDWARE_TEST_IMU_RETURN_RATE_CODE 0x00U
+
+/** @brief 前方 ToF 停止距离，单位 mm。 */
+#define HARDWARE_TEST_TOF_FRONT_STOP_MM 300U
+/** @brief 前方 ToF 释放距离，单位 mm。 */
+#define HARDWARE_TEST_TOF_FRONT_RELEASE_MM 400U
+/** @brief 侧向 ToF 停止距离，单位 mm。 */
+#define HARDWARE_TEST_TOF_SIDE_STOP_MM 200U
+/** @brief 侧向 ToF 释放距离，单位 mm。 */
+#define HARDWARE_TEST_TOF_SIDE_RELEASE_MM 300U
+/** @brief ToF 样本超时，单位 ms。 */
+#define HARDWARE_TEST_TOF_SAMPLE_TIMEOUT_MS 150U
+/** @brief ToF 设备恢复初始退避，单位 ms。 */
+#define HARDWARE_TEST_TOF_RECOVERY_INITIAL_DELAY_MS 500U
+/** @brief ToF 设备恢复最大退避，单位 ms。 */
+#define HARDWARE_TEST_TOF_RECOVERY_MAX_DELAY_MS 5000U
+
+#endif /* HARDWARE_TEST_CONFIG_H */

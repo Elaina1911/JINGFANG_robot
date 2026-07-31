@@ -12,7 +12,7 @@
 - MCU：STM32H723ZGTx，CubeMX + HAL + CMake/Ninja。
 - RTOS：FreeRTOS，使用 CMSIS-RTOS2 接口。
 - HAL 时基：TIM6；SysTick 留给 FreeRTOS。
-- 主机通信：USART1，115200、8N1、无硬件流控，DMA RX/TX。
+- 主机通信：USART1，921600、8N1、无硬件流控，DMA RX/TX。
 - 串口 IMU：USART2（PD5/PD6），目标 921600、回退 115200，250 Hz 主动上报，
   `RETURNSET=0x1F`，DMA circular + idle/HT/TC + ring cursor 零拷贝解析。
 - 测距总线：两个 VL53L0X 共用 I2C1（PB6/PB7），一个 VL53L1X 独占 I2C2
@@ -58,6 +58,8 @@
 | 2026-07-31 | 给底盘控制核心补安全层：绝对速度限幅和斜坡限速，避免命令突跳直接灌进轮速闭环 | `chassis_controller_test` |
 | 2026-07-31 | 给底盘控制核心接入 IMU 航向保持：直行时锁定当前 yaw，靠 PID 自动修正左右轮差速 | `chassis_controller_test` |
 | 2026-07-31 | 将无编码器电机实机点动测试移出正式固件，放入 `Tests/MotorTest/`，新增独立 `JINGFANG_motor_test` 目标 | 独立目标编译、默认正式固件编译 |
+| 2026-07-31 | 扩展主机测试：增加 UART DMA 环形/双 span/覆盖恢复、通信编解码与命令序列号回绕、AB 霍尔/MT6701/IMU/ToF 服务快照测试；新增中文 Doxygen 测试桩和边界注释 | 24/24 主机测试通过 |
+| 2026-07-31 | 增加独立传感器实机测试固件：AB 霍尔、双路 MT6701、USART2 IMU、三路 ToF；复用正式板级驱动但隔离正式 App/控制/电机输出 | 四个 `JINGFANG_*_hw_test.elf` 独立目标编译通过，见 `Docs/hardware_test.md` |
 
 ## 已废弃：串口图片协议
 
@@ -170,7 +172,7 @@
 | CubeMX CRC16-Modbus 后端及再生成 | 完成 | 当前后端参数正确；新协议仍需重新确认 CRC 规格 |
 | CRC 标准检查值 `0x4B37` | 完成 | 主机测试 + MCU 每次启动自检，仅验证后端 |
 | 旧帧解析器回归向量 | 完成 | 只覆盖流处理机制，不作为有效协议验收 |
-| 主机单元测试 | 完成 | 13/13 通过，新增 RZ7889 真值表/输入边界、MotorOutput 禁止/竞态/写失败、AB 解码、增量 PID、磁编码兼容控制器、MT6701 core 和 IMU 协议测试 |
+| 主机单元测试 | 完成 | 24/24 通过，覆盖 UART DMA、通信编解码/序列号、RZ7889、MotorOutput、AB 解码、增量 PID、磁编码、MT6701、IMU 和 ToF 服务 |
 | STM32H723 Debug 目标干净编译 | 完成 | Flash 126,380 B，DTCM 41,768 B，RAM_D2 2 KB |
 | USART1 RX DMA 模式 | 完成 | `DMA_CIRCULAR` + ReceiveToIdle + HT/TC/IDLE |
 | 实板 CRC 与串口联调 | 未开始 | 需要硬件连接 |
@@ -183,6 +185,8 @@
 | AB 霍尔实板脉冲、方向和 PPR 验证 | 未开始 | 需要架空轮子/手转一圈，核对 52 count/rev 与左右符号 |
 | WheelSpeedController / IncrementalPid 主机测试 | 完成 | 增量式 PID、磁编码源兼容、stale / missing feedback |
 | MT6701 SSI core 主机测试 | 完成 | CRC6、帧解析、CRC 错误、跨零解圈、方向反转、状态异常和传输失败 |
+| 传感器实机测试固件编译 | 完成 | `JINGFANG_encoder_hw_test`、`JINGFANG_mt6701_hw_test`、`JINGFANG_imu_hw_test`、`JINGFANG_tof_hw_test`；烧录和接线步骤见 `Docs/hardware_test.md` |
+| 传感器实板接线、波形、测距和串口稳定性 | 未开始 | 需要真实传感器、ST-LINK 和 921600 串口观察 |
 
 ## 遗留风险
 

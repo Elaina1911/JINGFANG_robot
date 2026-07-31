@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "cmsis_os2.h"
+#include "main.h"
 #include "platform.h"
 #include "obstacle_policy.h"
 #include "robot_state.h"

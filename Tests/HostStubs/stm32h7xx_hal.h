@@ -1,0 +1,55 @@
+/**
+ * @file stm32h7xx_hal.h
+ * @brief 主机测试使用的最小 STM32 HAL UART 替身声明。
+ *
+ * 该替身仅覆盖 UART DMA 接收平台层测试所访问的类型、错误位和函数，避免
+ * 主机测试依赖 ARM CMSIS 内联汇编或 STM32 设备头文件。
+ */
+#ifndef JINGFANG_TEST_STM32H7XX_HAL_H
+#define JINGFANG_TEST_STM32H7XX_HAL_H
+
+#include <stdint.h>
+
+typedef enum
+{
+  HAL_OK = 0,
+  HAL_ERROR = 1
+} HAL_StatusTypeDef;
+
+typedef struct
+{
+  uint32_t BaudRate;
+} UART_InitTypeDef;
+
+typedef struct
+{
+  UART_InitTypeDef Init;
+  uint32_t ErrorCode;
+} UART_HandleTypeDef;
+
+#define HAL_UART_ERROR_ORE UINT32_C(0x00000008)
+#define HAL_UART_ERROR_DMA UINT32_C(0x00000010)
+
+#define UART_CLEAR_PEF  UINT32_C(0x00000001)
+#define UART_CLEAR_FEF  UINT32_C(0x00000002)
+#define UART_CLEAR_NEF  UINT32_C(0x00000004)
+#define UART_CLEAR_OREF UINT32_C(0x00000008)
+#define UART_CLEAR_IDLEF UINT32_C(0x00000010)
+
+/** @brief 主机测试记录的 UART HAL 调用桩。 */
+HAL_StatusTypeDef HAL_UARTEx_ReceiveToIdle_DMA(UART_HandleTypeDef *huart,
+                                               uint8_t *buffer,
+                                               uint16_t length);
+HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *huart);
+HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart);
+HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart);
+HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *huart,
+                                    uint8_t *data,
+                                    uint16_t length,
+                                    uint32_t timeout_ms);
+
+/** @brief 主机测试不需要真实清除 UART 外设标志。 */
+#define __HAL_UART_CLEAR_FLAG(huart, flags) \
+  do { (void)(huart); (void)(flags); } while (0)
+
+#endif /* JINGFANG_TEST_STM32H7XX_HAL_H */

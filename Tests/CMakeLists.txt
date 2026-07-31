@@ -69,6 +69,125 @@ target_include_directories(dma_ring_cursor_test PRIVATE
 
 add_test(NAME dma_ring_cursor_test COMMAND dma_ring_cursor_test)
 
+add_executable(platform_uart_dma_rx_test
+    platform_uart_dma_rx_test.c
+    ../Firmware/Platform/Src/dma_ring_cursor.c
+    ../Firmware/Platform/Src/platform_uart_dma_rx.c
+)
+
+target_include_directories(platform_uart_dma_rx_test BEFORE PRIVATE
+    HostStubs
+    ../Firmware/Platform/Inc
+)
+
+add_test(NAME platform_uart_dma_rx_test COMMAND platform_uart_dma_rx_test)
+
+add_executable(communication_codec_test
+    communication_codec_test.c
+    ../Firmware/Services/Src/communication.c
+    ../Firmware/Protocol/Src/chassis_protocol.c
+    ../Firmware/Protocol/Src/protocol_crc.c
+    crc16_test_backend.c
+    communication_codec_host_stubs.c
+)
+
+target_include_directories(communication_codec_test BEFORE PRIVATE
+    HostStubs
+    ../Firmware/App/Inc
+    ../Firmware/Control/Inc
+    ../Firmware/Protocol/Inc
+    ../Firmware/Platform/Inc
+    ../Firmware/Services/Inc
+    ../Firmware/Services/Src
+)
+
+target_compile_options(communication_codec_test PRIVATE -ffunction-sections)
+target_link_options(communication_codec_test PRIVATE -Wl,--gc-sections)
+add_test(NAME communication_codec_test COMMAND communication_codec_test)
+
+add_executable(communication_command_sequence_test
+    communication_command_sequence_test.c
+    ../Firmware/Services/Src/communication_command.c
+    communication_command_sequence_host_stubs.c
+)
+
+target_include_directories(communication_command_sequence_test BEFORE PRIVATE
+    HostStubs
+    ../Firmware/Control/Inc
+    ../Firmware/Protocol/Inc
+    ../Firmware/Platform/Inc
+    ../Firmware/Services/Inc
+    ../Firmware/Services/Src
+)
+
+target_compile_options(communication_command_sequence_test PRIVATE
+    -ffunction-sections
+)
+target_link_options(communication_command_sequence_test PRIVATE
+    -Wl,--gc-sections
+)
+add_test(NAME communication_command_sequence_test
+         COMMAND communication_command_sequence_test)
+
+add_executable(encoder_service_test
+    encoder_service_test.c
+    ../Firmware/Services/Src/encoder.c
+    ../Firmware/Control/Src/wheel_speed_estimator.c
+)
+
+target_include_directories(encoder_service_test BEFORE PRIVATE
+    HostStubs
+    ../Firmware/Control/Inc
+    ../Firmware/Devices/Encoder/Inc
+    ../Firmware/Services/Inc
+)
+
+add_test(NAME encoder_service_test COMMAND encoder_service_test)
+
+add_executable(magnetic_encoder_service_test
+    magnetic_encoder_service_test.c
+    ../Firmware/Services/Src/magnetic_encoder.c
+)
+
+target_include_directories(magnetic_encoder_service_test BEFORE PRIVATE
+    HostStubs
+    ../Firmware/Control/Inc
+    ../Firmware/Devices/MT6701/Inc
+    ../Firmware/Services/Inc
+)
+
+add_test(NAME magnetic_encoder_service_test
+         COMMAND magnetic_encoder_service_test)
+
+add_executable(obstacle_service_test
+    obstacle_service_test.c
+    ../Firmware/Services/Src/obstacle.c
+    ../Firmware/Services/Src/obstacle_policy.c
+)
+
+target_include_directories(obstacle_service_test BEFORE PRIVATE
+    HostStubs
+    ../Firmware/Platform/Inc
+    ../Firmware/Services/Inc
+)
+
+add_test(NAME obstacle_service_test COMMAND obstacle_service_test)
+
+add_executable(imu_service_test
+    imu_service_test.c
+    ../Firmware/Services/Src/imu.c
+    ../Firmware/Devices/IMU/Src/hiwonder_imu.c
+)
+
+target_include_directories(imu_service_test BEFORE PRIVATE
+    HostStubs
+    ../Firmware/Platform/Inc
+    ../Firmware/Devices/IMU/Inc
+    ../Firmware/Services/Inc
+)
+
+add_test(NAME imu_service_test COMMAND imu_service_test)
+
 add_executable(hiwonder_imu_test
     hiwonder_imu_test.c
     ../Firmware/Devices/IMU/Src/hiwonder_imu.c

@@ -25,6 +25,10 @@ option(BUILD_MOTOR_TEST_FIRMWARE
        "构建独立的无编码器电机实机测试固件"
        OFF)
 
+option(BUILD_HARDWARE_TEST_FIRMWARES
+       "构建独立的传感器实机测试固件"
+       OFF)
+
 # Include toolchain file
 include("cmake/gcc-arm-none-eabi.cmake")
 
@@ -130,4 +134,8 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
 if(BUILD_MOTOR_TEST_FIRMWARE)
     add_subdirectory(Tests/MotorTest)
+endif()
+
+if(BUILD_HARDWARE_TEST_FIRMWARES)
+    add_subdirectory(Tests/Hardware)
 endif()
