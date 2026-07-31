@@ -34,7 +34,18 @@ static ChassisController NewController(void)
     .max_linear_mm_per_s = 250,
     .max_angular_mrad_per_s = 1000,
     .max_linear_accel_mm_per_s2 = 25000U,
-    .max_angular_accel_mrad_per_s2 = 50000U
+    .max_angular_accel_mrad_per_s2 = 50000U,
+    .heading_hold_enabled = true,
+    .heading_feedback_timeout_ms = 100U,
+    .heading_hold_linear_threshold_mm_per_s = 50,
+    .heading_hold_angular_deadband_mrad_per_s = 100,
+    .heading_pid = {
+      .kp = 1000,
+      .ki = 0,
+      .kd = 0,
+      .output_min = -500,
+      .output_max = 500
+    }
   };
 
   assert(ChassisController_Init(&controller, &config));
@@ -82,10 +93,12 @@ static void Test_ValidMotion(void)
   WheelSpeedFeedbackSnapshot feedback = NewFeedback(20U);
   ChassisControllerOutput output;
 
-  assert(ChassisController_Update(&controller, &command, &feedback, 25U,
-                                  &output));
+  assert(ChassisController_Update(&controller, &command, &feedback, NULL,
+                                  25U, &output));
   assert(output.command_valid);
   assert(output.feedback_valid);
+  assert(!output.heading_hold_active);
+  assert(output.heading_correction_mrad_per_s == 0);
   assert(output.limited_twist.linear_mm_per_s == 250);
   assert(output.limited_twist.angular_mrad_per_s == 1000);
   assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_LEFT] == 36000);
@@ -103,14 +116,49 @@ static void Test_SlewLimit(void)
   WheelSpeedFeedbackSnapshot feedback = NewFeedback(35U);
   ChassisControllerOutput output;
 
-  assert(ChassisController_Update(&controller, &first, &first_feedback, 25U,
-                                  &output));
-  assert(ChassisController_Update(&controller, &second, &feedback, 35U,
-                                  &output));
+  assert(ChassisController_Update(&controller, &first, &first_feedback, NULL,
+                                  25U, &output));
+  assert(ChassisController_Update(&controller, &second, &feedback, NULL,
+                                  35U, &output));
   assert(output.command_valid);
   assert(output.feedback_valid);
   assert(output.limited_twist.linear_mm_per_s == 0);
   assert(output.limited_twist.angular_mrad_per_s == 500);
+}
+
+static void Test_HeadingHold(void)
+{
+  ChassisController controller = NewController();
+  ChassisCommand command = NewCommand(20U, true, 200, 0);
+  WheelSpeedFeedbackSnapshot feedback = NewFeedback(20U);
+  ChassisHeadingFeedback heading0 = {
+    .sample_time_ms = 20U,
+    .valid = true,
+    .yaw_mdeg = 0,
+    .yaw_rate_mdps = 0
+  };
+  ChassisHeadingFeedback heading1 = {
+    .sample_time_ms = 35U,
+    .valid = true,
+    .yaw_mdeg = 1000,
+    .yaw_rate_mdps = 0
+  };
+  ChassisControllerOutput output;
+
+  assert(ChassisController_Update(&controller, &command, &feedback,
+                                  &heading0, 25U, &output));
+  assert(output.command_valid);
+  assert(output.feedback_valid);
+  assert(output.heading_hold_active);
+  assert(output.heading_correction_mrad_per_s == 0);
+
+  assert(ChassisController_Update(&controller, &command, &feedback,
+                                  &heading1, 35U, &output));
+  assert(output.command_valid);
+  assert(output.feedback_valid);
+  assert(output.heading_hold_active);
+  assert(output.heading_correction_mrad_per_s == -100);
+  assert(output.limited_twist.angular_mrad_per_s == -100);
 }
 
 static void Test_StaleCommand(void)
@@ -120,8 +168,8 @@ static void Test_StaleCommand(void)
   WheelSpeedFeedbackSnapshot feedback = NewFeedback(10U);
   ChassisControllerOutput output;
 
-  assert(!ChassisController_Update(&controller, &command, &feedback, 101U,
-                                   &output));
+  assert(!ChassisController_Update(&controller, &command, &feedback, NULL,
+                                   101U, &output));
   assert(!output.command_valid);
   assert(!output.feedback_valid);
   assert(output.wheel_output.duty[WHEEL_ID_LEFT] == 0);
@@ -135,8 +183,8 @@ static void Test_StaleFeedback(void)
   WheelSpeedFeedbackSnapshot feedback = NewFeedback(0U);
   ChassisControllerOutput output;
 
-  assert(!ChassisController_Update(&controller, &command, &feedback, 101U,
-                                   &output));
+  assert(!ChassisController_Update(&controller, &command, &feedback, NULL,
+                                   101U, &output));
   assert(output.command_valid);
   assert(!output.feedback_valid);
   assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_LEFT] == 60000);
@@ -151,8 +199,8 @@ static void Test_DisabledCommand(void)
   WheelSpeedFeedbackSnapshot feedback = NewFeedback(20U);
   ChassisControllerOutput output;
 
-  assert(!ChassisController_Update(&controller, &command, &feedback, 25U,
-                                   &output));
+  assert(!ChassisController_Update(&controller, &command, &feedback, NULL,
+                                   25U, &output));
   assert(!output.command_valid);
   assert(!output.feedback_valid);
   assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_LEFT] == 0);
@@ -163,6 +211,7 @@ int main(void)
 {
   Test_ValidMotion();
   Test_SlewLimit();
+  Test_HeadingHold();
   Test_StaleCommand();
   Test_StaleFeedback();
   Test_DisabledCommand();

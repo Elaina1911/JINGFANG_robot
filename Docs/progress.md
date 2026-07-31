@@ -55,6 +55,7 @@
 | 2026-07-31 | 补底盘纯软件控制核心：`chassis_kinematics` 完成车体速度与双轮 setpoint 换算，`chassis_controller` 完成命令时效检查、运动学转换和轮速控制编排 | `chassis_kinematics_test`、`chassis_controller_test` |
 | 2026-07-31 | 补最新值底盘命令邮箱 `chassis_command_mailbox`，后续通信层可直接发布速度指令而不堆积队列 | `chassis_command_mailbox_test` |
 | 2026-07-31 | 给底盘控制核心补安全层：绝对速度限幅和斜坡限速，避免命令突跳直接灌进轮速闭环 | `chassis_controller_test` |
+| 2026-07-31 | 给底盘控制核心接入 IMU 航向保持：直行时锁定当前 yaw，靠 PID 自动修正左右轮差速 | `chassis_controller_test` |
 
 ## 暂停项：串口图片协议
 
@@ -234,7 +235,8 @@
 9. MT6701 三线 SPI 磁编码器驱动核心和两路板级绑定已完成；先做实板联调，
    再确定它是诊断冗余、绝对角度源，还是未来替代 AB 霍尔的主反馈。
 10. 编码器实板验证通过后，建立 500-1000 Hz 控制任务和轮速闭环；现有
-    `MotorOutput` 继续作为唯一输出闸门。速度邮箱和基础命令限幅已先补出纯软件版本。
+    `MotorOutput` 继续作为唯一输出闸门。速度邮箱、基础命令限幅和 IMU 航向保持
+    已先补出纯软件版本。
 11. 增加 IWDG、任务心跳、栈高水位与控制周期超时监测；随后处理 D-cache 和
     RWX LOAD 段。
 12. 等修正版串口协议到位后重新设计通信业务层；图片 ACK/存储继续冻结。

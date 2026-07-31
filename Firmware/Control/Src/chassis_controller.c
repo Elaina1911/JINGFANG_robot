@@ -30,6 +30,11 @@ static int32_t Chassis_ClampInt32(int32_t value,
   return value;
 }
 
+static int32_t Chassis_AbsInt32(int32_t value)
+{
+  return (value < 0) ? -value : value;
+}
+
 static ChassisTwist ChassisController_ClampTwist(
     const ChassisController *controller,
     const ChassisTwist *requested)
@@ -106,6 +111,97 @@ static ChassisTwist ChassisController_LimitTwist(
   return limited;
 }
 
+static bool ChassisController_HeadingFeedbackFresh(
+    const ChassisController *controller,
+    const ChassisHeadingFeedback *heading_feedback,
+    uint32_t now_ms)
+{
+  if ((controller == NULL) || (heading_feedback == NULL) ||
+      !heading_feedback->valid ||
+      (controller->config.heading_feedback_timeout_ms == 0U))
+  {
+    return false;
+  }
+
+  return ((uint32_t)(now_ms - heading_feedback->sample_time_ms) <
+          controller->config.heading_feedback_timeout_ms);
+}
+
+static bool ChassisController_ShouldHoldHeading(
+    const ChassisController *controller,
+    const ChassisCommand *command)
+{
+  if ((controller == NULL) || (command == NULL) ||
+      !controller->config.heading_hold_enabled)
+  {
+    return false;
+  }
+
+  if (command->twist.linear_mm_per_s <=
+      controller->config.heading_hold_linear_threshold_mm_per_s)
+  {
+    return false;
+  }
+
+  if (Chassis_AbsInt32(command->twist.angular_mrad_per_s) >
+      controller->config.heading_hold_angular_deadband_mrad_per_s)
+  {
+    return false;
+  }
+
+  return true;
+}
+
+static ChassisTwist ChassisController_ApplyHeadingHold(
+    ChassisController *controller,
+    const ChassisCommand *command,
+    const ChassisHeadingFeedback *heading_feedback,
+    uint32_t now_ms,
+    ChassisControllerOutput *output)
+{
+  ChassisTwist corrected_twist;
+  int32_t correction;
+
+  corrected_twist = command->twist;
+  output->heading_correction_mrad_per_s = 0;
+  output->heading_hold_active = false;
+
+  if (!ChassisController_ShouldHoldHeading(controller, command) ||
+      !ChassisController_HeadingFeedbackFresh(controller, heading_feedback,
+                                              now_ms))
+  {
+    controller->heading_target_valid = false;
+    controller->heading_hold_active = false;
+    IncrementalPid_Reset(&controller->heading_pid, 0);
+    return corrected_twist;
+  }
+
+  if (!controller->heading_hold_active || !controller->heading_target_valid)
+  {
+    controller->heading_target_yaw_mdeg = heading_feedback->yaw_mdeg;
+    controller->heading_target_valid = true;
+    IncrementalPid_Reset(&controller->heading_pid, 0);
+  }
+
+  correction = 0;
+  if (!IncrementalPid_Update(&controller->heading_pid,
+                             controller->heading_target_yaw_mdeg,
+                             heading_feedback->yaw_mdeg,
+                             &correction))
+  {
+    controller->heading_target_valid = false;
+    controller->heading_hold_active = false;
+    IncrementalPid_Reset(&controller->heading_pid, 0);
+    return corrected_twist;
+  }
+
+  controller->heading_hold_active = true;
+  output->heading_correction_mrad_per_s = correction;
+  output->heading_hold_active = true;
+  corrected_twist.angular_mrad_per_s += correction;
+  return corrected_twist;
+}
+
 static bool ChassisController_CommandFresh(const ChassisController *controller,
                                            const ChassisCommand *command,
                                            uint32_t now_ms)
@@ -133,7 +229,10 @@ bool ChassisController_Init(ChassisController *controller,
       (config->max_linear_mm_per_s <= 0) ||
       (config->max_angular_mrad_per_s <= 0) ||
       (config->max_linear_accel_mm_per_s2 == 0U) ||
-      (config->max_angular_accel_mrad_per_s2 == 0U))
+      (config->max_angular_accel_mrad_per_s2 == 0U) ||
+      (config->heading_feedback_timeout_ms == 0U) ||
+      (config->heading_hold_linear_threshold_mm_per_s < 0) ||
+      (config->heading_hold_angular_deadband_mrad_per_s < 0))
   {
     return false;
   }
@@ -145,10 +244,18 @@ bool ChassisController_Init(ChassisController *controller,
     return false;
   }
 
+  if (!IncrementalPid_Init(&controller->heading_pid, &config->heading_pid))
+  {
+    return false;
+  }
+
   controller->last_limited_twist.linear_mm_per_s = 0;
   controller->last_limited_twist.angular_mrad_per_s = 0;
   controller->last_limited_twist_ms = 0U;
   controller->limited_twist_valid = false;
+  controller->heading_target_yaw_mdeg = 0;
+  controller->heading_target_valid = false;
+  controller->heading_hold_active = false;
   controller->initialized = true;
   return true;
 }
@@ -161,19 +268,25 @@ void ChassisController_Reset(ChassisController *controller)
   }
 
   WheelSpeedController_Reset(&controller->wheel_controller);
+  IncrementalPid_Reset(&controller->heading_pid, 0);
   controller->last_limited_twist.linear_mm_per_s = 0;
   controller->last_limited_twist.angular_mrad_per_s = 0;
   controller->last_limited_twist_ms = 0U;
   controller->limited_twist_valid = false;
+  controller->heading_target_yaw_mdeg = 0;
+  controller->heading_target_valid = false;
+  controller->heading_hold_active = false;
 }
 
 bool ChassisController_Update(ChassisController *controller,
                               const ChassisCommand *command,
                               const WheelSpeedFeedbackSnapshot *feedback,
+                              const ChassisHeadingFeedback *heading_feedback,
                               uint32_t now_ms,
                               ChassisControllerOutput *output)
 {
   WheelSpeedSetpoint wheel_setpoint;
+  ChassisTwist corrected_twist;
 
   if ((controller == NULL) || (command == NULL) || (feedback == NULL) ||
       (output == NULL) || !controller->initialized)
@@ -189,8 +302,11 @@ bool ChassisController_Update(ChassisController *controller,
     return false;
   }
 
+  corrected_twist = ChassisController_ApplyHeadingHold(controller, command,
+                                                       heading_feedback,
+                                                       now_ms, output);
   output->limited_twist = ChassisController_LimitTwist(controller,
-                                                       &command->twist,
+                                                       &corrected_twist,
                                                        now_ms);
   if (!ChassisKinematics_TwistToWheelSetpoint(&controller->config.kinematics,
                                               &output->limited_twist,
