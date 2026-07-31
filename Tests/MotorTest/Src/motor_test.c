@@ -13,7 +13,7 @@
 
 #define MOTOR_TEST_MAX_DUTY             1500U
 #define MOTOR_TEST_MAX_SEGMENT_MS       3000U
-#define MOTOR_TEST_MAX_SETTLE_MS        2000U
+#define MOTOR_TEST_MAX_SETTLE_MS        3000U
 #define MOTOR_TEST_REFRESH_PERIOD_MS      10U
 
 /** @brief 校验点动参数，防止误配成高占空比或长时间连续运行。 */

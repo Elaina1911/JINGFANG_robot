@@ -10,7 +10,8 @@
  * @brief 计算互斥的 IN-A/IN-B 占空比。
  *
  * 正转只对 IN-A 输出 PWM，反转只对 IN-B 输出 PWM；
- * coast 会同时关闭 EN，brake 则保持 EN 并将两路拉高。
+ * coast 生成逻辑禁用和双输入低，brake 生成逻辑使能和双输入高。
+ * 是否能物理关闭 EN 由板级适配决定；当前跳帽版不能实现真正 coast。
  * 运动状态绝不同时对两个方向输入施加 PWM。
  */
 bool L298n_ComputeInputs(int16_t signed_duty,

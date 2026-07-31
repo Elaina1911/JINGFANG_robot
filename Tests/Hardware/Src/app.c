@@ -207,7 +207,7 @@ static void HardwareTest_RunImu(void)
     .command_timeout_ms = HARDWARE_TEST_IMU_COMMAND_TIMEOUT_MS,
     .report_flags = HARDWARE_TEST_IMU_REPORT_FLAGS,
     .return_rate_code = HARDWARE_TEST_IMU_RETURN_RATE_CODE,
-    .save_after_provision = true
+    .save_after_provision = HARDWARE_TEST_IMU_SAVE_AFTER_PROVISION
   };
   ImuSnapshot snapshot;
   ImuStats stats;
@@ -228,7 +228,7 @@ static void HardwareTest_RunImu(void)
   }
   else
   {
-    HardwareTest_Log("[OK] IMU USART2 921600/250Hz started\r\n");
+    HardwareTest_Log("[OK] IMU USART2 provision 115200 -> run 921600/250Hz\r\n");
   }
 
   for (;;)
@@ -249,12 +249,17 @@ static void HardwareTest_RunImu(void)
         HardwareTest_Log(
           "IMU t=%lu seq=%lu mask=0x%08lx "
           "rpy=%c%ld.%02lu,%c%ld.%02lu,%c%ld.%02lu "
+          "parse(ok=%lu crc=%lu len=%lu drop=%lu) "
           "err(uart=%lu dma=%lu prov=%lu/%lu)\r\n",
           (unsigned long)now_ms, (unsigned long)snapshot.sequence,
           (unsigned long)snapshot.frame_mask,
           roll_sign, (long)roll_whole, (unsigned long)roll_fraction,
           pitch_sign, (long)pitch_whole, (unsigned long)pitch_fraction,
           yaw_sign, (long)yaw_whole, (unsigned long)yaw_fraction,
+          (unsigned long)stats.parser.valid_frames,
+          (unsigned long)stats.parser.checksum_errors,
+          (unsigned long)stats.parser.length_errors,
+          (unsigned long)stats.parser.discarded_bytes,
           (unsigned long)stats.uart_error_events,
           (unsigned long)stats.dma_overrun_bytes,
           (unsigned long)stats.provisioning_attempts,

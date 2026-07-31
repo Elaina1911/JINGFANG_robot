@@ -3,8 +3,9 @@
  * @brief 独立电机实机测试使用的 L298N 双输入驱动抽象。
  *
  * 本文件只属于 Tests/MotorTest，不进入正式电机驱动层。
- * ENA/ENB 跳帽必须拆除并由 MCU 控制，IN1/IN2 或 IN3/IN4
- * 使用两路互斥 PWM 完成调速和换向。关闭 EN 才是真正的 coast。
+ * ENA/ENB 使用模块跳帽固定为高，IN1/IN2 或 IN3/IN4 使用两路
+ * 互斥 PWM 完成调速和换向。因此测试固件不能实现真正的 coast，
+ * “coast”请求会退化为两个方向输入同时拉低的快速停止。
  */
 #ifndef MOTOR_TEST_L298N_H
 #define MOTOR_TEST_L298N_H
@@ -34,7 +35,10 @@ typedef struct
   bool enabled;
 } L298nInputDuty;
 
-/** @brief 底层写入 EN 和 IN-A/IN-B 两路 PWM 的回调。 */
+/**
+ * @brief 底层写入 IN-A/IN-B 两路 PWM 的回调。
+ * @param enabled 逻辑驱动请求；跳帽版板级适配在 false 时强制双输入为零。
+ */
 typedef bool (*L298nWriteInputs)(void *context,
                                 uint16_t input_a_duty,
                                 uint16_t input_b_duty,

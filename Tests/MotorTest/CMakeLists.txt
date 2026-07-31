@@ -1,5 +1,16 @@
 cmake_minimum_required(VERSION 3.22)
 
+# CMake 会把编译器解析成绝对路径，但工具链中的 CMAKE_OBJCOPY 可能仍只是
+# 命令名。直接从同一工具链目录定位 objcopy，避免桌面环境 PATH 不完整时
+# 出现“ELF 已链接、HEX 转换失败”的半成品构建。
+get_filename_component(MOTOR_TEST_TOOLCHAIN_BIN_DIR "${CMAKE_C_COMPILER}" DIRECTORY)
+find_program(MOTOR_TEST_OBJCOPY
+    NAMES arm-none-eabi-objcopy arm-none-eabi-objcopy.exe
+    HINTS "${MOTOR_TEST_TOOLCHAIN_BIN_DIR}"
+    NO_DEFAULT_PATH
+    REQUIRED
+)
+
 # 为独立电机实机目标加入共享的测试序列、安全闸门和 CubeMX 资源。
 # 驱动型号源文件由各目标单独追加，不链接正式 App/Services。
 function(configure_motor_hardware_test target_name)
@@ -25,6 +36,16 @@ function(configure_motor_hardware_test target_name)
     )
 
     target_link_libraries(${target_name} PRIVATE stm32cubemx)
+
+    # 每次链接 ELF 后自动生成可供常见下载工具直接使用的 Intel HEX。
+    add_custom_command(TARGET ${target_name} POST_BUILD
+        COMMAND ${MOTOR_TEST_OBJCOPY}
+                -O ihex
+                $<TARGET_FILE:${target_name}>
+                $<TARGET_FILE_DIR:${target_name}>/$<TARGET_FILE_BASE_NAME:${target_name}>.hex
+        COMMENT "Generating ${target_name}.hex"
+        VERBATIM
+    )
 endfunction()
 
 # 原 RZ7889 实机目标保留，避免新驱动改变既有验证路径。

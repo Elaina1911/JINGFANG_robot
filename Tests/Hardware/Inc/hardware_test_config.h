@@ -5,6 +5,7 @@
 #ifndef HARDWARE_TEST_CONFIG_H
 #define HARDWARE_TEST_CONFIG_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /** @brief 每圈 AB 霍尔计数：13 极对 × 四倍频。 */
@@ -21,8 +22,10 @@
 
 /** @brief IMU 默认目标波特率。 */
 #define HARDWARE_TEST_IMU_TARGET_BAUDRATE 921600U
-/** @brief IMU provisioning 回退波特率。 */
+/** @brief IMU 出厂/无有效 Flash 配置时的 provisioning 波特率。 */
 #define HARDWARE_TEST_IMU_FALLBACK_BAUDRATE 115200U
+/** @brief 配置为 921600/250 Hz 后保存，避免每次上电重复写入。 */
+#define HARDWARE_TEST_IMU_SAVE_AFTER_PROVISION true
 /** @brief IMU 首次探测窗口，单位 ms。 */
 #define HARDWARE_TEST_IMU_BOOT_PROBE_MS 300U
 /** @brief IMU 重新尝试间隔，单位 ms。 */

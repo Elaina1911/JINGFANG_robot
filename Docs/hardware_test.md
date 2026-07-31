@@ -94,18 +94,35 @@ MT t=1200 seq=12 mask=0x00000003 L(raw=8123 crc=1 pos=8123 rpm=4510) R(raw=4032 
 
 - USART2：`PD5 = TX`、`PD6 = RX`，DMA1 Stream2 circular，目标 921600 baud。
 - 预期主动上报：250 Hz，`RETURNSET=0x1F`。
-- 服务启动时先探测目标波特率；无有效帧时会按配置尝试 115200 provisioning，再切回 921600 验证。
+- 服务先在 921600 探测；无有效帧时切换到模块出厂默认
+  115200，写入 921600、250 Hz、`RETURNSET=0x1F`、主动上报和 SAVE，
+  随后切回 921600 验证。运行数据链始终以 921600 为目标。
 - 仅配置命令使用 USART2 TX，不在高频数据路径发送日志。
 
-接线时必须交叉连接（板 TX 接 IMU RX，板 RX 接 IMU TX），共地，并确认模块供电电平。日志中的 `seq` 应持续递增，`mask` 应出现有效姿态帧；`err(uart=..., dma=..., prov=.../...)` 用于定位串口错误、DMA 溢出和 provisioning 失败。
+实板专用 IMU 接口的丝印是按外接模块信号命名，因此在接插件层按
+同名连接：`IMU TX -> 板上 TX`、`IMU RX -> 板上 RX`。板内实际路由为：
+
+```text
+IMU TX -> 板上 TX -> PD6 / USART2_RX
+IMU RX <- 板上 RX <- PD5 / USART2_TX
+```
+
+这与 MCU 引脚层的 UART 交叉原则一致；不能把接插件丝印误当成 MCU
+TX/RX 方向。同时必须共地并确认模块供电电平。日志中的 `seq` 应
+持续递增，`mask` 应出现有效姿态帧；`err(uart=..., dma=..., prov=.../...)`
+用于定位串口错误、DMA 溢出和 provisioning 失败。
 
 示例：
 
 ```text
-IMU t=1200 seq=301 mask=0x0000001f rpy=1.25,-0.40,87.13 err(uart=0 dma=0 prov=0/0)
+IMU t=1200 seq=301 mask=0x0000001f rpy=1.25,-0.40,87.13 parse(ok=301 crc=0 len=0 drop=0) err(uart=0 dma=0 prov=0/0)
 ```
 
-如果 provisioning 后模块必须掉电重启才能使新波特率生效，测试日志会保持无有效样本并增加 provisioning 失败计数；这属于模块固件行为，需要按模块手册重新上电后再次烧录验证。
+`parse` 用于区分物理链路和协议问题：`ok` 持续增加表示帧有效；
+`crc/len/drop` 增加表示已收到字节，但校验、长度或帧头不匹配。
+
+如果模块只在掉电重启后才应用新 BAUD，日志会保持无有效样本。
+此时给 IMU 单独断电再上电，然后复位 STM32 重新验证 921600。
 
 ## 三路 ToF 测试
 
