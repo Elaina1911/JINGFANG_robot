@@ -46,11 +46,13 @@ target or bench tests.
 ## Runtime model
 
 The CubeMX `systemTask` runs at `osPriorityHigh`, calls `App_Run()`, composes the
-runtime services and then updates the safety state and enforces zero motor
-output when motion is not allowed every 10 ms. The communication, IMU and
-obstacle services each own one `osPriorityAboveNormal` task. Motor control tasks
-will be created only after the velocity-command path, the wheel-controller
-wiring and the emergency-stop interfaces are fixed.
+runtime services and currently executes the single validation control chain every
+10 ms: command mailbox -> feedback snapshots -> `ChassisController` ->
+`MotorOutput`. It then updates the safety state and enforces zero output when
+motion is not allowed. The communication, IMU and obstacle services each own one
+`osPriorityAboveNormal` task. After bench validation, that same chain will move
+as a whole to one timer-notified 500-1000 Hz control task; the system task will
+retain safety, state and watchdog duties only.
 
 Current and planned execution model:
 
@@ -58,8 +60,9 @@ Current and planned execution model:
 | --- | --- | --- | --- |
 | Protection ISR | Hardware fault input | Above RTOS-callable IRQs | Immediately disable motor output; no RTOS calls |
 | Encoder sample ISR | TIM7 update, 20 kHz | 5 | Sample left/right AB GPIOs and update signed counts; no RTOS calls |
-| Control task (planned) | Dedicated timer notification, 500-1000 Hz | Realtime | Incremental PID wheel speed control and odometry |
-| System task | 10 ms | High | Safety state, command timeout and future watchdog supervision |
+| Control task (current validation path) | 10 ms system-task loop | High | Single owner of command read, feedback read, incremental PID, odometry and motor write; temporary until high-rate migration |
+| Control task (planned) | Dedicated timer notification, 500-1000 Hz | Realtime | Move the complete current control chain here, with no parallel writer |
+| System task | 10 ms | High | Safety state, command timeout and future watchdog supervision; no motor-control calculation after migration |
 | Communication task | UART DMA HT/TC/idle event | AboveNormal | Zero-copy frame decoding and communication error recovery |
 | IMU task | UART DMA HT/TC/idle event | AboveNormal | Hiwonder provisioning, report parsing, latest snapshot publication and recovery |
 | Obstacle task | 10 ms poll; sensors measure every 33-40 ms | AboveNormal | ToF lifecycle, freshness validation, recovery and directional snapshot publication |
@@ -98,7 +101,12 @@ an ordinary obstacle into a latched fault. The obstacle service owns its sensor
 fault/inhibit bits and clears them only after all sensors publish valid data.
 Fault ownership must still be formalized for the remaining fault bits. The
 current motor-output path gates every non-zero PWM update with
-`RobotState_IsMotionAllowed()`.
+`RobotState_IsMotionAllowed()`. In addition, the formal application has the
+compile-time `APP_MOTION_OUTPUT_ENABLED` gate, default `0`: before bench motor
+validation, communication rejects ACTIVE/MANUAL/DOCK_ASSIST at the mode command
+layer and remains in STANDBY. This is intentionally separate from the final
+PWM gate, so a future caller cannot silently request an active state during
+bring-up.
 
 ## Motor output path
 
@@ -135,10 +143,16 @@ lifted off the ground before downloading this test firmware.
 FI=BI=0 (bridge outputs open) is the boot, standby, fault and inhibit default.
 FI=BI=1 braking is available explicitly but is not used automatically until
 mechanical stopping distance, current and drivetrain shock are measured. No
-valid command path currently calls non-zero output, so timer startup alone
-cannot move the robot. The 10 ms system-task enforcement is an interim safety
-backstop; a later 500-1000 Hz control task and an MCU-independent emergency
-stop path are still required.
+valid formal ACTIVE path is available while `APP_MOTION_OUTPUT_ENABLED=0`, so
+timer startup alone or a serial mode command cannot move the robot. The 10 ms
+system-task enforcement is an interim safety backstop; a later 500-1000 Hz
+control task and an MCU-independent emergency-stop path are still required.
+
+The controller interface intentionally does not expose `yaw_rate_mdps` yet.
+Angular-rate damping/feed-forward is a future control requirement only after the
+IMU rate frame, sign convention and tuning plan are recorded; it must be added
+to the high-rate chain as a documented interface change rather than reintroduced
+as an unused field.
 
 ## AB Hall encoder path
 

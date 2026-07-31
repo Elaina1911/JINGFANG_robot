@@ -88,8 +88,12 @@
   `RobotState_IsMotionAllowed()`；系统任务每 10 ms 再执行一次安全清零。
 - 上电、STANDBY、故障、命令超时和避障 inhibit 均使用 `FI=BI=0` 滑行，
   这是失电一致的安全默认。刹车接口已保留，但不会被故障路径自动使用。
-- 当前没有有效运动命令协议、控制任务和编码器闭环，因此固件不会主动输出
+- 正式 App 当前已有 10 ms `systemTask` 验证闭环：命令邮箱 → 二选一轮速/IMU
+  反馈 → `ChassisController` → `MotorOutput`。但 `APP_MOTION_OUTPUT_ENABLED=0`
+  默认关闭，通信层拒绝 ACTIVE/MANUAL/DOCK_ASSIST，因此实板验收前不会自动输出
   非零 PWM。左右方向反转配置暂为 false，必须悬空车轮实测后再定。
+- 后续 500-1000 Hz 独立控制任务必须整体迁移这条现有主链；不得新增第二个任务
+  并行调用控制器或写 `MotorOutput`。迁移完成前，10 ms 循环是唯一控制执行者。
 
 ## 已完成待实板：两路 AB 霍尔测速基线
 
@@ -243,7 +247,7 @@
 2. 测试完成后再构建正式 `JINGFANG_robot`；然后架空两轮、限流供电并从 5%-10% 占空比开始，确认 DRV1/DRV2 左右对应和
    正方向；只通过 `APP_MOTOR_*_DIRECTION_INVERTED` 修正逻辑方向。
 3. 测量起转死区、空载电流、堵转趋势和刹车冲击，再决定零速使用滑行还是刹车；
-   未完成这些测试前不接入自动 ACTIVE/运动命令。
+   未完成这些测试前保持 `APP_MOTION_OUTPUT_ENABLED=0`，不得打开正式固件 ACTIVE。
 4. 实板确认 XSHUT 外部上拉、电压兼容和 I2C Fast-mode 波形。
 5. 依次验证 I2C1 `0x30/0x31`、I2C2 `0x29`，记录型号 ID、初始化时间、
    连续测距频率和 range status。
@@ -256,9 +260,10 @@
    `APP_ENCODER_*_DIRECTION_INVERTED`。
 9. MT6701 三线 SPI 磁编码器驱动核心和两路板级绑定已完成；先做实板联调，
    再确定它是诊断冗余、绝对角度源，还是未来替代 AB 霍尔的主反馈。
-10. 编码器实板验证通过后，建立 500-1000 Hz 控制任务和轮速闭环；现有
-    `MotorOutput` 继续作为唯一输出闸门。速度邮箱、基础命令限幅和 IMU 航向保持
-    已先补出纯软件版本。
+10. 编码器实板验证通过后，将现有 10 ms `App_RunControlCycle()` 整体迁移到
+    500-1000 Hz 定时器通知控制任务，再将 systemTask 收敛为状态、安全和看门狗；
+    迁移期间不得保留两条控制主链。确认电机、急停和闭环测试通过后，才显式打开
+    `APP_MOTION_OUTPUT_ENABLED=1`。
 11. 增加 IWDG、任务心跳、栈高水位与控制周期超时监测；随后处理链接脚本的
     RWX LOAD 段告警。
 12. 等修正版串口协议到位后重新设计通信业务层；图片 ACK/存储继续冻结。

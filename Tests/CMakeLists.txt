@@ -99,6 +99,7 @@ add_executable(communication_command_sequence_test
 
 target_include_directories(communication_command_sequence_test BEFORE PRIVATE
     HostStubs
+    ../Firmware/App/Inc
     ../Firmware/Control/Inc
     ../Firmware/Protocol/Inc
     ../Firmware/Platform/Inc

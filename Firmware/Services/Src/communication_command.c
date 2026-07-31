@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 
+#include "app_config.h"
 #include "chassis_command_mailbox.h"
 #include "platform.h"
 #include "robot_state.h"
@@ -127,6 +128,10 @@ static bool Communication_ModeAllowsEnable(uint8_t mode)
  */
 void Communication_PublishCommand(void)
 {
+#if (APP_MOTION_OUTPUT_ENABLED == 0U)
+  /* 所有通信来源统一经过此处发布，门禁关闭时不得发布 enabled=true。 */
+  communication_context.motion_armed = false;
+#endif
   communication_context.command.enabled = communication_context.motion_armed;
   (void)ChassisCommandMailbox_Publish(&communication_context.command);
 }
@@ -235,6 +240,17 @@ static bool Communication_HandleMode(const ChassisProtocolEvent *event,
 
   clear_faults = ((flags & UINT8_C(0x01)) != 0U);
   request_enable = Communication_ModeAllowsEnable(mode);
+
+#if (APP_MOTION_OUTPUT_ENABLED == 0U)
+  if (request_enable)
+  {
+    /* 实板运动验收完成前，ACTIVE 必须在命令层被拒绝，不能仅靠末端清 PWM。 */
+    communication_context.motion_armed = false;
+    RobotState_RequestDisable();
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_STATE;
+    return false;
+  }
+#endif
 
   if ((mode == COMMUNICATION_MODE_ACTIVE) ||
       (mode == COMMUNICATION_MODE_MANUAL) ||

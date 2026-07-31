@@ -42,10 +42,15 @@ bool Communication_ReadU8(const ChassisProtocolFrameView *frame,
                           size_t offset,
                           uint8_t *value)
 {
-  (void)frame;
-  (void)offset;
-  (void)value;
-  return false;
+  if ((frame == NULL) || (value == NULL) ||
+      (frame->payload_span_count == 0U) ||
+      (offset >= frame->payload[0].length))
+  {
+    return false;
+  }
+
+  *value = frame->payload[0].data[offset];
+  return true;
 }
 
 bool Communication_ReadI16(const ChassisProtocolFrameView *frame,

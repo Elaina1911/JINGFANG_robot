@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_config.h"
 #include "communication_internal.h"
 
 /** @brief 通信命令模块导出的共享上下文定义。 */
@@ -68,12 +69,43 @@ static int TestRecordState(void)
   return 0;
 }
 
+/**
+ * @brief 验证实板验收前 ACTIVE 请求在命令层被拒绝。
+ *
+ * 该测试刻意构造一条完整 MODE 帧；门禁必须在调用 RobotState_RequestEnable
+ * 前返回 BAD_STATE，防止仅依赖末端 MotorOutput 清零。
+ */
+static int TestMotionOutputGate(void)
+{
+  uint8_t mode_payload[4] = {COMMUNICATION_MODE_ACTIVE, 1U, 0U, 0U};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MODE;
+  event.frame.sequence = 1U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = mode_payload;
+  event.frame.payload[0].length = sizeof(mode_payload);
+  event.frame.payload_span_count = 1U;
+
+#if (APP_MOTION_OUTPUT_ENABLED == 0U)
+  CHECK(!Communication_HandleCommandFrame(&event, 100U));
+  CHECK(!communication_context.motion_armed);
+  CHECK(communication_context.current_mode == COMMUNICATION_MODE_STANDBY);
+#else
+  (void)event;
+#endif
+  return 0;
+}
+
 /** @brief 运行命令序列号判定回归测试。 */
 int main(void)
 {
   CHECK(TestInitialWindow() == 0);
   CHECK(TestHalfRangeAndWrap() == 0);
   CHECK(TestRecordState() == 0);
+  CHECK(TestMotionOutputGate() == 0);
   puts("communication_command_sequence_test: PASS");
   return 0;
 }

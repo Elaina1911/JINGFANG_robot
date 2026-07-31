@@ -39,6 +39,15 @@
 #define APP_MAX_LINEAR_ACCEL_MM_PER_S2      25000U
 #define APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2   50000U
 
+/**
+ * @brief 正式应用自动运动输出门禁。
+ *
+ * 0 表示仅允许接收/解析速度命令和运行遥测，不接受 ACTIVE、MANUAL 或
+ * DOCK_ASSIST 使能请求；完成悬空轮、方向、起转死区、急停和限流测试后，
+ * 才能在产品配置中显式改为 1。独立 Tests/MotorTest 不使用此门禁。
+ */
+#define APP_MOTION_OUTPUT_ENABLED             0U
+
 /* 霍尔和磁编码器二选一。0 = AB 霍尔，1 = MT6701 磁编码。 */
 #define APP_USE_MAGNETIC_ENCODER                0U
 
