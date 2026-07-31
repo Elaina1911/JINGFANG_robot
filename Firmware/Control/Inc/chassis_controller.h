@@ -16,11 +16,16 @@ typedef struct
   ChassisKinematicsConfig kinematics;
   WheelSpeedControllerConfig wheel_controller;
   uint32_t command_timeout_ms;
+  int32_t max_linear_mm_per_s;
+  int32_t max_angular_mrad_per_s;
+  uint32_t max_linear_accel_mm_per_s2;
+  uint32_t max_angular_accel_mrad_per_s2;
 } ChassisControllerConfig;
 
 typedef struct
 {
   ChassisCommand command;
+  ChassisTwist limited_twist;
   WheelSpeedSetpoint wheel_setpoint;
   WheelSpeedControllerOutput wheel_output;
   bool command_valid;
@@ -31,6 +36,9 @@ typedef struct
 {
   ChassisControllerConfig config;
   WheelSpeedController wheel_controller;
+  ChassisTwist last_limited_twist;
+  uint32_t last_limited_twist_ms;
+  bool limited_twist_valid;
   bool initialized;
 } ChassisController;
 

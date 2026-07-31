@@ -30,7 +30,11 @@ static ChassisController NewController(void)
       },
       .feedback_timeout_ms = 100U
     },
-    .command_timeout_ms = 100U
+    .command_timeout_ms = 100U,
+    .max_linear_mm_per_s = 250,
+    .max_angular_mrad_per_s = 1000,
+    .max_linear_accel_mm_per_s2 = 25000U,
+    .max_angular_accel_mrad_per_s2 = 50000U
   };
 
   assert(ChassisController_Init(&controller, &config));
@@ -74,7 +78,7 @@ static ChassisCommand NewCommand(uint32_t sample_time_ms,
 static void Test_ValidMotion(void)
 {
   ChassisController controller = NewController();
-  ChassisCommand command = NewCommand(20U, true, 250, 1000);
+  ChassisCommand command = NewCommand(20U, true, 1000, 2000);
   WheelSpeedFeedbackSnapshot feedback = NewFeedback(20U);
   ChassisControllerOutput output;
 
@@ -82,10 +86,31 @@ static void Test_ValidMotion(void)
                                   &output));
   assert(output.command_valid);
   assert(output.feedback_valid);
+  assert(output.limited_twist.linear_mm_per_s == 250);
+  assert(output.limited_twist.angular_mrad_per_s == 1000);
   assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_LEFT] == 36000);
   assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_RIGHT] == 84000);
   assert(output.wheel_output.duty[WHEEL_ID_LEFT] == 3600);
   assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 8400);
+}
+
+static void Test_SlewLimit(void)
+{
+  ChassisController controller = NewController();
+  ChassisCommand first = NewCommand(20U, true, 1000, 2000);
+  ChassisCommand second = NewCommand(35U, true, 0, 0);
+  WheelSpeedFeedbackSnapshot first_feedback = NewFeedback(20U);
+  WheelSpeedFeedbackSnapshot feedback = NewFeedback(35U);
+  ChassisControllerOutput output;
+
+  assert(ChassisController_Update(&controller, &first, &first_feedback, 25U,
+                                  &output));
+  assert(ChassisController_Update(&controller, &second, &feedback, 35U,
+                                  &output));
+  assert(output.command_valid);
+  assert(output.feedback_valid);
+  assert(output.limited_twist.linear_mm_per_s == 0);
+  assert(output.limited_twist.angular_mrad_per_s == 500);
 }
 
 static void Test_StaleCommand(void)
@@ -137,10 +162,10 @@ static void Test_DisabledCommand(void)
 int main(void)
 {
   Test_ValidMotion();
+  Test_SlewLimit();
   Test_StaleCommand();
   Test_StaleFeedback();
   Test_DisabledCommand();
   puts("chassis_controller_test: ok");
   return 0;
 }
-
