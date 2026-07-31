@@ -35,3 +35,13 @@ The planned control data path is:
 The control task will run above service tasks, while the system safety task
 supervises deadlines and feeds the watchdog only when all required task
 heartbeats are fresh.
+
+The pure software pieces for that path now exist:
+
+- `chassis_kinematics` converts chassis twist to dual-wheel setpoints and
+  can also reconstruct a chassis twist from wheel feedback snapshots.
+- `chassis_controller` combines chassis command freshness checks, kinematics
+  and the existing wheel-speed controller into a pure control core.
+- The remaining integration work is to connect a latest-value command mailbox,
+  schedule the RTOS task, and then feed `MotorOutput` only from the control
+  core.

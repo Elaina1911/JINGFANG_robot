@@ -110,6 +110,31 @@ target_include_directories(incremental_pid_test PRIVATE
 
 add_test(NAME incremental_pid_test COMMAND incremental_pid_test)
 
+add_executable(chassis_kinematics_test
+    chassis_kinematics_test.c
+    ../Firmware/Control/Src/chassis_kinematics.c
+)
+
+target_include_directories(chassis_kinematics_test PRIVATE
+    ../Firmware/Control/Inc
+)
+
+add_test(NAME chassis_kinematics_test COMMAND chassis_kinematics_test)
+
+add_executable(chassis_controller_test
+    chassis_controller_test.c
+    ../Firmware/Control/Src/chassis_kinematics.c
+    ../Firmware/Control/Src/incremental_pid.c
+    ../Firmware/Control/Src/wheel_speed_controller.c
+    ../Firmware/Control/Src/chassis_controller.c
+)
+
+target_include_directories(chassis_controller_test PRIVATE
+    ../Firmware/Control/Inc
+)
+
+add_test(NAME chassis_controller_test COMMAND chassis_controller_test)
+
 add_executable(wheel_speed_controller_test
     wheel_speed_controller_test.c
     ../Firmware/Control/Src/incremental_pid.c

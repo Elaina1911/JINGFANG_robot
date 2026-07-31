@@ -62,6 +62,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Services/Src/obstacle.c
     Firmware/Services/Src/obstacle_policy.c
     Firmware/Control/Src/incremental_pid.c
+    Firmware/Control/Src/chassis_kinematics.c
+    Firmware/Control/Src/chassis_controller.c
     Firmware/Control/Src/motor_output.c
     Firmware/Control/Src/wheel_speed_controller.c
     Firmware/Control/Src/wheel_speed_estimator.c
