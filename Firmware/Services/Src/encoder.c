@@ -29,14 +29,21 @@ _Static_assert((uint32_t)WHEEL_ID_COUNT ==
 
 typedef struct
 {
+  /** 左右轮独立的累计计数到 milli-rpm 估算器。 */
   WheelSpeedEstimator estimator[ENCODER_BOARD_WHEEL_COUNT];
+  /** 运行时复制的每圈计数、超时和方向反相配置。 */
   EncoderConfig config;
+  /** 板级采样与快照 mutex 已成功启动。 */
   bool started;
 } EncoderContext;
 
+/** AB 编码器服务上下文；采样由 EncoderBoard ISR 完成。 */
 static EncoderContext encoder_context;
+/** 已发布的诊断快照，读取时由 mutex 保护。 */
 static EncoderSnapshot encoder_snapshot;
+/** 快照发布序号，每次 Encoder_Update 成功发布递增。 */
 static uint32_t encoder_snapshot_sequence;
+/** 保护 encoder_snapshot 的互斥量。 */
 static osMutexId_t encoder_snapshot_mutex;
 
 /** @brief 校验 13 极对对应的每圈计数、停车超时和测速窗口参数。 */

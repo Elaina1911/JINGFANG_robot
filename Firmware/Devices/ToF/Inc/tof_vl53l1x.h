@@ -34,10 +34,15 @@ typedef enum
  */
 typedef struct
 {
+  /** 该传感器使用的 HAL I2C 句柄。 */
   I2C_HandleTypeDef *i2c_handle;
+  /** 传给 ST API 的 8 位 I2C 地址。 */
   uint16_t address_8bit;
+  /** 最近一次 ULD API 错误码，便于区分初始化/测量失败。 */
   int8_t last_api_error;
+  /** 是否完成初始化和测量预算配置。 */
   bool initialized;
+  /** 是否已开启连续测距。 */
   bool ranging;
 } TofVl53l1x;
 

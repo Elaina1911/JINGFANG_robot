@@ -91,6 +91,14 @@ typedef struct
   uint32_t now_ms;
 } CommunicationFrameContext;
 
+/** @brief 8 位命令序号相对最近接受序号的分类结果。 */
+typedef enum
+{
+  COMMUNICATION_COMMAND_SEQUENCE_NEW = 0,
+  COMMUNICATION_COMMAND_SEQUENCE_DUPLICATE,
+  COMMUNICATION_COMMAND_SEQUENCE_STALE
+} CommunicationCommandSequenceState;
+
 extern CommunicationContext communication_context;
 extern const ChassisKinematicsConfig communication_kinematics;
 extern _Atomic uint32_t communication_uart_error_events;
@@ -113,8 +121,9 @@ int32_t Communication_RoundFloatToI32(float value, float scale);
 
 /** @brief 判断帧 flags 是否要求发送 ACK。 */
 bool Communication_FrameHasAckRequest(const ChassisProtocolFrameView *frame);
-/** @brief 使用半范围规则判断 8 位命令序列号是否重复或过期。 */
-bool Communication_CommandSequenceIsStale(uint8_t sequence);
+/** @brief 使用半范围规则把命令序号分类为新帧、重复帧或旧帧。 */
+CommunicationCommandSequenceState Communication_ClassifyCommandSequence(
+    uint8_t sequence);
 /** @brief 记录已接受命令的本地时间和序列号，供超时/乱序诊断。 */
 void Communication_RecordAcceptedCommand(uint32_t now_ms, uint8_t sequence);
 

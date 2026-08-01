@@ -22,32 +22,50 @@
 
 typedef struct
 {
+  /** 该方向的停止/释放滞回策略状态。 */
   ObstaclePolicy policy;
+  /** 最近一次底层读取到的距离样本。 */
   TofSample sample;
+  /** 最近一次读取或启动操作的底层状态码。 */
   TofStatus status;
+  /** sample 的采集时间，单位 ms；0 表示尚无有效样本。 */
   uint32_t sample_time_ms;
+  /** 下一次允许尝试启动该路传感器的 tick，单位 ms。 */
   uint32_t next_recovery_ms;
+  /** 当前指数退避步长，单位 ms。 */
   uint32_t recovery_delay_ms;
+  /** 连续非 NOT_READY 读取错误次数。 */
   uint8_t read_error_count;
+  /** 是否至少得到过一次可用于策略判断的有效样本。 */
   bool has_valid_sample;
+  /** 最近一次启动失败；用于区分初始化故障和运行时读故障。 */
   bool start_failed;
 } ObstacleSensorRuntime;
 
 typedef struct
 {
+  /** 运行时复制的轮询、阈值和恢复配置。 */
   ObstacleConfig config;
+  /** 三路传感器的 XSHUT、I2C 地址和厂商驱动状态。 */
   TofBoard board;
+  /** 每路独立故障计数、退避和策略状态。 */
   ObstacleSensorRuntime sensor[TOF_BOARD_SENSOR_COUNT];
+  /** 服务启动时间，单位 ms，用于启动阶段的恢复节奏。 */
   uint32_t start_time_ms;
 } ObstacleContext;
 
+/** ToF 服务唯一运行上下文，由轮询任务读写。 */
 static ObstacleContext obstacle_context;
+/** 已发布给控制/通信任务的完整 ToF 快照。 */
 static ObstacleSnapshot obstacle_snapshot;
+/** 快照发布序号，受 snapshot mutex 保护。 */
 static uint32_t obstacle_snapshot_sequence;
+/** 保护 obstacle_snapshot 的互斥量。 */
 static osMutexId_t obstacle_snapshot_mutex;
+/** ToF 轮询任务句柄，用于判断服务是否已启动。 */
 static osThreadId_t obstacle_task;
 
-/** @brief 校验轮询、超时、恢复退避和每路停止/释放距离的滞回关系。 */
+/** @brief 校验任务周期、样本超时和恢复退避等服务级配置。 */
 static bool Obstacle_ConfigValid(const ObstacleConfig *config)
 {
   if ((config == NULL) || (config->poll_period_ms == 0U) ||
@@ -56,18 +74,6 @@ static bool Obstacle_ConfigValid(const ObstacleConfig *config)
       (config->recovery_max_delay_ms < config->recovery_initial_delay_ms))
   {
     return false;
-  }
-
-  for (uint32_t index = 0U;
-       index < (uint32_t)TOF_BOARD_SENSOR_COUNT;
-       ++index)
-  {
-    if ((config->stop_distance_mm[index] == 0U) ||
-        (config->release_distance_mm[index] <=
-         config->stop_distance_mm[index]))
-    {
-      return false;
-    }
   }
   return true;
 }
@@ -252,9 +258,7 @@ static void Obstacle_UpdateSnapshot(uint32_t now_ms)
     snapshot.sample_time_ms[index] = runtime->sample_time_ms;
     snapshot.status[index] = runtime->status;
 
-    if ((snapshot.initialized_mask & mask) == 0U ||
-        (snapshot.valid_mask & mask) == 0U ||
-        runtime->start_failed)
+    if (!initialized || result.unavailable || runtime->start_failed)
     {
       all_healthy = false;
     }

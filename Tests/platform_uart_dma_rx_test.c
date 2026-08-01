@@ -3,7 +3,8 @@
  * @brief 通用 UART DMA circular 环形接收平台层主机测试。
  *
  * 测试直接模拟 HAL 的 ReceiveToIdle 回调，不启动真实 RTOS 或 DMA。重点验证
- * 单生产者/单消费者游标、跨环双 span、覆盖修剪、错误恢复和波特率重配边界。
+ * 单生产者/单消费者游标、跨环双 span、覆盖修剪、错误恢复、注册表回滚和
+ * 波特率重配边界。
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -234,6 +235,36 @@ static int TestErrorsAndRecovery(PlatformUartDmaRx *instance)
   return 0;
 }
 
+/** @brief 验证 DMA 实例注册表满时初始化状态完整回滚，重试不会假成功。 */
+static int TestRegistryRollback(void)
+{
+  PlatformUartDmaRx extra_instances[3] = {0};
+  PlatformUartDmaRx overflow_instance = {0};
+  UART_HandleTypeDef extra_uarts[4] = {0};
+  uint8_t extra_buffers[4][8] = {{0}};
+
+  /* 主测试实例已占用一个槽位，这里再填满其余三个槽位。 */
+  for (size_t index = 0U; index < 3U; ++index)
+  {
+    CHECK(PlatformUartDmaRx_Init(&extra_instances[index], &extra_uarts[index],
+                                 extra_buffers[index],
+                                 sizeof(extra_buffers[index]),
+                                 0x10U + (uint32_t)index,
+                                 0x20U + (uint32_t)index));
+  }
+
+  CHECK(!PlatformUartDmaRx_Init(&overflow_instance, &extra_uarts[3],
+                                extra_buffers[3], sizeof(extra_buffers[3]),
+                                0x30U, 0x40U));
+  CHECK(!overflow_instance.initialized);
+  CHECK(overflow_instance.huart == NULL);
+  CHECK(!PlatformUartDmaRx_Init(&overflow_instance, &extra_uarts[3],
+                                extra_buffers[3], sizeof(extra_buffers[3]),
+                                0x30U, 0x40U));
+  CHECK(!overflow_instance.initialized);
+  return 0;
+}
+
 /**
  * @brief 运行通用 UART DMA ring 主机回归测试。
  */
@@ -247,6 +278,7 @@ int main(void)
   CHECK(TestSpansAndConsume(&instance) == 0);
   CHECK(TestOverrunTrim(&instance) == 0);
   CHECK(TestErrorsAndRecovery(&instance) == 0);
+  CHECK(TestRegistryRollback() == 0);
   puts("platform_uart_dma_rx_test: PASS");
   return 0;
 }

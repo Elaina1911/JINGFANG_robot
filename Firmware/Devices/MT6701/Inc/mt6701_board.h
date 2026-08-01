@@ -34,8 +34,11 @@ typedef struct
 /** @brief 两路 SSI 采样结果及本次更新有效位。 */
 typedef struct
 {
+  /** 两路 SPI 读取完成的本地时间，单位 ms。 */
   uint32_t sample_time_ms;
+  /** 每一位表示对应轮的 MT6701 本次读取是否有效。 */
   uint32_t valid_mask;
+  /** 左右轮各自的原始角度、解圈位置和速度快照。 */
   Mt6701Snapshot wheel[MT6701_BOARD_WHEEL_COUNT];
 } Mt6701BoardSnapshot;
 

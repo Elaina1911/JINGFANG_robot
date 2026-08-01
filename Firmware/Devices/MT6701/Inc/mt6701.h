@@ -38,11 +38,17 @@ typedef struct
   uint16_t raw_angle;
   /** 角度换算值，单位 0.001 度。 */
   uint32_t angle_milli_degree;
+  /** 磁场强度状态；过强/过弱时位置只能作诊断参考。 */
   Mt6701MagneticFieldStatus magnetic_field;
+  /** 推挽/磁铁状态位，原样保留。 */
   bool push_active;
+  /** 编码器内部超速状态位。 */
   bool overspeed;
+  /** 本帧 CRC6 校验是否通过。 */
   bool crc_ok;
+  /** 按 payload 计算出的 CRC6。 */
   uint8_t expected_crc;
+  /** SSI 帧携带的 CRC6。 */
   uint8_t received_crc;
 } Mt6701Sample;
 
@@ -52,32 +58,47 @@ typedef struct
 {
   /** 板级层读取完整 24 位 SSI 帧的回调。 */
   Mt6701ReadFrameFn read_frame;
+  /** 传给 read_frame 的板级上下文，例如 SPI 句柄和 CS 引脚。 */
   void *context;
+  /** 是否将角度增量方向取反。 */
   bool direction_inverted;
 } Mt6701Config;
 
 typedef struct
 {
+  /** 当前快照序号，每次有效 Update 递增。 */
   uint32_t sequence;
+  /** 本次读取时间，单位 ms。 */
   uint32_t sample_time_ms;
+  /** 本次采样是否满足 CRC、状态和传输检查。 */
   bool valid;
+  /** 最近一次解析出的原始 SSI 字段。 */
   Mt6701Sample sample;
   /** 跨零解圈后的连续 14 位计数累计量。 */
   int32_t position_count;
   /** 由相邻有效采样计算的 milli-rpm。 */
   int32_t rpm_milli;
+  /** SPI 传输失败累计次数。 */
   uint32_t transfer_error_count;
+  /** CRC 校验失败累计次数。 */
   uint32_t crc_error_count;
+  /** 磁场/超速等状态异常累计次数。 */
   uint32_t status_error_count;
 } Mt6701Snapshot;
 
 typedef struct
 {
+  /** 板级读取回调、方向反相等固定配置。 */
   Mt6701Config config;
+  /** 对外发布的最新解码快照。 */
   Mt6701Snapshot snapshot;
+  /** 上一次有效绝对角度，用于跨零判断。 */
   uint16_t last_raw_angle;
+  /** 上一次有效角度采样时间，单位 ms。 */
   uint32_t last_good_time_ms;
+  /** 初始化成功后才允许 Update/GetLastSnapshot。 */
   bool initialized;
+  /** 是否已经建立上一帧有效角度基准。 */
   bool have_last_good_sample;
 } Mt6701;
 

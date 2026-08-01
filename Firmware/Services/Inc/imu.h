@@ -18,10 +18,8 @@ extern "C" {
 
 typedef struct
 {
-  /** 目标运行波特率，当前为 921600。 */
+  /** 目标运行波特率，必须为固定值 921600；服务不会运行时切换波特率。 */
   uint32_t target_baudrate;
-  /** provisioning 临时波特率，当前为 115200。 */
-  uint32_t fallback_baudrate;
   uint32_t boot_probe_ms;
   uint32_t retry_delay_ms;
   uint32_t sample_timeout_ms;
@@ -29,8 +27,6 @@ typedef struct
   /** REPORTSET/RETURNRATE 使用的配置字段。 */
   uint8_t report_flags;
   uint8_t return_rate_code;
-  /** provisioning 后是否发送 SAVE。 */
-  bool save_after_provision;
 } ImuConfig;
 
 typedef HiwonderImuSnapshot ImuSnapshot;
@@ -40,15 +36,15 @@ typedef struct
   HiwonderImuParserStats parser;
   uint32_t uart_error_events;
   uint32_t dma_overrun_bytes;
-  uint32_t provisioning_attempts;
-  uint32_t provisioning_failures;
+  uint32_t runtime_config_attempts;
+  uint32_t runtime_config_failures;
 } ImuStats;
 
-/** @brief 创建 IMU 任务并启动 DMA/探测/provisioning 状态机。 */
+/** @brief 创建 IMU 任务并启动固定 921600 波特率的 DMA 接收状态机。 */
 bool Imu_Start(const ImuConfig *config);
 /** @brief 非阻塞读取最近一次物理量快照。 */
 bool Imu_GetSnapshot(ImuSnapshot *snapshot);
-/** @brief 读取 IMU parser、UART、DMA 和 provisioning 统计。 */
+/** @brief 读取 IMU parser、UART、DMA 和运行时配置统计。 */
 ImuStats Imu_GetStats(void);
 
 #ifdef __cplusplus

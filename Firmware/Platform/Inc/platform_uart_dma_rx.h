@@ -25,15 +25,25 @@ extern "C" {
 
 typedef struct
 {
+  /** 绑定的 HAL UART 句柄；全局回调通过它路由到本实例。 */
   UART_HandleTypeDef *huart;
+  /** DMA circular 实际写入的缓冲区；必须位于 DMA 可访问内存。 */
   uint8_t *dma_buffer;
+  /** DMA 缓冲区容量，单位 byte，要求为 2 的幂。 */
   uint16_t dma_buffer_size;
+  /** ISR 生产游标和任务消费游标；只允许按单生产者/单消费者规则访问。 */
   DmaRingCursor cursor;
+  /** 唯一消费该 ring 的任务句柄，ISR 用于发送线程标志。 */
   osThreadId_t owner_task;
+  /** 收到数据时置位的线程标志。 */
   uint32_t data_signal;
+  /** UART/DMA 错误时置位的线程标志。 */
   uint32_t error_signal;
+  /** ISR 累计的 HAL 错误位；任务通过 TakeErrors 原子取走并清零。 */
   volatile uint32_t pending_errors;
+  /** 已完成全局回调注册和参数绑定。 */
   bool initialized;
+  /** DMA circular 当前正在运行；恢复失败时保持 false。 */
   bool started;
 } PlatformUartDmaRx;
 

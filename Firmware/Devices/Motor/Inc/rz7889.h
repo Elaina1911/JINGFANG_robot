@@ -27,7 +27,9 @@ typedef enum
 /** @brief 发送给 FI/BI 两个输入端的非负 PWM 占空比。 */
 typedef struct
 {
+  /** FI 输入端的非负 PWM 占空比，范围 0..10000。 */
   uint16_t fi_duty;
+  /** BI 输入端的非负 PWM 占空比，范围 0..10000。 */
   uint16_t bi_duty;
 } Rz7889InputDuty;
 
@@ -45,8 +47,11 @@ typedef bool (*Rz7889WriteInputs)(void *context,
  */
 typedef struct
 {
+  /** 板级 PWM 写入回调；由 motor_board.c 绑定具体定时器通道。 */
   Rz7889WriteInputs write_inputs;
+  /** 回调使用的板级上下文。 */
   void *context;
+  /** 是否交换正反方向的 FI/BI 映射。 */
   bool direction_inverted;
 } Rz7889;
 

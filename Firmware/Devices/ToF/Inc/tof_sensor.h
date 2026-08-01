@@ -36,8 +36,11 @@ typedef enum
  */
 typedef struct
 {
+  /** 测距值，单位 mm；valid=false 时只作诊断参考。 */
   uint16_t distance_mm;
+  /** ST API 原始范围状态码，0 通常表示有效目标。 */
   uint8_t range_status;
+  /** 本次读数是否可参与避障策略。 */
   bool valid;
 } TofSample;
 

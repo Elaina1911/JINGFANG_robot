@@ -17,6 +17,7 @@
 _Static_assert((PLATFORM_UART_DMA_RX_MAX_INSTANCES > 0U),
                "at least one UART DMA RX instance is required");
 
+/** HAL 全局 UART 回调到 DMA 接收实例的静态路由表。 */
 static PlatformUartDmaRx *registered_instances[PLATFORM_UART_DMA_RX_MAX_INSTANCES];
 
 /** @brief 根据 HAL UART 句柄查找应接收本次全局回调的 DMA 实例。 */
@@ -126,8 +127,23 @@ bool PlatformUartDmaRx_Init(PlatformUartDmaRx *instance,
   instance->error_signal = error_signal;
   instance->pending_errors = 0U;
   instance->started = false;
+  if (!PlatformUartDmaRx_Register(instance))
+  {
+    /* 注册表满时回滚绑定状态，避免后续调用误报 initialized。 */
+    instance->huart = NULL;
+    instance->dma_buffer = NULL;
+    instance->dma_buffer_size = 0U;
+    instance->owner_task = NULL;
+    instance->data_signal = 0U;
+    instance->error_signal = 0U;
+    instance->pending_errors = 0U;
+    instance->started = false;
+    instance->initialized = false;
+    return false;
+  }
+
   instance->initialized = true;
-  return PlatformUartDmaRx_Register(instance);
+  return true;
 }
 
 /** @brief 记录唯一消费者任务、清空旧数据，并开始 DMA circular 接收。 */
@@ -174,7 +190,7 @@ bool PlatformUartDmaRx_Recover(PlatformUartDmaRx *instance)
 
 /**
  * @brief 在任务上下文中重配波特率，并按原绑定状态重新启动 DMA。
- * @note 切换期间旧波特率收到的字节会被丢弃，供 IMU provisioning 使用。
+ * @note 切换期间旧波特率收到的字节会被丢弃；当前 IMU 固件不调用此接口。
  */
 bool PlatformUartDmaRx_ReconfigureBaud(PlatformUartDmaRx *instance,
                                        uint32_t baudrate)

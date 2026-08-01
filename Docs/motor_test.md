@@ -10,7 +10,8 @@ L298N 模块。两者都只验证两路 PWM、方向和电机接线，不读取
 
 1. 拆下轮子负载，或把底盘可靠抬高，使两个驱动轮完全离地。
 2. 准备可以立即断开电机电源的开关，并确认急停链路有效。
-3. 初次测试保持 `MOTOR_TEST_DUTY = 1000`（10%），不要直接提高占空比。
+3. 当前联调配置为 `MOTOR_TEST_DUTY = 5000`（50%）；烧录前必须架空车轮，
+   并准备随时切断 L298N 电机电源。
 4. 确认 CubeMX/原理图中的 PWM 绑定：左轮使用 TIM3 CH2/CH1，
    右轮使用 TIM2 CH4/CH3。
 5. L298N 高边管压降和发热均较大；先限流、架空车轮并确认模块
@@ -60,7 +61,7 @@ cmake --build build-motor-test `
 测试参数位于 `Tests/MotorTest/Inc/motor_test_config.h`：
 
 ```c
-#define MOTOR_TEST_DUTY                    1000U
+#define MOTOR_TEST_DUTY                    5000U
 #define MOTOR_TEST_SEGMENT_MS              1000U
 #define MOTOR_TEST_SETTLE_MS               2500U
 ```
@@ -93,7 +94,7 @@ MotorOutput，然后按以下顺序点动；正式 `JINGFANG_robot` 不会链接
 - 正方向与预期相反：只修改 `MOTOR_TEST_LEFT_DIRECTION_INVERTED` 或
   `MOTOR_TEST_RIGHT_DIRECTION_INVERTED`，不必交换定时器通道。
 - 某一路不转：先检查对应定时器通道、驱动供电、ENA/ENB 或
-  STBY 和电机电源，再逐步提高占空比。L298N 压降较大，10% 时
-  电机不转不代表逻辑错误；先用示波器确认 PWM，再在 15% 上限内增加。
+  STBY 和电机电源。当前 50% 配置下仍不转时不要继续提高占空比，
+  应先用示波器确认 PWM，并检查 L298N 压降、供电限流和电机接线。
 - 两个方向同时有动作或换向异常：立即断电，检查 IN1/IN2 或
   IN3/IN4 是否互斥，以及 PWM 通道是否与接线表一致。

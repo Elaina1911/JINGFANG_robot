@@ -16,6 +16,14 @@
 /** @brief 通信命令模块导出的共享上下文定义。 */
 CommunicationContext communication_context;
 
+extern uint32_t test_command_notify_count;
+extern uint32_t test_command_publish_count;
+extern uint32_t test_sent_frame_count;
+extern uint32_t test_last_notify_ms;
+extern uint8_t test_last_sent_frame_type;
+extern ChassisCommand test_last_published_command;
+extern uint32_t test_clear_faults_count;
+
 /** @brief 测试断言失败时打印具体条件。 */
 #define CHECK(condition)                                                        \
   do                                                                            \
@@ -32,9 +40,12 @@ CommunicationContext communication_context;
 static int TestInitialWindow(void)
 {
   memset(&communication_context, 0, sizeof(communication_context));
-  CHECK(!Communication_CommandSequenceIsStale(0U));
-  CHECK(!Communication_CommandSequenceIsStale(127U));
-  CHECK(!Communication_CommandSequenceIsStale(255U));
+  CHECK(Communication_ClassifyCommandSequence(0U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_NEW);
+  CHECK(Communication_ClassifyCommandSequence(127U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_NEW);
+  CHECK(Communication_ClassifyCommandSequence(255U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_NEW);
   return 0;
 }
 
@@ -42,20 +53,84 @@ static int TestInitialWindow(void)
 static int TestHalfRangeAndWrap(void)
 {
   Communication_RecordAcceptedCommand(100U, 100U);
-  CHECK(!Communication_CommandSequenceIsStale(100U));
-  CHECK(!Communication_CommandSequenceIsStale(101U));
-  CHECK(!Communication_CommandSequenceIsStale(227U));
-  CHECK(Communication_CommandSequenceIsStale(228U));
-  CHECK(Communication_CommandSequenceIsStale(99U));
+  CHECK(Communication_ClassifyCommandSequence(100U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_DUPLICATE);
+  CHECK(Communication_ClassifyCommandSequence(101U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_NEW);
+  CHECK(Communication_ClassifyCommandSequence(227U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_NEW);
+  CHECK(Communication_ClassifyCommandSequence(228U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_STALE);
+  CHECK(Communication_ClassifyCommandSequence(99U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_STALE);
 
   Communication_RecordAcceptedCommand(200U, 255U);
-  CHECK(!Communication_CommandSequenceIsStale(0U));
-  CHECK(!Communication_CommandSequenceIsStale(1U));
-  CHECK(Communication_CommandSequenceIsStale(254U));
+  CHECK(Communication_ClassifyCommandSequence(0U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_NEW);
+  CHECK(Communication_ClassifyCommandSequence(1U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_NEW);
+  CHECK(Communication_ClassifyCommandSequence(254U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_STALE);
 
   Communication_RecordAcceptedCommand(300U, 0U);
-  CHECK(!Communication_CommandSequenceIsStale(127U));
-  CHECK(Communication_CommandSequenceIsStale(128U));
+  CHECK(Communication_ClassifyCommandSequence(127U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_NEW);
+  CHECK(Communication_ClassifyCommandSequence(128U) ==
+        COMMUNICATION_COMMAND_SEQUENCE_STALE);
+  return 0;
+}
+
+/** @brief 将 int16/uint16 按协议小端序写入 Twist 测试 payload。 */
+static void WriteU16Le(uint8_t *destination, uint16_t value)
+{
+  destination[0] = (uint8_t)(value & UINT16_C(0x00FF));
+  destination[1] = (uint8_t)(value >> 8U);
+}
+
+/**
+ * @brief 验证重复 Twist 只补发 ACK，不重复发布命令或刷新运动 TTL。
+ */
+static int TestDuplicateTwistDoesNotRefreshTtl(void)
+{
+  uint8_t payload[12] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  memset(&test_last_published_command, 0, sizeof(test_last_published_command));
+  test_command_notify_count = 0U;
+  test_command_publish_count = 0U;
+  test_sent_frame_count = 0U;
+  test_last_notify_ms = 0U;
+  test_last_sent_frame_type = 0U;
+
+  WriteU16Le(&payload[0], 100U);
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST;
+  event.frame.sequence = 42U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleCommandFrame(&event, 100U));
+  CHECK(test_command_notify_count == 1U);
+  CHECK(test_command_publish_count == 1U);
+  CHECK(test_last_notify_ms == 100U);
+  CHECK(communication_context.last_command_frame_ms == 100U);
+  CHECK(communication_context.command.twist.linear_mm_per_s == 100);
+
+  /* 同一序号即使携带不同速度，也只能视为上一事务的重传。 */
+  WriteU16Le(&payload[0], 500U);
+  event.frame.flags = CHASSIS_PROTOCOL_FLAG_ACK_REQ;
+  CHECK(Communication_HandleCommandFrame(&event, 500U));
+  CHECK(test_command_notify_count == 1U);
+  CHECK(test_command_publish_count == 1U);
+  CHECK(test_last_notify_ms == 100U);
+  CHECK(communication_context.last_command_frame_ms == 100U);
+  CHECK(communication_context.command.twist.linear_mm_per_s == 100);
+  CHECK(test_last_published_command.twist.linear_mm_per_s == 100);
+  CHECK(test_sent_frame_count == 1U);
+  CHECK(test_last_sent_frame_type == CHASSIS_PROTOCOL_ACK);
   return 0;
 }
 
@@ -99,13 +174,43 @@ static int TestMotionOutputGate(void)
   return 0;
 }
 
+/** @brief 验证非法 MODE 携带 CLEAR_FAULTS 时不会先产生清故障副作用。 */
+static int TestInvalidModeHasNoClearFaultSideEffect(void)
+{
+  uint8_t mode_payload[4] = {0xFFU, 1U, 0x01U, 0U};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  test_clear_faults_count = 0U;
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MODE;
+  event.frame.sequence = 7U;
+  event.frame.flags = CHASSIS_PROTOCOL_FLAG_ACK_REQ;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = mode_payload;
+  event.frame.payload[0].length = sizeof(mode_payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(!Communication_HandleCommandFrame(&event, 100U));
+  CHECK(test_clear_faults_count == 0U);
+
+  mode_payload[0] = COMMUNICATION_MODE_STANDBY;
+  mode_payload[2] = 0x80U; /* MODE flags bit3..7 为保留位。 */
+  event.frame.sequence = 8U;
+  CHECK(!Communication_HandleCommandFrame(&event, 100U));
+  CHECK(test_clear_faults_count == 0U);
+  return 0;
+}
+
 /** @brief 运行命令序列号判定回归测试。 */
 int main(void)
 {
   CHECK(TestInitialWindow() == 0);
   CHECK(TestHalfRangeAndWrap() == 0);
   CHECK(TestRecordState() == 0);
+  CHECK(TestDuplicateTwistDoesNotRefreshTtl() == 0);
   CHECK(TestMotionOutputGate() == 0);
+  CHECK(TestInvalidModeHasNoClearFaultSideEffect() == 0);
   puts("communication_command_sequence_test: PASS");
   return 0;
 }

@@ -25,8 +25,6 @@ extern "C" {
 bool PlatformUartImu_Start(osThreadId_t owner_task);
 /** @brief 在任务上下文停止并重新启动 USART2 DMA 接收。 */
 bool PlatformUartImu_Recover(void);
-/** @brief 设置 USART2 波特率；只允许在接收暂停或 provisioning 阶段调用。 */
-bool PlatformUartImu_SetBaudRate(uint32_t baudrate);
 /** @brief 以有限超时发送 IMU 配置帧，发送失败返回 false。 */
 bool PlatformUartImu_Transmit(const uint8_t *data, size_t length,
                               uint32_t timeout_ms);

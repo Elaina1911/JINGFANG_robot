@@ -9,6 +9,16 @@
 #include "communication_internal.h"
 #include "robot_state.h"
 
+#include <string.h>
+
+uint32_t test_command_notify_count;
+uint32_t test_command_publish_count;
+uint32_t test_sent_frame_count;
+uint32_t test_last_notify_ms;
+uint8_t test_last_sent_frame_type;
+ChassisCommand test_last_published_command;
+uint32_t test_clear_faults_count;
+
 uint32_t Platform_TimeMilliseconds(void)
 {
   return 0U;
@@ -25,16 +35,41 @@ bool Communication_SendFrame(uint8_t type,
                              const uint8_t *payload,
                              uint16_t payload_length)
 {
-  (void)type;
   (void)flags;
   (void)payload;
   (void)payload_length;
+  test_sent_frame_count++;
+  test_last_sent_frame_type = type;
   return true;
 }
 
 bool ChassisCommandMailbox_Publish(const ChassisCommand *command)
 {
-  (void)command;
+  if (command == NULL)
+  {
+    return false;
+  }
+
+  test_command_publish_count++;
+  test_last_published_command = *command;
+  return true;
+}
+
+/** @brief 从单 span 测试 payload 复制定长字节。 */
+static bool TestReadBytes(const ChassisProtocolFrameView *frame,
+                          size_t offset,
+                          uint8_t *destination,
+                          size_t length)
+{
+  if ((frame == NULL) || (destination == NULL) ||
+      (frame->payload_span_count == 0U) ||
+      (offset > frame->payload[0].length) ||
+      (length > (frame->payload[0].length - offset)))
+  {
+    return false;
+  }
+
+  (void)memcpy(destination, &frame->payload[0].data[offset], length);
   return true;
 }
 
@@ -57,20 +92,31 @@ bool Communication_ReadI16(const ChassisProtocolFrameView *frame,
                            size_t offset,
                            int16_t *value)
 {
-  (void)frame;
-  (void)offset;
-  (void)value;
-  return false;
+  uint8_t bytes[2];
+
+  if ((value == NULL) || !TestReadBytes(frame, offset, bytes, sizeof(bytes)))
+  {
+    return false;
+  }
+
+  *value = (int16_t)((uint16_t)bytes[0] |
+                     ((uint16_t)bytes[1] << 8U));
+  return true;
 }
 
 bool Communication_ReadU16(const ChassisProtocolFrameView *frame,
                            size_t offset,
                            uint16_t *value)
 {
-  (void)frame;
-  (void)offset;
-  (void)value;
-  return false;
+  uint8_t bytes[2];
+
+  if ((value == NULL) || !TestReadBytes(frame, offset, bytes, sizeof(bytes)))
+  {
+    return false;
+  }
+
+  *value = (uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8U);
+  return true;
 }
 
 bool Communication_ReadU64(const ChassisProtocolFrameView *frame,
@@ -85,12 +131,14 @@ bool Communication_ReadU64(const ChassisProtocolFrameView *frame,
 
 void RobotState_NotifyCommand(uint32_t now_ms)
 {
-  (void)now_ms;
+  test_command_notify_count++;
+  test_last_notify_ms = now_ms;
 }
 
 void RobotState_ClearFaults(RobotFaultMask faults)
 {
   (void)faults;
+  test_clear_faults_count++;
 }
 
 void RobotState_RequestDisable(void)

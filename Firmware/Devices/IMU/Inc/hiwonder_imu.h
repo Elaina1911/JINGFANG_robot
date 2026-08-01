@@ -77,9 +77,11 @@ typedef struct
  */
 typedef struct
 {
+  /** 传给各流回调的底层上下文，例如 UART DMA ring 实例。 */
   void *context;
   size_t (*available)(void *context); /**< 返回尚未消费的字节数。 */
   bool (*peek)(void *context, size_t offset, uint8_t *value); /**< 查看偏移字节。 */
+  /** 获取从 offset 开始的一个或两个零拷贝片段。 */
   bool (*get_spans)(void *context, size_t offset, size_t length,
                     HiwonderImuByteSpan spans[2], size_t *span_count);
   bool (*consume)(void *context, size_t length); /**< 成功解析后推进消费游标。 */
@@ -87,59 +89,101 @@ typedef struct
 
 typedef struct
 {
+  /** 解析出的帧类型：主动上报或配置应答。 */
   HiwonderImuFrameType frame_type;
+  /** 报告/配置命令 ID。 */
   uint8_t frame_id;
+  /** DATA 区长度，单位 byte。 */
   uint8_t payload_length;
+  /** DATA 区跨 DMA ring 的一个或两个只读片段。 */
   HiwonderImuByteSpan payload[2];
+  /** payload 实际使用的片段数量，取 1 或 2。 */
   size_t payload_span_count;
 } HiwonderImuFrameView;
 
 typedef struct
 {
+  /** 帧发布序号；每解码一帧对应字段后递增。 */
   uint32_t sequence;
+  /** 最近一次字段更新的本地时间，单位 ms。 */
   uint32_t sample_time_ms;
+  /** 已收到过的报告类型位图，允许上层判断字段是否新鲜。 */
   uint32_t frame_mask;
+  /** 欧拉滚转角，单位 degree。 */
   float roll_deg;
+  /** 欧拉俯仰角，单位 degree。 */
   float pitch_deg;
+  /** 欧拉偏航角，单位 degree。 */
   float yaw_deg;
+  /** 四元数标量分量。 */
   float q0;
+  /** 四元数 X 分量。 */
   float q1;
+  /** 四元数 Y 分量。 */
   float q2;
+  /** 四元数 Z 分量。 */
   float q3;
+  /** 三轴加速度，单位 g。 */
   float ax_g;
+  /** 三轴加速度，单位 g。 */
   float ay_g;
+  /** 三轴加速度，单位 g。 */
   float az_g;
+  /** 三轴角速度，单位 degree/s。 */
   float gx_dps;
+  /** 三轴角速度，单位 degree/s。 */
   float gy_dps;
+  /** 三轴角速度，单位 degree/s。 */
   float gz_dps;
+  /** 陀螺仪温度，单位摄氏度。 */
   float gyro_temperature_c;
+  /** 三轴磁力计原始量化值。 */
   int16_t mx_raw;
+  /** 三轴磁力计原始量化值。 */
   int16_t my_raw;
+  /** 三轴磁力计原始量化值。 */
   int16_t mz_raw;
+  /** 气压，单位 Pa。 */
   int32_t pressure_pa;
+  /** 气压，单位 hPa。 */
   float pressure_hpa;
+  /** 相对高度，单位 cm。 */
   int32_t altitude_cm;
+  /** 相对高度，单位 m。 */
   float altitude_m;
+  /** 气压计温度，单位摄氏度。 */
   float baro_temperature_c;
 } HiwonderImuSnapshot;
 
 typedef struct
 {
+  /** 已通过校验的有效帧总数。 */
   uint32_t valid_frames;
+  /** 其中属于主动上报的帧数。 */
   uint32_t report_frames;
+  /** 其中属于配置应答的帧数。 */
   uint32_t config_frames;
+  /** 长度字段不合法的累计次数。 */
   uint32_t length_errors;
+  /** checksum 不匹配的累计次数。 */
   uint32_t checksum_errors;
+  /** 超过最大 payload 长度的帧数。 */
   uint32_t oversize_frames;
+  /** ID 未知但帧格式完整的帧数。 */
   uint32_t unknown_frames;
+  /** 为重新同步而丢弃的前导字节数。 */
   uint32_t discarded_bytes;
 } HiwonderImuParserStats;
 
 typedef struct
 {
+  /** 解析过程中累计的错误和成功统计。 */
   HiwonderImuParserStats stats;
+  /** 当前 ACC 帧量程配置编码。 */
   uint8_t acc_range_code;
+  /** 当前陀螺仪量程配置编码。 */
   uint8_t gyro_range_code;
+  /** 本解析器允许接受的最大 payload 长度，单位 byte。 */
   uint16_t max_payload_length;
 } HiwonderImuParser;
 

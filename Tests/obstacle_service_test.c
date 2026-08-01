@@ -223,6 +223,9 @@ static int TestConfigValidation(void)
   config.release_distance_mm[1] = 300U;
   config.stop_distance_mm[2] = 200U;
   config.release_distance_mm[2] = 300U;
+  config.release_distance_mm[0] = config.stop_distance_mm[0];
+  CHECK(!Obstacle_Start(&config));
+  config.release_distance_mm[0] = 400U;
   CHECK(Obstacle_Start(&config));
   CHECK(!Obstacle_Start(&config));
   CHECK(captured_task != NULL);

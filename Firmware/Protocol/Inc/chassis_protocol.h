@@ -74,6 +74,7 @@ typedef struct
   uint16_t payload_length;
   /** 已知类型的固定长度；未知类型为 0。 */
   uint16_t expected_payload_length;
+  /** TYPE 是否在当前协议描述表中注册。 */
   bool known_type;
   /** payload 的一个或两个 DMA 直接引用。 */
   ProtocolByteSpan payload[2];

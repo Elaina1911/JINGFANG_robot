@@ -35,15 +35,21 @@ typedef struct
 {
   /** 左右轮带符号占空比。 */
   int16_t duty[WHEEL_ID_COUNT];
+  /** 本周期实际测得的左右轮速度，单位 milli-rpm。 */
   int32_t measured_rpm_milli[WHEEL_ID_COUNT];
+  /** 每一路反馈的物理来源，便于遥测诊断霍尔/磁编码器选择。 */
   WheelSpeedFeedbackSource source[WHEEL_ID_COUNT];
+  /** 两路反馈都通过有效位和新鲜度检查。 */
   bool feedback_valid;
 } WheelSpeedControllerOutput;
 
 typedef struct
 {
+  /** 启动时复制的双轮 PID 配置和反馈超时。 */
   WheelSpeedControllerConfig config;
+  /** 左右轮独立的增量式 PID 运行状态。 */
   IncrementalPid pid[WHEEL_ID_COUNT];
+  /** 初始化成功后才允许执行 Update。 */
   bool initialized;
 } WheelSpeedController;
 

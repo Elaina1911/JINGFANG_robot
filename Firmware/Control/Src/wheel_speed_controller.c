@@ -22,8 +22,9 @@ static bool WheelSpeedController_ConfigValid(
   {
     const IncrementalPidConfig *pid = &config->pid[index];
 
-    if ((pid->output_min > pid->output_max) ||
-        (pid->output_min < (int32_t)INT16_MIN) ||
+    if ((pid->output_min < (int32_t)INT16_MIN) ||
+        (pid->output_min > (int32_t)INT16_MAX) ||
+        (pid->output_max < (int32_t)INT16_MIN) ||
         (pid->output_max > (int32_t)INT16_MAX))
     {
       return false;
@@ -54,19 +55,27 @@ static void WheelSpeedController_ZeroOutput(WheelSpeedControllerOutput *output)
 bool WheelSpeedController_Init(WheelSpeedController *controller,
                                const WheelSpeedControllerConfig *config)
 {
+  IncrementalPid initialized_pid[WHEEL_ID_COUNT];
+
   if ((controller == NULL) || !WheelSpeedController_ConfigValid(config))
   {
     return false;
   }
 
-  controller->config = *config;
+  /* 先在局部对象中完成两个 PID 校验，避免第二路失败留下半初始化控制器。 */
   for (uint32_t index = 0U; index < (uint32_t)WHEEL_ID_COUNT; ++index)
   {
-    if (!IncrementalPid_Init(&controller->pid[index],
+    if (!IncrementalPid_Init(&initialized_pid[index],
                              &config->pid[index]))
     {
       return false;
     }
+  }
+
+  controller->config = *config;
+  for (uint32_t index = 0U; index < (uint32_t)WHEEL_ID_COUNT; ++index)
+  {
+    controller->pid[index] = initialized_pid[index];
   }
   controller->initialized = true;
   return true;
@@ -99,6 +108,8 @@ bool WheelSpeedController_Update(WheelSpeedController *controller,
                                  uint32_t now_ms,
                                  WheelSpeedControllerOutput *output)
 {
+  /* 输出对象有效时先清零，保证空输入/未初始化等所有失败路径都是安全零值。 */
+  WheelSpeedController_ZeroOutput(output);
   if ((controller == NULL) || (setpoint == NULL) ||
       (feedback == NULL) || (output == NULL) ||
       !controller->initialized)
@@ -106,7 +117,6 @@ bool WheelSpeedController_Update(WheelSpeedController *controller,
     return false;
   }
 
-  WheelSpeedController_ZeroOutput(output);
   if (((feedback->valid_mask & WHEEL_ID_ALL_MASK) != WHEEL_ID_ALL_MASK) ||
       ((uint32_t)(now_ms - feedback->sample_time_ms) >=
        controller->config.feedback_timeout_ms))

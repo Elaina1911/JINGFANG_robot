@@ -200,14 +200,12 @@ static void HardwareTest_RunImu(void)
 {
   static const ImuConfig config = {
     .target_baudrate = HARDWARE_TEST_IMU_TARGET_BAUDRATE,
-    .fallback_baudrate = HARDWARE_TEST_IMU_FALLBACK_BAUDRATE,
     .boot_probe_ms = HARDWARE_TEST_IMU_BOOT_PROBE_MS,
     .retry_delay_ms = HARDWARE_TEST_IMU_RETRY_DELAY_MS,
     .sample_timeout_ms = HARDWARE_TEST_IMU_SAMPLE_TIMEOUT_MS,
     .command_timeout_ms = HARDWARE_TEST_IMU_COMMAND_TIMEOUT_MS,
     .report_flags = HARDWARE_TEST_IMU_REPORT_FLAGS,
-    .return_rate_code = HARDWARE_TEST_IMU_RETURN_RATE_CODE,
-    .save_after_provision = HARDWARE_TEST_IMU_SAVE_AFTER_PROVISION
+    .return_rate_code = HARDWARE_TEST_IMU_RETURN_RATE_CODE
   };
   ImuSnapshot snapshot;
   ImuStats stats;
@@ -228,7 +226,7 @@ static void HardwareTest_RunImu(void)
   }
   else
   {
-    HardwareTest_Log("[OK] IMU USART2 provision 115200 -> run 921600/250Hz\r\n");
+    HardwareTest_Log("[OK] IMU USART2 fixed 921600/250Hz runtime config\r\n");
   }
 
   for (;;)
@@ -262,8 +260,8 @@ static void HardwareTest_RunImu(void)
           (unsigned long)stats.parser.discarded_bytes,
           (unsigned long)stats.uart_error_events,
           (unsigned long)stats.dma_overrun_bytes,
-          (unsigned long)stats.provisioning_attempts,
-          (unsigned long)stats.provisioning_failures);
+          (unsigned long)stats.runtime_config_attempts,
+          (unsigned long)stats.runtime_config_failures);
       }
       next_log_ms = now_ms + HARDWARE_TEST_LOG_PERIOD_MS;
     }

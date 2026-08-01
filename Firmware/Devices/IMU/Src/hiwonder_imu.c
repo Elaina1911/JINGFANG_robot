@@ -85,58 +85,81 @@ static bool HiwonderImu_ReadLe32(const HiwonderImuByteSpan spans[2],
 /** @brief 将加速度量程码转换为每 g 的 LSB 数（±2/4/8/16 g）。 */
 static float HiwonderImu_AccLsbPerG(uint8_t range_code)
 {
-  switch (range_code & 0x03U)
-  {
-    case 0U:
-      return 16384.0f;
-    case 1U:
-      return 8192.0f;
-    case 2U:
-      return 4096.0f;
-    default:
-      return 2048.0f;
-  }
+  static const float lsb_per_g[4] = {
+    16384.0f, 8192.0f, 4096.0f, 2048.0f
+  };
+
+  return lsb_per_g[range_code & 0x03U];
 }
 
 /** @brief 将陀螺量程码转换为每 dps 的 LSB 数（±250/500/1000/2000）。 */
 static float HiwonderImu_GyroLsbPerDps(uint8_t range_code)
 {
-  switch (range_code & 0x03U)
-  {
-    case 0U:
-      return 128.0f;
-    case 1U:
-      return 64.0f;
-    case 2U:
-      return 32.0f;
-    default:
-      return 16.0f;
+  static const float lsb_per_dps[4] = {
+    128.0f, 64.0f, 32.0f, 16.0f
+  };
+
+  return lsb_per_dps[range_code & 0x03U];
+}
+
+typedef struct
+{
+  /** 该报告 ID 要求的 DATA 长度，单位 byte。 */
+  uint8_t payload_length;
+  /** 该报告更新到快照中的字段位图。 */
+  uint32_t frame_mask;
+} HiwonderImuReportDescriptor;
+
+/**
+ * @brief 按报告 ID 直接索引的 IMU 元数据表。
+ *
+ * ID 0 保留为空项，合法报告 ID 为 1..5。表项同时提供长度和快照掩码，
+ * 解析阶段可以 O(1) 完成合法性判断，具体物理量字段仍由后续 switch 解码。
+ */
+static const HiwonderImuReportDescriptor hiwonder_imu_report_descriptors[6] = {
+  [0U] = {0U, 0U},
+  [HIWONDER_IMU_FRAME_ATTITUDE] = {
+    6U, HIWONDER_IMU_FRAME_MASK_ATTITUDE
+  },
+  [HIWONDER_IMU_FRAME_QUATERNION] = {
+    8U, HIWONDER_IMU_FRAME_MASK_QUATERNION
+  },
+  [HIWONDER_IMU_FRAME_ACC_GYRO] = {
+    14U, HIWONDER_IMU_FRAME_MASK_ACC_GYRO
+  },
+  [HIWONDER_IMU_FRAME_MAG] = {
+    6U, HIWONDER_IMU_FRAME_MASK_MAG
+  },
+  [HIWONDER_IMU_FRAME_BARO] = {
+    10U, HIWONDER_IMU_FRAME_MASK_BARO
   }
+};
+
+/** @brief 通过报告 ID 查找 IMU 元数据，未知 ID 返回 NULL。 */
+static const HiwonderImuReportDescriptor *
+HiwonderImu_FindReportDescriptor(uint8_t frame_id)
+{
+  if (frame_id >= (uint8_t)(sizeof(hiwonder_imu_report_descriptors) /
+                            sizeof(hiwonder_imu_report_descriptors[0])))
+  {
+    return NULL;
+  }
+
+  if (hiwonder_imu_report_descriptors[frame_id].payload_length == 0U)
+  {
+    return NULL;
+  }
+
+  return &hiwonder_imu_report_descriptors[frame_id];
 }
 
 /** @brief 校验五类主动上报帧 ID 与固定 payload 长度是否匹配。 */
 static bool HiwonderImu_IsValidReportFrame(uint8_t frame_id, uint8_t length)
 {
-  switch ((HiwonderImuFrameId)frame_id)
-  {
-    case HIWONDER_IMU_FRAME_ATTITUDE:
-      return length == 6U;
+  const HiwonderImuReportDescriptor *descriptor =
+    HiwonderImu_FindReportDescriptor(frame_id);
 
-    case HIWONDER_IMU_FRAME_QUATERNION:
-      return length == 8U;
-
-    case HIWONDER_IMU_FRAME_ACC_GYRO:
-      return length == 14U;
-
-    case HIWONDER_IMU_FRAME_MAG:
-      return length == 6U;
-
-    case HIWONDER_IMU_FRAME_BARO:
-      return length == 10U;
-
-    default:
-      return false;
-  }
+  return (descriptor != NULL) && (descriptor->payload_length == length);
 }
 
 /** @brief 计算 Hiwonder 帧头至 DATA 末尾的 8 位累加和。 */
@@ -161,7 +184,7 @@ uint8_t HiwonderImu_Checksum(const uint8_t *data, size_t length)
  * @brief 编码配置读/写帧。
  *
  * 读命令将 command_id 置 bit7 且 LEN=0；写命令 LEN 为 data_length。输出末尾
- * 追加从两个帧头开始计算的低 8 位累加和，供 115200 provisioning 使用。
+ * 追加从两个帧头开始计算的低 8 位累加和，供配置帧校验使用。
  */
 bool HiwonderImu_BuildConfigFrame(uint8_t command_id,
                                   const uint8_t *data,
@@ -257,6 +280,7 @@ bool HiwonderImu_DecodeReportFrame(const HiwonderImuParser *parser,
   int32_t raw32;
   float acc_lsb;
   float gyro_lsb;
+  const HiwonderImuReportDescriptor *descriptor;
 
   if ((parser == NULL) || (frame == NULL) || (snapshot == NULL) ||
       (frame->frame_type != HIWONDER_IMU_FRAME_TYPE_REPORT))
@@ -264,13 +288,16 @@ bool HiwonderImu_DecodeReportFrame(const HiwonderImuParser *parser,
     return false;
   }
 
+  descriptor = HiwonderImu_FindReportDescriptor(frame->frame_id);
+  if ((descriptor == NULL) ||
+      (frame->payload_length != descriptor->payload_length))
+  {
+    return false;
+  }
+
   switch ((HiwonderImuFrameId)frame->frame_id)
   {
     case HIWONDER_IMU_FRAME_ATTITUDE:
-      if (frame->payload_length != 6U)
-      {
-        return false;
-      }
       if (!HiwonderImu_ReadLe16(frame->payload, frame->payload_span_count, 0U,
                                 &raw16))
       {
@@ -289,14 +316,10 @@ bool HiwonderImu_DecodeReportFrame(const HiwonderImuParser *parser,
         return false;
       }
       snapshot->yaw_deg = (float)raw16 * 180.0f / 32768.0f;
-      snapshot->frame_mask |= HIWONDER_IMU_FRAME_MASK_ATTITUDE;
+      snapshot->frame_mask |= descriptor->frame_mask;
       return true;
 
     case HIWONDER_IMU_FRAME_QUATERNION:
-      if (frame->payload_length != 8U)
-      {
-        return false;
-      }
       if (!HiwonderImu_ReadLe16(frame->payload, frame->payload_span_count, 0U,
                                 &raw16))
       {
@@ -321,14 +344,10 @@ bool HiwonderImu_DecodeReportFrame(const HiwonderImuParser *parser,
         return false;
       }
       snapshot->q3 = (float)raw16 / 32768.0f;
-      snapshot->frame_mask |= HIWONDER_IMU_FRAME_MASK_QUATERNION;
+      snapshot->frame_mask |= descriptor->frame_mask;
       return true;
 
     case HIWONDER_IMU_FRAME_ACC_GYRO:
-      if (frame->payload_length != 14U)
-      {
-        return false;
-      }
       if (!HiwonderImu_ReadLe16(frame->payload, frame->payload_span_count, 0U,
                                 &raw16))
       {
@@ -373,14 +392,10 @@ bool HiwonderImu_DecodeReportFrame(const HiwonderImuParser *parser,
         return false;
       }
       snapshot->gyro_temperature_c = (float)raw16 / 256.0f;
-      snapshot->frame_mask |= HIWONDER_IMU_FRAME_MASK_ACC_GYRO;
+      snapshot->frame_mask |= descriptor->frame_mask;
       return true;
 
     case HIWONDER_IMU_FRAME_MAG:
-      if (frame->payload_length != 6U)
-      {
-        return false;
-      }
       if (!HiwonderImu_ReadLe16(frame->payload, frame->payload_span_count, 0U,
                                 &raw16))
       {
@@ -399,14 +414,10 @@ bool HiwonderImu_DecodeReportFrame(const HiwonderImuParser *parser,
         return false;
       }
       snapshot->mz_raw = raw16;
-      snapshot->frame_mask |= HIWONDER_IMU_FRAME_MASK_MAG;
+      snapshot->frame_mask |= descriptor->frame_mask;
       return true;
 
     case HIWONDER_IMU_FRAME_BARO:
-      if (frame->payload_length != 10U)
-      {
-        return false;
-      }
       if (!HiwonderImu_ReadLe32(frame->payload, frame->payload_span_count, 0U,
                                 &raw32))
       {
@@ -427,7 +438,7 @@ bool HiwonderImu_DecodeReportFrame(const HiwonderImuParser *parser,
         return false;
       }
       snapshot->baro_temperature_c = (float)raw16 / 100.0f;
-      snapshot->frame_mask |= HIWONDER_IMU_FRAME_MASK_BARO;
+      snapshot->frame_mask |= descriptor->frame_mask;
       return true;
 
     default:

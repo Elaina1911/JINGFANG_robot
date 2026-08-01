@@ -10,11 +10,17 @@
 
 #include <stdatomic.h>
 
+/** 原子状态机值，允许通信/传感器/控制任务并发读取。 */
 static _Atomic uint32_t state_value = ROBOT_STATE_BOOT;
+/** 已锁存故障位图；任一非零位都会阻止电机运动。 */
 static _Atomic uint32_t active_faults = ROBOT_FAULT_NONE;
+/** 传感器或安全策略设置的运动禁止位图。 */
 static _Atomic uint32_t motion_inhibits = ROBOT_MOTION_INHIBIT_NONE;
+/** 最近一次有效命令的本地时间戳，单位 ms。 */
 static _Atomic uint32_t last_command_ms = 0U;
+/** 命令新鲜度超时配置，单位 ms。 */
 static _Atomic uint32_t command_timeout_ms = 0U;
+/** 是否已经收到过有效命令；与 last_command_ms 配合避免初值误判。 */
 static _Atomic bool command_seen = false;
 
 /** @brief 以 release/acquire 语义判断是否收到过且未超时的最新运动命令。 */
@@ -167,11 +173,13 @@ void RobotState_RaiseFault(RobotFaultMask faults)
 
 /**
  * @brief 清除指定故障位并按剩余位重新计算状态。
- * @note 未清除的 ESTOP 或其他故障始终保持 ESTOP/FAULT，不会误回 STANDBY。
+ * @note 未清除的 ESTOP 或其他故障始终保持 ESTOP/FAULT；全部清除时只有当前
+ *       已处于 FAULT/ESTOP 才回 STANDBY，ACTIVE/STANDBY 不受健康回调影响。
  */
 void RobotState_ClearFaults(RobotFaultMask faults)
 {
   uint32_t remaining_faults;
+  uint32_t current_state;
 
   if (faults == ROBOT_FAULT_NONE)
   {
@@ -190,9 +198,11 @@ void RobotState_ClearFaults(RobotFaultMask faults)
     return;
   }
 
-  if (atomic_load(&active_faults) != ROBOT_FAULT_NONE)
+  /* 置位/清除可能来自不同任务；再次读取确保不会把并发新故障误判为已清空。 */
+  remaining_faults = atomic_load(&active_faults);
+  if (remaining_faults != ROBOT_FAULT_NONE)
   {
-    if ((atomic_load(&active_faults) & ROBOT_FAULT_ESTOP) != 0U)
+    if ((remaining_faults & ROBOT_FAULT_ESTOP) != 0U)
     {
       atomic_store(&state_value, ROBOT_STATE_ESTOP);
     }
@@ -201,9 +211,13 @@ void RobotState_ClearFaults(RobotFaultMask faults)
       atomic_store(&state_value, ROBOT_STATE_FAULT);
     }
   }
-  else
+  /* 清除一个本来就不存在的故障不能打断 ACTIVE；只有故障态才回 STANDBY。 */
+  current_state = atomic_load(&state_value);
+  if ((current_state == ROBOT_STATE_FAULT) ||
+      (current_state == ROBOT_STATE_ESTOP))
   {
-    atomic_store(&state_value, ROBOT_STATE_STANDBY);
+    (void)atomic_compare_exchange_strong(&state_value, &current_state,
+                                         ROBOT_STATE_STANDBY);
   }
 }
 

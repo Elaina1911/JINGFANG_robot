@@ -29,13 +29,15 @@ typedef struct
 
 typedef struct
 {
+  /** 运行时复制的增益和输出限幅配置。 */
   IncrementalPidConfig config;
   /** e[k-1]。 */
   int32_t previous_error;
   /** e[k-2]。 */
   int32_t previous_previous_error;
-  /** 上周期累计输出 u[k-1]。 */
+  /** 上周期累计输出 u[k-1]，单位与执行器输出一致。 */
   int32_t output;
+  /** 初始化完成后才允许调用 Update。 */
   bool initialized;
 } IncrementalPid;
 

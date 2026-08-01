@@ -109,9 +109,13 @@ static void App_GetHeadingFeedback(ChassisHeadingFeedback *feedback)
 static void App_RunControlCycle(ChassisController *controller,
                                 uint32_t now_ms)
 {
+  /** 邮箱读出的 latest-value 命令；读取失败时不允许沿用上一条命令。 */
   ChassisCommandSnapshot command_snapshot;
+  /** 当前选中的 AB 霍尔或 MT6701 统一轮速反馈快照。 */
   WheelSpeedFeedbackSnapshot wheel_feedback = {0};
+  /** IMU 转换出的航向反馈；无有效姿态帧时 valid 保持 false。 */
   ChassisHeadingFeedback heading_feedback = {0};
+  /** 控制器本周期生成的轮速目标、PWM 和诊断状态。 */
   ChassisControllerOutput output;
 
   if ((controller == NULL) ||
@@ -182,18 +186,20 @@ void App_Run(void *argument)
 #endif
   static const ImuConfig imu_config = {
     .target_baudrate = APP_IMU_TARGET_BAUDRATE,
-    .fallback_baudrate = APP_IMU_FALLBACK_BAUDRATE,
     .boot_probe_ms = APP_IMU_BOOT_PROBE_MS,
     .retry_delay_ms = APP_IMU_RETRY_DELAY_MS,
     .sample_timeout_ms = APP_IMU_SAMPLE_TIMEOUT_MS,
     .command_timeout_ms = APP_IMU_COMMAND_TIMEOUT_MS,
     .report_flags = APP_IMU_REPORT_FLAGS,
-    .return_rate_code = APP_IMU_RETURN_RATE_CODE,
-    .save_after_provision = true
+    .return_rate_code = APP_IMU_RETURN_RATE_CODE
   };
+  /** 下一次唤醒的内核 tick，用于保持固定周期而避免相对延时漂移。 */
   uint32_t next_wakeup;
+  /** 本次循环采样的本地毫秒时间戳。 */
   uint32_t now_ms;
+  /** APP_SYSTEM_PERIOD_MS 换算后的 RTOS tick 周期。 */
   uint32_t period_ticks;
+  /** 应用层唯一的底盘控制器实例。 */
   ChassisController chassis_controller;
 
   (void)argument;

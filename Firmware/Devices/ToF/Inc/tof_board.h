@@ -36,9 +36,13 @@ typedef enum
  */
 typedef struct
 {
+  /** 左侧 VL53L0X 实例，共享当前板级 I2C1。 */
   TofVl53l0x left;
+  /** 右侧 VL53L0X 实例，共享当前板级 I2C1。 */
   TofVl53l0x right;
+  /** 前方 VL53L1X 实例，使用当前板级 I2C2。 */
   TofVl53l1x front;
+  /** 各路是否已完成地址配置和测距启动。 */
   bool initialized[TOF_BOARD_SENSOR_COUNT];
 } TofBoard;
 

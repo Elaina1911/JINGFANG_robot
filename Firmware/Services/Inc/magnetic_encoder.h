@@ -19,17 +19,20 @@ extern "C" {
 
 typedef struct
 {
-  /** 两路机械方向反相配置。 */
+  /** 左右 MT6701 逻辑方向是否分别取反。 */
   bool left_direction_inverted;
   bool right_direction_inverted;
 } MagneticEncoderConfig;
 
 typedef struct
 {
-  /** 快照序号和发布时间。 */
+  /** 服务发布序号，每次完整更新递增。 */
   uint32_t sequence;
+  /** 本次快照读取两路 SPI 的本地时间，单位 ms。 */
   uint32_t published_time_ms;
+  /** 每一位表示对应 MT6701 本次读取是否成功。 */
   uint32_t valid_mask;
+  /** 左右轮角度、圈数、位置和速度数据。 */
   Mt6701Snapshot wheel[MT6701_BOARD_WHEEL_COUNT];
 } MagneticEncoderSnapshot;
 

@@ -122,6 +122,22 @@ static void Test_RecoveredObstacleFaultDoesNotAutoEnable(void)
   assert(!snapshot.motion_allowed);
 }
 
+/** @brief 验证 ACTIVE 状态下清除不存在的故障不会被健康回调改回 STANDBY。 */
+static void Test_ClearAbsentFaultKeepsActive(void)
+{
+  RobotStateSnapshot snapshot;
+
+  assert(RobotState_Init(250U));
+  RobotState_NotifyCommand(10U);
+  assert(RobotState_RequestEnable(10U));
+
+  RobotState_ClearFaults(ROBOT_FAULT_IMU_SENSOR);
+  snapshot = RobotState_GetSnapshot(10U);
+  assert(snapshot.state == ROBOT_STATE_ACTIVE);
+  assert(snapshot.active_faults == ROBOT_FAULT_NONE);
+  assert(snapshot.motion_allowed);
+}
+
 /** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
@@ -131,6 +147,7 @@ int main(void)
   Test_MotionInhibitIsNotLatchedFault();
   Test_MotionInhibitBitsDoNotClearEachOther();
   Test_RecoveredObstacleFaultDoesNotAutoEnable();
+  Test_ClearAbsentFaultKeepsActive();
   puts("robot_state_test: PASS");
   return 0;
 }

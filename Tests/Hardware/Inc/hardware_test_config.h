@@ -22,17 +22,13 @@
 
 /** @brief IMU 默认目标波特率。 */
 #define HARDWARE_TEST_IMU_TARGET_BAUDRATE 921600U
-/** @brief IMU 出厂/无有效 Flash 配置时的 provisioning 波特率。 */
-#define HARDWARE_TEST_IMU_FALLBACK_BAUDRATE 115200U
-/** @brief 配置为 921600/250 Hz 后保存，避免每次上电重复写入。 */
-#define HARDWARE_TEST_IMU_SAVE_AFTER_PROVISION true
 /** @brief IMU 首次探测窗口，单位 ms。 */
 #define HARDWARE_TEST_IMU_BOOT_PROBE_MS 300U
 /** @brief IMU 重新尝试间隔，单位 ms。 */
 #define HARDWARE_TEST_IMU_RETRY_DELAY_MS 1000U
 /** @brief IMU 样本超时，单位 ms。 */
 #define HARDWARE_TEST_IMU_SAMPLE_TIMEOUT_MS 100U
-/** @brief IMU 配置命令发送超时，单位 ms。 */
+/** @brief IMU 运行时配置命令发送超时，单位 ms。 */
 #define HARDWARE_TEST_IMU_COMMAND_TIMEOUT_MS 20U
 /** @brief IMU 十轴数据全量主动上报。 */
 #define HARDWARE_TEST_IMU_REPORT_FLAGS 0x1FU

@@ -2,9 +2,9 @@
  * @file imu.c
  * @brief USART2 高速 Hiwonder IMU 服务。
  *
- * 默认目标为 921600 baud、250 Hz（RETURNRATE=0x00）、RETURNSET=0x1F 全量
- * 报告。启动先在目标波特率探测；300 ms 没有有效报告时切到 115200 写入
- * provisioning，再切回 921600 验证。任务只发布带时间戳的 latest snapshot，
+ * IMU 已由上位机固定配置为 921600 baud；固件只在该波特率发送运行时报告配置，
+ * 不再切换到临时波特率或执行自动配置。默认报告为 250 Hz
+ * （RETURNRATE=0x00）、RETURNSET=0x1F 全量。任务只发布带时间戳的 latest snapshot，
  * 控制与遥测层不直接接触串口帧。
  */
 #include "imu.h"
@@ -18,41 +18,54 @@
 #include "robot_state.h"
 
 #define IMU_TASK_STACK_SIZE  2048U
+#define IMU_FIXED_BAUDRATE   921600U
 
 static const ImuConfig imu_default_config = {
     .target_baudrate = 921600U,
-    .fallback_baudrate = 115200U,
     .boot_probe_ms = 300U,
     .retry_delay_ms = 1000U,
     .sample_timeout_ms = 100U,
     .command_timeout_ms = 20U,
     .report_flags = 0x1FU,
-    .return_rate_code = 0x00U,
-    .save_after_provision = true};
+    .return_rate_code = 0x00U};
 
 typedef struct
 {
+  /** 运行时复制的固定 921600 波特率和报告节拍配置。 */
   ImuConfig config;
+  /** Hiwonder 字节流解析器；只在 IMU 任务上下文消费 DMA ring。 */
   HiwonderImuParser parser;
+  /** 解析回调正在逐帧更新的工作快照。 */
   ImuSnapshot working_snapshot;
+  /** 通过 mutex 发布给其他任务读取的 latest snapshot。 */
   ImuSnapshot published_snapshot;
+  /** parser、UART 错误、overrun 和运行时配置统计。 */
   ImuStats stats;
+  /** 保护 published_snapshot 的互斥量；读取者使用非阻塞获取。 */
   osMutexId_t snapshot_mutex;
+  /** 唯一消费 USART2 DMA ring 的 IMU 任务句柄。 */
   osThreadId_t task;
-  uint32_t boot_deadline_ms;
+  /** 最近一帧合法报告的本地时间，单位 ms。 */
   uint32_t last_report_ms;
+  /** 服务已创建并完成必要平台绑定。 */
   bool started;
+  /** 当前仍处于启动探测窗口，尚未确认首个报告帧。 */
   bool booting;
+  /** 是否已经收到至少一帧合法报告，用于在线判定。 */
   bool have_report_frame;
+  /** 本次启动是否已经发送过一次运行时报告配置。 */
   bool runtime_config_sent;
 } ImuContext;
 
 typedef struct
 {
+  /** 当前处理帧对应的本地 tick，单位 ms。 */
   uint32_t now_ms;
+  /** 本次 parser 调用期间是否至少收到一帧报告。 */
   bool report_frame_seen;
 } ImuFrameContext;
 
+/** IMU 服务全局上下文；仅由 IMU 任务更新，快照通过 mutex 发布。 */
 static ImuContext imu_context;
 
 /** @brief 将 USART2 DMA 接收适配成 Hiwonder parser 的 available 回调。 */
@@ -154,11 +167,8 @@ static bool Imu_SendConfigU8(uint8_t command_id, uint8_t value)
   return Imu_SendFrame(frame, frame_length);
 }
 
-/**
- * @brief 写入运行时报告开关、0x1F 报告集合和 250 Hz 频率。
- * @param include_save 是否追加 SAVE；仅 provisioning 路径允许传 true。
- */
-static bool Imu_SendRuntimeConfig(bool include_save)
+/** @brief 在固定 921600 波特率下写入运行时报告开关、集合和 250 Hz 频率。 */
+static bool Imu_SendRuntimeConfig(void)
 {
   bool ok = true;
 
@@ -167,49 +177,6 @@ static bool Imu_SendRuntimeConfig(bool include_save)
                               imu_context.config.report_flags);
   ok = ok && Imu_SendConfigU8(HIWONDER_IMU_CMD_RETURNRATE,
                               imu_context.config.return_rate_code);
-  if (include_save && imu_context.config.save_after_provision)
-  {
-    ok = ok && Imu_SendConfigU8(HIWONDER_IMU_CMD_SAVE, 0x00U);
-  }
-
-  return ok;
-}
-
-/**
- * @brief 以 115200 临时波特率完成 BAUD/REPORTSET/RETURNRATE provisioning。
- *
- * 先关闭主动上报避免配置应答与旧报告交错，再写 BAUD=921600 和可选 SAVE，
- * 切回目标波特率后重新开启上报。模块若要求掉电重启才应用 BAUD，后续探测仍
- * 会超时并保留 IMU 故障，不假装在线。
- */
-static bool Imu_ProvisionAtFallbackBaud(void)
-{
-  bool ok = true;
-
-  imu_context.stats.provisioning_attempts++;
-  ok = ok && PlatformUartImu_SetBaudRate(imu_context.config.fallback_baudrate);
-  ok = ok && Imu_SendConfigU8(HIWONDER_IMU_CMD_REPORTCTRL, 0x00U);
-  ok = ok && Imu_SendConfigU8(HIWONDER_IMU_CMD_RETURNSET,
-                              imu_context.config.report_flags);
-  ok = ok && Imu_SendConfigU8(HIWONDER_IMU_CMD_RETURNRATE,
-                              imu_context.config.return_rate_code);
-  ok = ok && Imu_SendConfigU8(HIWONDER_IMU_CMD_BAUD, 0x00U);
-  if (imu_context.config.save_after_provision)
-  {
-    ok = ok && Imu_SendConfigU8(HIWONDER_IMU_CMD_SAVE, 0x00U);
-  }
-
-  ok = ok && PlatformUartImu_SetBaudRate(imu_context.config.target_baudrate);
-  ok = ok && Imu_SendRuntimeConfig(false);
-  if (!ok)
-  {
-    imu_context.stats.provisioning_failures++;
-  }
-
-  imu_context.booting = true;
-  imu_context.runtime_config_sent = ok;
-  imu_context.boot_deadline_ms = Platform_TimeMilliseconds() +
-                                 imu_context.config.boot_probe_ms;
   return ok;
 }
 
@@ -256,8 +223,6 @@ static bool Imu_EnsureTaskRunning(void)
 
   imu_context.started = true;
   imu_context.booting = true;
-  imu_context.boot_deadline_ms = Platform_TimeMilliseconds() +
-                                 imu_context.config.boot_probe_ms;
   imu_context.last_report_ms = 0U;
   return true;
 }
@@ -275,7 +240,7 @@ static void Imu_ResetState(void)
 }
 
 /**
- * @brief IMU 服务任务：处理 DMA 事件、超时、UART 恢复和 provisioning。
+ * @brief IMU 服务任务：处理 DMA 事件、超时、UART 恢复和固定波特率配置。
  *
  * 正常收包由 parser 直接消费 ring；overrun 先丢弃已覆盖字节并置故障。连续
  * sample_timeout_ms 没有报告则置 ROBOT_FAULT_IMU_SENSOR；UART ORE/DMA 错误
@@ -283,6 +248,7 @@ static void Imu_ResetState(void)
  */
 static void Imu_Task(void *argument)
 {
+  /** 将 USART2 DMA ring 的 peek/span/consume 操作适配给协议解析器。 */
   HiwonderImuByteSource source = {
       .context = NULL,
       .available = Imu_SourceAvailable,
@@ -294,11 +260,17 @@ static void Imu_Task(void *argument)
 
   for (;;)
   {
+    /** 本次等待换算后的 RTOS tick 数。 */
     uint32_t wait_ticks;
+    /** UART DMA 数据/错误线程标志快照。 */
     uint32_t flags;
+    /** 本次任务迭代的本地时间，单位 ms。 */
     uint32_t now_ms;
+    /** 从 ISR 原子取出的 HAL UART 错误位图。 */
     uint32_t errors;
+    /** 本次 DMA overrun 丢弃的字节数。 */
     size_t dropped;
+    /** 传给帧回调的时间和“是否收到报告帧”状态。 */
     ImuFrameContext frame_context = {0};
 
     if (!Imu_EnsureTaskRunning())
@@ -309,16 +281,17 @@ static void Imu_Task(void *argument)
       continue;
     }
 
-    /* 目标波特率探测成功后只发送一次运行时配置，避免每个任务周期重复写模块。 */
+    /* 固定 921600 链路只发送一次运行时报告配置，避免每周期重复写串口。 */
     if (imu_context.booting && !imu_context.runtime_config_sent)
     {
-      if (Imu_SendRuntimeConfig(false))
+      imu_context.stats.runtime_config_attempts++;
+      if (Imu_SendRuntimeConfig())
       {
         imu_context.runtime_config_sent = true;
       }
       else
       {
-        imu_context.stats.provisioning_failures++;
+        imu_context.stats.runtime_config_failures++;
       }
     }
 
@@ -334,11 +307,8 @@ static void Imu_Task(void *argument)
     {
       if (!imu_context.have_report_frame)
       {
-        if ((int32_t)(now_ms - imu_context.boot_deadline_ms) >= 0)
-        {
-          /* 首次探测超时才切换 115200，避免正常 921600 链路被反复改速率。 */
-          (void)Imu_ProvisionAtFallbackBaud();
-        }
+        /* 没有任何合法报告不能视为在线；先置故障，收到有效帧后由 HandleFrame 清除。 */
+        RobotState_RaiseFault(ROBOT_FAULT_IMU_SENSOR);
       }
       else if ((uint32_t)(now_ms - imu_context.last_report_ms) >=
                imu_context.config.sample_timeout_ms)
@@ -372,7 +342,6 @@ static void Imu_Task(void *argument)
         }
         imu_context.booting = true;
         imu_context.runtime_config_sent = false;
-        imu_context.boot_deadline_ms = now_ms + imu_context.config.boot_probe_ms;
       }
     }
 
@@ -380,15 +349,15 @@ static void Imu_Task(void *argument)
     {
       frame_context.now_ms = now_ms;
       frame_context.report_frame_seen = false;
-      (void)HiwonderImuParser_Process(&imu_context.parser, &source,
-                                      Imu_HandleFrame, &frame_context);
-
-      /* DMA 覆盖意味着旧帧不可恢复，丢弃后等待下一帧头重新同步。 */
+      /* DMA 覆盖意味着消费者游标指向的旧数据已失效，必须先修剪再解析。 */
       if (PlatformUartImu_TrimOverrun(&dropped))
       {
         imu_context.stats.dma_overrun_bytes += (uint32_t)dropped;
         RobotState_RaiseFault(ROBOT_FAULT_IMU_SENSOR);
       }
+
+      (void)HiwonderImuParser_Process(&imu_context.parser, &source,
+                                      Imu_HandleFrame, &frame_context);
 
       if (frame_context.report_frame_seen)
       {
@@ -425,8 +394,7 @@ bool Imu_Start(const ImuConfig *config)
     imu_context.config = *config;
   }
 
-  if ((imu_context.config.target_baudrate == 0U) ||
-      (imu_context.config.fallback_baudrate == 0U) ||
+  if (imu_context.config.target_baudrate != IMU_FIXED_BAUDRATE ||
       (imu_context.config.boot_probe_ms == 0U) ||
       (imu_context.config.retry_delay_ms == 0U) ||
       (imu_context.config.sample_timeout_ms == 0U) ||
@@ -452,8 +420,6 @@ bool Imu_Start(const ImuConfig *config)
   imu_context.started = false;
   imu_context.booting = true;
   imu_context.have_report_frame = false;
-  imu_context.boot_deadline_ms = Platform_TimeMilliseconds() +
-                                 imu_context.config.boot_probe_ms;
   imu_context.task = osThreadNew(Imu_Task, NULL, &task_attributes);
   return imu_context.task != NULL;
 }

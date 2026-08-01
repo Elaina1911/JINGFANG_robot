@@ -53,7 +53,7 @@
 | 2026-07-30 | 按原理图接入两路 RZ7889，配置 TIM2/TIM3 四路 20 kHz PWM，增加解耦驱动、板级绑定与唯一安全输出闸门 | RZ7889/安全闸门测试、7 项主机测试、CubeMX 再生成、目标编译 |
 | 2026-07-30 | 接入两路 AB 霍尔测速，配置 PA4/PA5/PC4/PC5 上拉输入和 TIM7 20 kHz 采样，增加四状态解码、无 RTOS ISR、速度估计与 10 ms 快照服务 | 11 项主机测试、目标编译 |
 | 2026-07-31 | 补 MT6701 SSI 磁编码器驱动核心、两路 SPI1/SPI4 板级绑定和磁编码服务适配；完成 CRC6、帧解析、解圈和 speed 估算主机测试 | 12 项主机测试、目标编译 |
-| 2026-07-31 | 串口 IMU 通过 USART2/PD5/PD6 接入，高性能 DMA 环形接收 + 空闲/半传输/全传输唤醒，Hiwonder 10 轴协议解析、`921600/115200` provisioning 和 latest snapshot 服务完成 | `hiwonder_imu_test`、目标编译 |
+| 2026-07-31 | 串口 IMU 通过 USART2/PD5/PD6 接入，高性能 DMA 环形接收 + 空闲/半传输/全传输唤醒，Hiwonder 10 轴协议解析、固定 `921600` 运行时配置和 latest snapshot 服务完成 | `hiwonder_imu_test`、目标编译 |
 | 2026-07-31 | 补底盘纯软件控制核心：`chassis_kinematics` 完成车体速度与双轮 setpoint 换算，`chassis_controller` 完成命令时效检查、运动学转换和轮速控制编排 | `chassis_kinematics_test`、`chassis_controller_test` |
 | 2026-07-31 | 补最新值底盘命令邮箱 `chassis_command_mailbox`，后续通信层可直接发布速度指令而不堆积队列 | `chassis_command_mailbox_test` |
 | 2026-07-31 | 给底盘控制核心补安全层：绝对速度限幅和斜坡限速，避免命令突跳直接灌进轮速闭环 | `chassis_controller_test` |
@@ -66,6 +66,9 @@
 | 2026-07-31 | 完成 H7 DMA 内存与缓存策略：RAM_D2 32 KB 配置为 MPU 共享不可缓存区，启用 I/D-cache；USART1/2 RX DMA 提升为 HIGH，TX 保持 LOW，避免逐帧 cache 维护和控制面饥饿 | 正式固件、四个实机测试目标编译通过 |
 | 2026-07-31 | 在 `Tests/MotorTest` 增加外接 L298N 双轮驱动与独立 `JINGFANG_l298n_motor_test` 目标，复用四路 PWM 但不进入正式固件 | L298N 主机转换测试、L298N/RZ7889 两个实机目标编译通过 |
 | 2026-07-31 | 完成首轮传感器实板联调：1 路 VL53L1X、1 路 VL53L0X 测距通过；IMU 手动配置 921600 后可稳定收数 | 确认 IMU 接插件丝印按模块信号命名，外部 TX-TX/RX-RX 对应板内 PD6_RX/PD5_TX |
+| 2026-08-01 | 修复重复 Twist 刷新运动 TTL、控制失败输出残留和 `INT32_MIN` 绝对值溢出；序号窗口明确 NEW/DUPLICATE/STALE 三态，并收敛电机、限速、ToF 与 PID 配置重复校验 | 24/24 主机测试、正式固件编译通过 |
+| 2026-08-01 | 修复 ACTIVE 被健康 IMU/ToF 回调误改为 STANDBY、8 字节 PARAM_SET 越界读取、非法 MODE 清故障副作用、IMU DMA overrun 解析顺序和 UART DMA 注册失败假初始化；IMU 固定 921600，不再切换波特率 | 25/25 主机测试、正式固件和硬件测试固件编译通过 |
+| 2026-08-01 | 协议 TYPE 改为 256 项只读直接索引表；IMU 报告长度/字段掩码和量程换算改为查表，保留具体物理量解码分支 | 25/25 主机测试、正式固件和硬件测试固件编译通过；Flash 增加约 900 B |
 
 ## 已废弃：串口图片协议
 
@@ -198,7 +201,7 @@
 | WheelSpeedController / IncrementalPid 主机测试 | 完成 | 增量式 PID、磁编码源兼容、stale / missing feedback |
 | MT6701 SSI core 主机测试 | 完成 | CRC6、帧解析、CRC 错误、跨零解圈、方向反转、状态异常和传输失败 |
 | 传感器实机测试固件编译 | 完成 | `JINGFANG_encoder_hw_test`、`JINGFANG_mt6701_hw_test`、`JINGFANG_imu_hw_test`、`JINGFANG_tof_hw_test`；烧录和接线步骤见 `Docs/hardware_test.md` |
-| 传感器实板接线、波形、测距和串口稳定性 | 未开始 | 需要真实传感器、ST-LINK 和 921600 串口观察 |
+| 传感器实板接线、波形、测距和串口稳定性 | 部分完成 | 已用 J-Link 在无外设条件下完成 MCU 初始化、寄存器、任务调度和故障路径检查；真实传感器波形/数据仍待连接 |
 
 ## 遗留风险
 
@@ -224,14 +227,33 @@
   边沿抖动仍需实测；`invalid_transition_count` 应作为线束/采样裕量诊断指标。
 - 编码器方向反转配置暂为 false，必须和电机正方向一起实测；不要靠图纸直接
   认定左右符号。
-- IMU `USART2/921600` 收包和接插件线序已实板确认；当前模块是
-  手动配置到 921600。自动 provisioning/SAVE 是否需要掉电重启、
-  250 Hz 长时间 DMA 稳定性和所有 `0x1F` 字段仍需单独验证。
+- IMU `USART2/921600` 收包和接插件线序已实板确认；模块由上位机手动固定配置到
+  921600，固件不再执行临时波特率切换或自动 SAVE。250 Hz 长时间 DMA 稳定性和
+  所有 `0x1F` 字段仍需单独验证。
 - 仓库当前跟踪的 `tmp/` PDF/渲染资料与 CubeMX CMake 生成器使用的同名临时文件
   冲突；本次通过生成时临时移走并恢复该目录完成干净再生成。后续应把这些资料
   迁入 `Docs/`，否则直接生成会记录 `FileNotFoundException`，即使主要代码仍会生成。
 - ST VL53L0X 原厂代码存在若干未使用参数等编译告警，不修改 Vendor core；
   工程自身代码当前无新增编译错误。
+
+## 无外设 J-Link 实板调试（2026-08-01）
+
+- 使用 J-Link V8.24、`STM32H723ZG`、SWD 4 MHz、目标电压约 3.26-3.29 V，依次烧录四个独立硬件测试 ELF；未烧录正式运动固件，也未连接电机/传感器。
+- AB 霍尔：PA4/PA5、PC4/PC5 保持输入上拉；TIM7 `PSC=274`、`ARR=49`、`CR1=1`、`DIER=1`，20 kHz 采样运行；无输入时计数和转速保持 0，任务数 3，systemTask 栈最低剩余约 1192 B。
+- MT6701：SPI1（`0x40013000`）和 SPI4（`0x40013400`）均完成主机配置；PF5/PE4 片选均保持高电平；无设备时读取无效但任务不阻塞，任务数 3，systemTask 栈最低剩余约 1120 B。
+- IMU：USART2 `921600/8N1`，DMA1_Stream2 为 peripheral-to-memory、circular、high priority，`NDTR=1024`，RX ring 位于 `0x30000000`；无数据时 parser 计数保持 0，更新后 `ROBOT_FAULT_IMU_SENSOR=0x40`，固定波特率运行时配置不切换链路；任务数 4，systemTask/imuTask 栈最低剩余约 984/1240 B。
+- ToF：I2C1/I2C2 均使能并配置 400 kHz；无设备时三路 XSHUT 最终保持低电平，`initialized=0`、`unavailable=0x07`、`ROBOT_FAULT_OBSTACLE_SENSOR=0x20`、避障运动禁止位有效；任务数 4，systemTask/obstacleTask 栈最低剩余约 1168/3364 B。
+- 四个目标均未进入 HardFault/BusFault，调度器保持运行；DTCM 中的任务栈和控制数据、D2 SRAM 中的 DMA ring 分区符合预期。
+- 修正 IMU 无设备路径：无合法报告先置 IMU 故障；固定 921600 链路不再执行临时波特率自动配置。主机测试 25/25 通过，正式固件和硬件测试固件重新编译通过。
+
+### 正式主线无外设启动检查
+
+- 正式 `JINGFANG_robot` 已通过 J-Link 烧录并运行约 2.5 s；系统任务、通信任务、IMU 任务和避障任务均创建，调度器运行，任务数为 6（含 Idle/Timer）。
+- TIM2/TIM3 已启动但全部 CCR 为 0；`APP_MOTION_OUTPUT_ENABLED=0` 的通信命令门禁仍有效，未发送运动命令，未产生有效 PWM 占空比。
+- USART1/USART2 均为 921600，USART1 RX/USART2 RX circular DMA 的 NDTR 均为 1024，ring 分别位于 `0x30000000/0x30000400`；USART1 TX 缓冲位于 `0x30000800`。
+- 无外设时主线状态为 `FAULT`，当前故障位包含通信/ToF/IMU；ToF 运动禁止位有效，IMU 固定波特率配置保持故障可诊断；无 HardFault/BusFault。
+- 主线任务栈最低剩余：system 1204 B、communication 3388 B、imu 1344 B、obstacle 3364 B，当前没有栈水位风险。
+- USART1 未接上位机时观察到少量 UART/DMA 错误计数，这是悬空 RX 线的预期抗干扰路径；接入 CH343 后应再次确认错误计数不持续增长。
 
 ## 通信参数服务收敛（2026-07-31）
 
@@ -272,4 +294,7 @@
     RWX LOAD 段告警。
 12. 等修正版串口协议到位后重新设计通信业务层；图片 ACK/存储继续冻结。
 13. 串口 IMU 已确认 921600 基本收包和接插件线序；继续验证
-    250 Hz 长时间无 DMA 溢出、`0x1F` 全字段和自动 provisioning/SAVE 重启行为。
+    250 Hz 长时间无 DMA 溢出和 `0x1F` 全字段。
+14. 单独烧录正式 `JINGFANG_robot` 做无外设系统级检查：确认运动输出编译门禁、
+    TIM2/TIM3 PWM 初始 0、FreeRTOS 任务调度/栈水位、USART1/USART2 DMA、I2C/SPI
+    初始化和传感器故障汇聚；未完成架空轮和急停验证前不得发送运动命令。

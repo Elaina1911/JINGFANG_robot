@@ -219,7 +219,6 @@ bool Communication_HandleParamSet(const ChassisProtocolEvent *event,
   uint16_t param_id = 0U;
   uint8_t value_type = 0U;
   uint8_t flags = 0U;
-  uint8_t reserved = 0U;
   uint32_t value_raw = 0U;
   uint32_t scalar = 0U;
   uint8_t value_flags = COMMUNICATION_PARAM_VALUE_FLAG_APPLIED;
@@ -234,9 +233,7 @@ bool Communication_HandleParamSet(const ChassisProtocolEvent *event,
   if (!Communication_ReadU16(&event->frame, 0U, &param_id) ||
       !Communication_ReadU8(&event->frame, 2U, &value_type) ||
       !Communication_ReadU8(&event->frame, 3U, &flags) ||
-      !Communication_ReadU32(&event->frame, 4U, &value_raw) ||
-      !Communication_ReadU8(&event->frame, 8U, &reserved) ||
-      (reserved != 0U))
+      !Communication_ReadU32(&event->frame, 4U, &value_raw))
   {
     *response_status = CHASSIS_PROTOCOL_STATUS_BAD_LENGTH;
     return false;

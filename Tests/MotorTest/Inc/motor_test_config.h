@@ -7,8 +7,8 @@
 
 #include <stdbool.h>
 
-/** @brief 测试占空比，10000 表示 100%；建议从 500..1000 开始。 */
-#define MOTOR_TEST_DUTY                    1000U
+/** @brief 测试占空比，10000 表示 100%；当前实板测试使用 50%。 */
+#define MOTOR_TEST_DUTY                    5000U
 /** @brief 每个方向的点动持续时间，单位 ms。 */
 #define MOTOR_TEST_SEGMENT_MS              1000U
 /** @brief 各方向之间的 coast 静止时间，单位 ms。 */

@@ -9,35 +9,35 @@
 
 #include <stdbool.h>
 
-#define APP_SYSTEM_PERIOD_MS                    10U
-#define APP_COMMAND_TIMEOUT_MS                 250U
+#define APP_SYSTEM_PERIOD_MS                    10U /**< 应用安全/控制维护周期，单位 ms。 */
+#define APP_COMMAND_TIMEOUT_MS                 250U /**< 运动命令超过该年龄后失效，单位 ms。 */
 
 /* 新底盘协议最大有效载荷，旧名字保留作兼容别名。 */
-#define APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH 64U
-#define APP_PROTOCOL_MAX_FRAGMENT_SIZE          APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH
+#define APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH 64U /**< 底盘协议单帧最大 payload，单位 byte。 */
+#define APP_PROTOCOL_MAX_FRAGMENT_SIZE          APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH /**< 兼容旧名称的最大 payload 别名。 */
 
 /* 控制/运动学默认参数，按当前实车尺寸落地：轮径 130mm，轮距 300mm。 */
-#define APP_WHEEL_DIAMETER_MM                  130U
-#define APP_WHEEL_CIRCUMFERENCE_MM             408
-#define APP_TRACK_WIDTH_MM                     300
-#define APP_WHEEL_SPEED_CONTROLLER_FEEDBACK_TIMEOUT_MS 100U
-#define APP_WHEEL_SPEED_CONTROLLER_KP          1000
-#define APP_WHEEL_SPEED_CONTROLLER_KI             0
-#define APP_WHEEL_SPEED_CONTROLLER_KD             0
-#define APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MIN  -10000
-#define APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MAX   10000
-#define APP_HEADING_HOLD_ENABLED              true
-#define APP_HEADING_HOLD_LINEAR_THRESHOLD_MM_PER_S 50
-#define APP_HEADING_HOLD_ANGULAR_DEADBAND_MRAD_PER_S 100
-#define APP_HEADING_PID_KP                    1000
-#define APP_HEADING_PID_KI                       0
-#define APP_HEADING_PID_KD                       0
-#define APP_HEADING_PID_OUTPUT_MIN            -500
-#define APP_HEADING_PID_OUTPUT_MAX             500
-#define APP_MAX_LINEAR_MM_PER_S               250
-#define APP_MAX_ANGULAR_MRAD_PER_S           1000
-#define APP_MAX_LINEAR_ACCEL_MM_PER_S2      25000U
-#define APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2   50000U
+#define APP_WHEEL_DIAMETER_MM                  130U /**< 轮胎名义直径，单位 mm，仅用于标定记录。 */
+#define APP_WHEEL_CIRCUMFERENCE_MM             408 /**< 控制运动学使用的实测轮周长，单位 mm。 */
+#define APP_TRACK_WIDTH_MM                     300 /**< 左右动力轮接触点间距，单位 mm。 */
+#define APP_WHEEL_SPEED_CONTROLLER_FEEDBACK_TIMEOUT_MS 100U /**< 轮速反馈最大允许年龄，单位 ms。 */
+#define APP_WHEEL_SPEED_CONTROLLER_KP          1000 /**< 轮速 PID 比例增益，实际值除以 10000。 */
+#define APP_WHEEL_SPEED_CONTROLLER_KI             0 /**< 轮速 PID 积分增益，实际值除以 10000。 */
+#define APP_WHEEL_SPEED_CONTROLLER_KD             0 /**< 轮速 PID 微分增益，实际值除以 10000。 */
+#define APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MIN  -10000 /**< 轮速 PID 最小输出，-10000 表示反向 100%。 */
+#define APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MAX   10000 /**< 轮速 PID 最大输出，10000 表示正向 100%。 */
+#define APP_HEADING_HOLD_ENABLED              true /**< 是否允许 HOLD_YAW 航向保持。 */
+#define APP_HEADING_HOLD_LINEAR_THRESHOLD_MM_PER_S 50 /**< 进入航向保持所需的最小线速度绝对值，单位 mm/s。 */
+#define APP_HEADING_HOLD_ANGULAR_DEADBAND_MRAD_PER_S 100 /**< 角速度命令死区，单位 mrad/s。 */
+#define APP_HEADING_PID_KP                    1000 /**< 航向 PID 比例增益，实际值除以 10000。 */
+#define APP_HEADING_PID_KI                       0 /**< 航向 PID 积分增益，实际值除以 10000。 */
+#define APP_HEADING_PID_KD                       0 /**< 航向 PID 微分增益，实际值除以 10000。 */
+#define APP_HEADING_PID_OUTPUT_MIN            -500 /**< 航向修正角速度下限，单位 mrad/s。 */
+#define APP_HEADING_PID_OUTPUT_MAX             500 /**< 航向修正角速度上限，单位 mrad/s。 */
+#define APP_MAX_LINEAR_MM_PER_S               250 /**< 底盘线速度硬上限，单位 mm/s。 */
+#define APP_MAX_ANGULAR_MRAD_PER_S           1000 /**< 底盘角速度硬上限，单位 mrad/s。 */
+#define APP_MAX_LINEAR_ACCEL_MM_PER_S2      25000U /**< 线速度变化率硬上限，单位 mm/s²。 */
+#define APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2   50000U /**< 角速度变化率硬上限，单位 mrad/s²。 */
 
 /**
  * @brief 正式应用自动运动输出门禁。
@@ -49,44 +49,43 @@
 #define APP_MOTION_OUTPUT_ENABLED             0U
 
 /* 霍尔和磁编码器二选一。0 = AB 霍尔，1 = MT6701 磁编码。 */
-#define APP_USE_MAGNETIC_ENCODER                0U
+#define APP_USE_MAGNETIC_ENCODER                0U /**< 轮速反馈选择：0=AB 霍尔，1=MT6701。 */
 
 /* 串口 IMU 与避障。 */
-#define APP_IMU_TARGET_BAUDRATE             921600U
-#define APP_IMU_FALLBACK_BAUDRATE           115200U
-#define APP_IMU_BOOT_PROBE_MS                 300U
-#define APP_IMU_RETRY_DELAY_MS              1000U
-#define APP_IMU_SAMPLE_TIMEOUT_MS            100U
-#define APP_IMU_COMMAND_TIMEOUT_MS            20U
-#define APP_IMU_REPORT_FLAGS                  0x1FU
-#define APP_IMU_RETURN_RATE_CODE              0x00U
+#define APP_IMU_TARGET_BAUDRATE             921600U /**< USART2 IMU 固定运行波特率。 */
+#define APP_IMU_BOOT_PROBE_MS                 300U /**< 启动后等待首帧的探测窗口，单位 ms。 */
+#define APP_IMU_RETRY_DELAY_MS              1000U /**< DMA/串口恢复失败后的重试间隔，单位 ms。 */
+#define APP_IMU_SAMPLE_TIMEOUT_MS            100U /**< 连续无有效报告帧后判故障的阈值，单位 ms。 */
+#define APP_IMU_COMMAND_TIMEOUT_MS            20U /**< 配置命令发送超时，单位 ms。 */
+#define APP_IMU_REPORT_FLAGS                  0x1FU /**< IMU 主动上报字段位图，当前开启全量基础数据。 */
+#define APP_IMU_RETURN_RATE_CODE              0x00U /**< IMU 上报频率编码，0x00 对应 250 Hz。 */
 
-#define APP_OBSTACLE_POLL_PERIOD_MS            10U
-#define APP_OBSTACLE_SAMPLE_TIMEOUT_MS        150U
-#define APP_OBSTACLE_RECOVERY_INITIAL_DELAY_MS 500U
-#define APP_OBSTACLE_RECOVERY_MAX_DELAY_MS   5000U
-#define APP_OBSTACLE_FRONT_STOP_DISTANCE_MM    300U
-#define APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM 400U
-#define APP_OBSTACLE_SIDE_STOP_DISTANCE_MM     200U
-#define APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM  300U
+#define APP_OBSTACLE_POLL_PERIOD_MS            10U /**< ToF 轮询任务周期，单位 ms。 */
+#define APP_OBSTACLE_SAMPLE_TIMEOUT_MS        150U /**< 单路样本最大允许年龄，单位 ms。 */
+#define APP_OBSTACLE_RECOVERY_INITIAL_DELAY_MS 500U /**< ToF 启动/读错后的初始退避，单位 ms。 */
+#define APP_OBSTACLE_RECOVERY_MAX_DELAY_MS   5000U /**< ToF 指数退避最大值，单位 ms。 */
+#define APP_OBSTACLE_FRONT_STOP_DISTANCE_MM    300U /**< 前方进入阻挡状态的距离阈值，单位 mm。 */
+#define APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM 400U /**< 前方解除阻挡的滞回阈值，单位 mm。 */
+#define APP_OBSTACLE_SIDE_STOP_DISTANCE_MM     200U /**< 侧向阻挡阈值，单位 mm。 */
+#define APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM  300U /**< 侧向解除阻挡的滞回阈值，单位 mm。 */
 
 /* 串口协议与遥测节拍。 */
-#define APP_COMMUNICATION_POLL_MS              10U
-#define APP_TELEMETRY_BASE_STATE_PERIOD_MS    100U
-#define APP_TELEMETRY_WHEEL_ODOM_PERIOD_MS     20U
-#define APP_TELEMETRY_IMU_PERIOD_MS            20U
-#define APP_TELEMETRY_TOF_PERIOD_MS            50U
+#define APP_COMMUNICATION_POLL_MS              10U /**< 通信任务无事件时的最长期限，单位 ms。 */
+#define APP_TELEMETRY_BASE_STATE_PERIOD_MS    100U /**< 基础状态遥测周期，单位 ms。 */
+#define APP_TELEMETRY_WHEEL_ODOM_PERIOD_MS     20U /**< 轮速/里程计遥测周期，单位 ms。 */
+#define APP_TELEMETRY_IMU_PERIOD_MS            20U /**< IMU 遥测周期，单位 ms。 */
+#define APP_TELEMETRY_TOF_PERIOD_MS            50U /**< ToF 遥测周期，单位 ms。 */
 
 /* AB 霍尔编码器基线。 */
-#define APP_ENCODER_POLE_PAIRS                13U
-#define APP_ENCODER_COUNTS_PER_REVOLUTION (APP_ENCODER_POLE_PAIRS * 4U)
-#define APP_ENCODER_STOP_TIMEOUT_MS          1000U
-#define APP_ENCODER_SPEED_WINDOW_MIN_COUNTS     2U
+#define APP_ENCODER_POLE_PAIRS                13U /**< AB 霍尔电机极对数。 */
+#define APP_ENCODER_COUNTS_PER_REVOLUTION (APP_ENCODER_POLE_PAIRS * 4U) /**< 四倍频后每机械圈计数。 */
+#define APP_ENCODER_STOP_TIMEOUT_MS          1000U /**< 无新边沿判定停止的超时，单位 ms。 */
+#define APP_ENCODER_SPEED_WINDOW_MIN_COUNTS     2U /**< 窗口测速采用的最小计数差。 */
 
 /* Confirm both signs during the first wheel-off-ground board test. */
-#define APP_MOTOR_LEFT_DIRECTION_INVERTED false
-#define APP_MOTOR_RIGHT_DIRECTION_INVERTED false
-#define APP_ENCODER_LEFT_DIRECTION_INVERTED false
-#define APP_ENCODER_RIGHT_DIRECTION_INVERTED false
+#define APP_MOTOR_LEFT_DIRECTION_INVERTED false /**< 左电机逻辑正方向是否反相。 */
+#define APP_MOTOR_RIGHT_DIRECTION_INVERTED false /**< 右电机逻辑正方向是否反相。 */
+#define APP_ENCODER_LEFT_DIRECTION_INVERTED false /**< 左编码器计数方向是否反相。 */
+#define APP_ENCODER_RIGHT_DIRECTION_INVERTED false /**< 右编码器计数方向是否反相。 */
 
 #endif /* APP_CONFIG_H */

@@ -23,22 +23,32 @@ bool Communication_FrameHasAckRequest(const ChassisProtocolFrameView *frame)
 }
 
 /**
- * @brief 判断 8 位命令序号是否为重复帧或旧帧。
+ * @brief 将 8 位命令序号分类为新帧、重复帧或旧帧。
  *
  * 使用模 256 的半范围比较：`sequence - latest` 在 1..127 表示更新，在
- * 128..255 表示旧帧，0 表示相同序号。因此 255 -> 0 的正常回绕仍会被接受；
- * 相同序号不在本函数中判旧，业务动作本身必须保持幂等。
+ * 128..255 表示旧帧，0 表示相同序号。因此 255 -> 0 的正常回绕仍会被接受。
+ * 重复帧由调度入口直接幂等应答，不进入业务处理器，也不刷新运动 TTL。
  */
-bool Communication_CommandSequenceIsStale(uint8_t sequence)
+CommunicationCommandSequenceState Communication_ClassifyCommandSequence(
+    uint8_t sequence)
 {
+  /** 当前帧序号相对最近接受序号的模 256 差值。 */
+  uint8_t delta;
+
   if (!communication_context.last_command_frame_valid)
   {
-    return false;
+    return COMMUNICATION_COMMAND_SEQUENCE_NEW;
   }
 
-  /* 半范围规则只拒绝明确落在最新序号“后半圈”的旧帧。 */
-  return (uint8_t)(sequence - communication_context.last_command_frame_seq) >=
-         UINT8_C(0x80);
+  delta = (uint8_t)(sequence - communication_context.last_command_frame_seq);
+  if (delta == 0U)
+  {
+    return COMMUNICATION_COMMAND_SEQUENCE_DUPLICATE;
+  }
+
+  return (delta < UINT8_C(0x80)) ?
+      COMMUNICATION_COMMAND_SEQUENCE_NEW :
+      COMMUNICATION_COMMAND_SEQUENCE_STALE;
 }
 
 /** @brief 记录最后一次被业务层接受的命令时间和序号，供 TTL 与去重使用。 */
@@ -122,6 +132,25 @@ static bool Communication_ModeAllowsEnable(uint8_t mode)
   }
 }
 
+/** @brief 判断 MODE 枚举是否属于协议定义的有效范围。 */
+static bool Communication_IsValidMode(uint8_t mode)
+{
+  switch (mode)
+  {
+    case COMMUNICATION_MODE_STANDBY:
+    case COMMUNICATION_MODE_ACTIVE:
+    case COMMUNICATION_MODE_MANUAL:
+    case COMMUNICATION_MODE_DOCK_ASSIST:
+    case COMMUNICATION_MODE_FAULT_RESET:
+    case COMMUNICATION_MODE_ESTOP_ASSERT:
+    case COMMUNICATION_MODE_ESTOP_RELEASE:
+      return true;
+
+    default:
+      return false;
+  }
+}
+
 /**
  * @brief 将当前速度目标和 motion_armed 状态原子发布到 latest-value mailbox。
  * @note 发布只更新控制任务下一周期读取的快照，不直接操作 PWM。
@@ -186,9 +215,7 @@ static bool Communication_HandleTwist(const ChassisProtocolEvent *event,
   communication_context.command.twist.flags = twist_flags;
   RobotState_NotifyCommand(now_ms);
   Communication_PublishCommand();
-  communication_context.last_command_frame_ms = now_ms;
-  communication_context.last_command_frame_seq = event->frame.sequence;
-  communication_context.last_command_frame_valid = true;
+  Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
 
   if (Communication_FrameHasAckRequest(&event->frame))
   {
@@ -235,6 +262,13 @@ static bool Communication_HandleMode(const ChassisProtocolEvent *event,
       (reserved != 0U))
   {
     *response_status = CHASSIS_PROTOCOL_STATUS_BAD_LENGTH;
+    return false;
+  }
+
+  /* 在任何状态修改前完成 MODE 枚举和 flags 保留位校验。 */
+  if (!Communication_IsValidMode(mode) || ((flags & UINT8_C(0xF8)) != 0U))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
     return false;
   }
 
@@ -327,9 +361,7 @@ static bool Communication_HandleMode(const ChassisProtocolEvent *event,
   if (accepted)
   {
     Communication_PublishCommand();
-    communication_context.last_command_frame_ms = now_ms;
-    communication_context.last_command_frame_seq = event->frame.sequence;
-    communication_context.last_command_frame_valid = true;
+    Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
     if (Communication_FrameHasAckRequest(&event->frame))
     {
       if (!Communication_SendAck(event->frame.type, event->frame.sequence,
@@ -401,9 +433,7 @@ static bool Communication_HandleEstop(const ChassisProtocolEvent *event,
   }
 
   Communication_PublishCommand();
-  communication_context.last_command_frame_ms = now_ms;
-  communication_context.last_command_frame_seq = event->frame.sequence;
-  communication_context.last_command_frame_valid = true;
+  Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
   if (Communication_FrameHasAckRequest(&event->frame))
   {
     if (!Communication_SendAck(event->frame.type, event->frame.sequence,
@@ -443,9 +473,7 @@ static bool Communication_HandleTimeSync(const ChassisProtocolEvent *event,
   communication_context.time_sync_valid = true;
   communication_context.time_sync_valid_until_ms =
       now_ms + COMMUNICATION_TIME_SYNC_VALID_MS;
-  communication_context.last_command_frame_ms = now_ms;
-  communication_context.last_command_frame_seq = event->frame.sequence;
-  communication_context.last_command_frame_valid = true;
+  Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
 
   if (Communication_FrameHasAckRequest(&event->frame))
   {
@@ -466,21 +494,29 @@ static bool Communication_HandleTimeSync(const ChassisProtocolEvent *event,
  *
  * 除 PARAM_GET 外，运动与状态类命令先执行 8 位序号新旧判断。明确的旧帧不会
  * 覆盖当前命令；若请求 ACK，则返回 BAD_STATE 和当前最新序号，便于上位机诊断。
- * 业务处理失败时按具体 status 返回 NACK，成功动作只记录一次 accepted 序号。
+ * 业务处理失败时按具体 status 返回 NACK；各业务处理器在状态真正生效时记录
+ * accepted 序号，调度层不重复维护同一份接受状态。
  */
 bool Communication_HandleCommandFrame(const ChassisProtocolEvent *event,
-                                             uint32_t now_ms)
+                                              uint32_t now_ms)
 {
   uint8_t status = CHASSIS_PROTOCOL_STATUS_INTERNAL;
+  CommunicationCommandSequenceState sequence_state =
+      COMMUNICATION_COMMAND_SEQUENCE_NEW;
 
   if ((event == NULL) || !event->frame.known_type)
   {
     return false;
   }
 
-  /* PARAM_GET 是幂等查询，不参与运动命令序号窗口。 */
-  if ((event->frame.type != CHASSIS_PROTOCOL_CMD_PARAM_GET) &&
-      Communication_CommandSequenceIsStale(event->frame.sequence))
+  /* PARAM_GET 是幂等查询，不参与会影响运行状态的命令序号窗口。 */
+  if (event->frame.type != CHASSIS_PROTOCOL_CMD_PARAM_GET)
+  {
+    sequence_state =
+        Communication_ClassifyCommandSequence(event->frame.sequence);
+  }
+
+  if (sequence_state == COMMUNICATION_COMMAND_SEQUENCE_STALE)
   {
     if (Communication_FrameHasAckRequest(&event->frame))
     {
@@ -491,6 +527,17 @@ bool Communication_HandleCommandFrame(const ChassisProtocolEvent *event,
                                        0U);
     }
     return false;
+  }
+
+  if (sequence_state == COMMUNICATION_COMMAND_SEQUENCE_DUPLICATE)
+  {
+    /* 重传只补发应答，不重复业务动作，也不刷新 last_command_frame_ms。 */
+    if (Communication_FrameHasAckRequest(&event->frame))
+    {
+      return Communication_SendAck(event->frame.type, event->frame.sequence,
+                                   CHASSIS_PROTOCOL_STATUS_OK, 0U);
+    }
+    return true;
   }
 
   switch (event->frame.type)
@@ -505,7 +552,6 @@ bool Communication_HandleCommandFrame(const ChassisProtocolEvent *event,
         }
         return false;
       }
-      Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
       return true;
 
     case CHASSIS_PROTOCOL_CMD_MODE:
@@ -518,7 +564,6 @@ bool Communication_HandleCommandFrame(const ChassisProtocolEvent *event,
         }
         return false;
       }
-      Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
       return true;
 
     case CHASSIS_PROTOCOL_CMD_ESTOP:
@@ -531,7 +576,6 @@ bool Communication_HandleCommandFrame(const ChassisProtocolEvent *event,
         }
         return false;
       }
-      Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
       return true;
 
     case CHASSIS_PROTOCOL_CMD_TIME_SYNC:
@@ -544,7 +588,6 @@ bool Communication_HandleCommandFrame(const ChassisProtocolEvent *event,
         }
         return false;
       }
-      Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
       return true;
 
     case CHASSIS_PROTOCOL_CMD_PARAM_GET:

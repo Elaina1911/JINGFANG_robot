@@ -116,6 +116,23 @@ target_link_options(communication_command_sequence_test PRIVATE
 add_test(NAME communication_command_sequence_test
          COMMAND communication_command_sequence_test)
 
+add_executable(communication_parameters_test
+    communication_parameters_test.c
+    ../Firmware/Services/Src/communication_parameters.c)
+target_include_directories(communication_parameters_test BEFORE PRIVATE
+    HostStubs
+    ../Firmware/App/Inc
+    ../Firmware/Control/Inc
+    ../Firmware/Protocol/Inc
+    ../Firmware/Platform/Inc
+    ../Firmware/Services/Inc
+    ../Firmware/Services/Src)
+target_compile_options(communication_parameters_test PRIVATE
+    -ffunction-sections)
+target_link_options(communication_parameters_test PRIVATE
+    -Wl,--gc-sections)
+add_test(NAME communication_parameters_test COMMAND communication_parameters_test)
+
 add_executable(encoder_service_test
     encoder_service_test.c
     ../Firmware/Services/Src/encoder.c

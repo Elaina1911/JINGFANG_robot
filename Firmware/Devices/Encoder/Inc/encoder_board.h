@@ -27,7 +27,9 @@ typedef enum
 /** @brief 编码器板级方向反相配置，便于更换接线而不改解码器。 */
 typedef struct
 {
+  /** 左轮 AB 解码方向是否取反；只影响 count/last_delta 符号。 */
   bool left_direction_inverted;
+  /** 右轮 AB 解码方向是否取反；只影响 count/last_delta 符号。 */
   bool right_direction_inverted;
 } EncoderBoardConfig;
 
@@ -40,12 +42,19 @@ typedef struct
  */
 typedef struct
 {
+  /** 左右轮四倍频累计位置，单位 count；由采样 ISR 写入快照。 */
   int32_t count[ENCODER_BOARD_WHEEL_COUNT];
+  /** 最近一次快照前的有效边沿累计数量。 */
   uint32_t edge_count[ENCODER_BOARD_WHEEL_COUNT];
+  /** 最近一次边沿方向增量，单位 count，通常为 -1/0/+1。 */
   int8_t last_delta[ENCODER_BOARD_WHEEL_COUNT];
+  /** 最近一次边沿时间，单位 ms；0 表示从未捕获边沿。 */
   uint32_t last_edge_time_ms[ENCODER_BOARD_WHEEL_COUNT];
+  /** 最近两次有效边沿周期，单位 ms。 */
   uint32_t last_edge_period_ms[ENCODER_BOARD_WHEEL_COUNT];
+  /** AB 状态非法跳变累计次数，用于接线/噪声诊断。 */
   uint32_t invalid_transition_count[ENCODER_BOARD_WHEEL_COUNT];
+  /** 最近一次稳定的 A/B 两位相位，低两位有效。 */
   uint8_t phase_state[ENCODER_BOARD_WHEEL_COUNT];
 } EncoderBoardSnapshot;
 

@@ -26,12 +26,17 @@ _Static_assert((uint32_t)WHEEL_ID_COUNT ==
 
 typedef struct
 {
+  /** SPI 板级资源和快照发布链路是否已经启动。 */
   bool started;
 } MagneticEncoderContext;
 
+/** MT6701 服务生命周期状态。 */
 static MagneticEncoderContext magnetic_encoder_context;
+/** 已发布的双轮角度/位置/速度快照。 */
 static MagneticEncoderSnapshot magnetic_encoder_snapshot;
+/** 快照发布序号，每次读取周期递增。 */
 static uint32_t magnetic_encoder_snapshot_sequence;
+/** 保护 magnetic_encoder_snapshot 的互斥量。 */
 static osMutexId_t magnetic_encoder_snapshot_mutex;
 
 /** @brief 在 mutex 保护下发布两路 MT6701 快照并递增 sequence。 */

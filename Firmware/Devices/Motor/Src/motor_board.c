@@ -46,7 +46,8 @@ static uint32_t MotorBoard_DutyToCompare(const MotorPwmBinding *binding,
 
 /**
  * @brief 写入一路 FI/BI PWM，并先清除待关闭方向，避免换向重叠导通。
- * @note RZ7889_ComputeInputs 已保证逻辑互斥；本函数再按 compare=0 清理硬件寄存器。
+ * @pre FI/BI 占空比必须已经由 Rz7889_ComputeInputs 校验并保证互斥。
+ * @note 保留绑定/定时器生命周期检查，但不重复验证设备层已建立的占空比不变量。
  */
 static bool MotorBoard_WriteInputs(void *context,
                                    uint16_t fi_duty,
@@ -56,9 +57,7 @@ static bool MotorBoard_WriteInputs(void *context,
   uint32_t fi_compare;
   uint32_t bi_compare;
 
-  if ((binding == NULL) || (binding->timer == NULL) ||
-      (fi_duty > RZ7889_DUTY_MAX) ||
-      (bi_duty > RZ7889_DUTY_MAX))
+  if ((binding == NULL) || (binding->timer == NULL))
   {
     return false;
   }

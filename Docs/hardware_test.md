@@ -109,13 +109,13 @@ IMU RX <- 板上 RX <- PD5 / USART2_TX
 
 这与 MCU 引脚层的 UART 交叉原则一致；不能把接插件丝印误当成 MCU
 TX/RX 方向。同时必须共地并确认模块供电电平。日志中的 `seq` 应
-持续递增，`mask` 应出现有效姿态帧；`err(uart=..., dma=..., prov=.../...)`
-用于定位串口错误、DMA 溢出和 provisioning 失败。
+持续递增，`mask` 应出现有效姿态帧；`err(uart=..., dma=..., cfg=.../...)`
+用于定位串口错误、DMA 溢出和运行时配置失败。
 
 示例：
 
 ```text
-IMU t=1200 seq=301 mask=0x0000001f rpy=1.25,-0.40,87.13 parse(ok=301 crc=0 len=0 drop=0) err(uart=0 dma=0 prov=0/0)
+IMU t=1200 seq=301 mask=0x0000001f rpy=1.25,-0.40,87.13 parse(ok=301 crc=0 len=0 drop=0) err(uart=0 dma=0 cfg=1/0)
 ```
 
 `parse` 用于区分物理链路和协议问题：`ok` 持续增加表示帧有效；

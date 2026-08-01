@@ -7,7 +7,9 @@
 #include "chassis_controller.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
+#include <string.h>
 
 /** @brief 构造使用确定性 PID 和底盘限幅参数的控制器测试夹具。 */
 static ChassisController NewController(void)
@@ -289,6 +291,49 @@ static void Test_DisabledCommand(void)
   assert(output.wheel_output.duty[WHEEL_ID_LEFT] == 0);
 }
 
+/** @brief 验证输入指针无效时仍会清除调用者提供的旧输出。 */
+static void Test_InvalidInputClearsOutput(void)
+{
+  ChassisController controller = NewController();
+  WheelSpeedFeedbackSnapshot feedback = NewFeedback(20U);
+  ChassisControllerOutput output;
+
+  (void)memset(&output, 0xA5, sizeof(output));
+  assert(!ChassisController_Update(&controller, NULL, &feedback, NULL,
+                                   25U, &output));
+  assert(!output.command_valid);
+  assert(!output.feedback_valid);
+  assert(output.heading_correction_mrad_per_s == 0);
+  assert(output.wheel_output.duty[WHEEL_ID_LEFT] == 0);
+  assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 0);
+}
+
+/** @brief 验证 INT32_MIN 的绝对值判断不会溢出并误启用/禁用航向保持。 */
+static void Test_Int32MinHeadingThresholds(void)
+{
+  ChassisController controller = NewController();
+  ChassisCommand command = NewCommand(20U, true, INT32_MIN, 0);
+  WheelSpeedFeedbackSnapshot feedback = NewFeedback(20U);
+  ChassisHeadingFeedback heading = {
+    .sample_time_ms = 20U,
+    .valid = true,
+    .yaw_mdeg = 0
+  };
+  ChassisControllerOutput output;
+
+  command.twist.flags = CHASSIS_COMMAND_FLAG_HOLD_YAW;
+  assert(ChassisController_Update(&controller, &command, &feedback,
+                                  &heading, 25U, &output));
+  assert(output.heading_hold_active);
+
+  ChassisController_Reset(&controller);
+  command.twist.linear_mm_per_s = 200;
+  command.twist.angular_mrad_per_s = INT32_MIN;
+  assert(ChassisController_Update(&controller, &command, &feedback,
+                                  &heading, 25U, &output));
+  assert(!output.heading_hold_active);
+}
+
 /** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
@@ -300,6 +345,8 @@ int main(void)
   Test_StaleCommand();
   Test_StaleFeedback();
   Test_DisabledCommand();
+  Test_InvalidInputClearsOutput();
+  Test_Int32MinHeadingThresholds();
   puts("chassis_controller_test: ok");
   return 0;
 }

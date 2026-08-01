@@ -3,7 +3,7 @@
  * @brief USART2 IMU 服务生命周期和快照接口的主机测试。
  *
  * 测试不运行真实 IMU 任务，只验证配置参数边界、mutex/task 建立、重复启动
- * 幂等性和启动后的 latest snapshot 初态。协议帧解码与 provisioning 命令已在
+ * 幂等性和启动后的 latest snapshot 初态。协议帧解码与运行时配置命令已在
  * hiwonder_imu_test 覆盖，DMA/串口恢复仍由目标机验证。
  */
 #include <stdbool.h>
@@ -102,11 +102,6 @@ bool PlatformUartImu_Recover(void)
   return true;
 }
 
-bool PlatformUartImu_SetBaudRate(uint32_t baudrate)
-{
-  return baudrate != 0U;
-}
-
 bool PlatformUartImu_Transmit(const uint8_t *data, size_t length,
                               uint32_t timeout_ms)
 {
@@ -178,17 +173,18 @@ static int TestInvalidConfig(void)
 {
   ImuConfig config = {
     .target_baudrate = 921600U,
-    .fallback_baudrate = 115200U,
     .boot_probe_ms = 300U,
     .retry_delay_ms = 1000U,
     .sample_timeout_ms = 100U,
     .command_timeout_ms = 20U,
     .report_flags = 0x1FU,
-    .return_rate_code = 0x00U,
-    .save_after_provision = true
+    .return_rate_code = 0x00U
   };
 
   config.target_baudrate = 0U;
+  CHECK(!Imu_Start(&config));
+  config.target_baudrate = 921600U;
+  config.target_baudrate = 115200U;
   CHECK(!Imu_Start(&config));
   config.target_baudrate = 921600U;
   config.sample_timeout_ms = 0U;
@@ -212,7 +208,7 @@ static int TestStartAndInitialSnapshot(void)
   stats = Imu_GetStats();
   CHECK(stats.uart_error_events == 0U);
   CHECK(stats.dma_overrun_bytes == 0U);
-  CHECK(stats.provisioning_attempts == 0U);
+  CHECK(stats.runtime_config_attempts == 0U);
   CHECK(stats.parser.valid_frames == 0U);
   return 0;
 }

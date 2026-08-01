@@ -30,9 +30,13 @@ extern "C" {
  */
 typedef struct
 {
+  /** 传给 ST API 的设备对象，包含 HAL I2C 绑定和 8 位地址。 */
   VL53L0X_Dev_t api_device;
+  /** 最近一次 ST API 返回的错误码。 */
   VL53L0X_Error last_api_error;
+  /** 是否已完成 DataInit、校准和测量预算配置。 */
   bool initialized;
+  /** 是否已经启动连续测距。 */
   bool ranging;
 } TofVl53l0x;
 

@@ -23,7 +23,9 @@ extern "C" {
  */
 typedef struct
 {
+  /** 左轮逻辑正方向是否交换 FI/BI。 */
   bool left_direction_inverted;
+  /** 右轮逻辑正方向是否交换 FI/BI。 */
   bool right_direction_inverted;
 } MotorBoardConfig;
 

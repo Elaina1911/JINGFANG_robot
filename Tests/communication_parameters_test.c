@@ -1,0 +1,180 @@
+/**
+ * @file communication_parameters_test.c
+ * @brief PARAM_SET 8 字节 payload 和运行时参数应用主机测试。
+ *
+ * 测试直接调用参数服务，不经过 UART，确保协议定义的
+ * `param_id(2)+value_type(1)+flags(1)+value_raw(4)` 恰好 8 字节即可生效。
+ */
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "communication_internal.h"
+
+#define CHECK(condition)                                                        \
+  do                                                                            \
+  {                                                                             \
+    if (!(condition))                                                           \
+    {                                                                           \
+      fprintf(stderr, "CHECK failed: %s (%s:%d)\n", #condition,              \
+              __FILE__, __LINE__);                                             \
+      return 1;                                                                 \
+    }                                                                           \
+  } while (0)
+
+CommunicationContext communication_context;
+
+static uint32_t test_param_value_count;
+static uint16_t test_param_value_id;
+static uint32_t test_param_value_raw;
+
+static bool TestReadBytes(const ChassisProtocolFrameView *frame,
+                          size_t offset, uint8_t *destination, size_t length)
+{
+  if ((frame == NULL) || (destination == NULL) ||
+      (frame->payload_span_count != 1U) ||
+      (offset > frame->payload[0].length) ||
+      (length > (frame->payload[0].length - offset)))
+  {
+    return false;
+  }
+
+  memcpy(destination, &frame->payload[0].data[offset], length);
+  return true;
+}
+
+bool Communication_ReadU8(const ChassisProtocolFrameView *frame,
+                          size_t offset, uint8_t *value)
+{
+  return TestReadBytes(frame, offset, value, sizeof(*value));
+}
+
+bool Communication_ReadU16(const ChassisProtocolFrameView *frame,
+                           size_t offset, uint16_t *value)
+{
+  uint8_t bytes[2];
+
+  if (!TestReadBytes(frame, offset, bytes, sizeof(bytes)))
+  {
+    return false;
+  }
+
+  *value = (uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8U);
+  return true;
+}
+
+bool Communication_ReadU32(const ChassisProtocolFrameView *frame,
+                           size_t offset, uint32_t *value)
+{
+  uint8_t bytes[4];
+
+  if (!TestReadBytes(frame, offset, bytes, sizeof(bytes)))
+  {
+    return false;
+  }
+
+  *value = (uint32_t)bytes[0] |
+           ((uint32_t)bytes[1] << 8U) |
+           ((uint32_t)bytes[2] << 16U) |
+           ((uint32_t)bytes[3] << 24U);
+  return true;
+}
+
+bool Communication_SetCommandTimeout(uint32_t command_timeout_ms)
+{
+  communication_context.command_timeout_ms = command_timeout_ms;
+  return command_timeout_ms != 0U;
+}
+
+void Communication_SetPeriod(uint32_t *period_ms, uint32_t *next_due_ms,
+                             uint32_t now_ms, uint32_t new_period_ms)
+{
+  *period_ms = new_period_ms;
+  *next_due_ms = now_ms + new_period_ms;
+}
+
+bool Communication_SendParamValue(uint16_t param_id, uint8_t value_type,
+                                  uint8_t flags, uint32_t value_raw)
+{
+  (void)value_type;
+  (void)flags;
+  test_param_value_count++;
+  test_param_value_id = param_id;
+  test_param_value_raw = value_raw;
+  return true;
+}
+
+static void WriteU16Le(uint8_t *buffer, uint16_t value)
+{
+  buffer[0] = (uint8_t)value;
+  buffer[1] = (uint8_t)(value >> 8U);
+}
+
+static void WriteU32Le(uint8_t *buffer, uint32_t value)
+{
+  buffer[0] = (uint8_t)value;
+  buffer[1] = (uint8_t)(value >> 8U);
+  buffer[2] = (uint8_t)(value >> 16U);
+  buffer[3] = (uint8_t)(value >> 24U);
+}
+
+static int TestEightByteParamSet(void)
+{
+  uint8_t payload[8] = {0};
+  ChassisProtocolEvent event = {0};
+  uint8_t status = CHASSIS_PROTOCOL_STATUS_INTERNAL;
+
+  WriteU16Le(&payload[0], COMMUNICATION_PARAM_COMMAND_TIMEOUT);
+  payload[2] = 2U; /* U16 */
+  payload[3] = 0U;
+  WriteU32Le(&payload[4], 500U);
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleParamSet(&event, 100U, &status));
+  CHECK(status == CHASSIS_PROTOCOL_STATUS_OK);
+  CHECK(communication_context.command_timeout_ms == 500U);
+  return 0;
+}
+
+static int TestVerifyAndLength(void)
+{
+  uint8_t payload[8] = {0};
+  uint8_t short_payload[7] = {0};
+  ChassisProtocolEvent event = {0};
+  uint8_t status = CHASSIS_PROTOCOL_STATUS_INTERNAL;
+
+  test_param_value_count = 0U;
+  WriteU16Le(&payload[0], COMMUNICATION_PARAM_TELEMETRY_PERIOD);
+  payload[2] = 2U;
+  payload[3] = COMMUNICATION_PARAM_SET_FLAG_VERIFY;
+  WriteU32Le(&payload[4], 100U);
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleParamSet(&event, 100U, &status));
+  CHECK(status == CHASSIS_PROTOCOL_STATUS_OK);
+  CHECK(test_param_value_count == 1U);
+  CHECK(test_param_value_id == COMMUNICATION_PARAM_TELEMETRY_PERIOD);
+  CHECK(test_param_value_raw == 100U);
+
+  event.frame.payload[0].data = short_payload;
+  event.frame.payload[0].length = sizeof(short_payload);
+  status = CHASSIS_PROTOCOL_STATUS_OK;
+  CHECK(!Communication_HandleParamSet(&event, 100U, &status));
+  CHECK(status == CHASSIS_PROTOCOL_STATUS_BAD_LENGTH);
+  return 0;
+}
+
+int main(void)
+{
+  memset(&communication_context, 0, sizeof(communication_context));
+  CHECK(TestEightByteParamSet() == 0);
+  CHECK(TestVerifyAndLength() == 0);
+  puts("communication_parameters_test: PASS");
+  return 0;
+}

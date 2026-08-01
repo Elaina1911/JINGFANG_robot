@@ -18,7 +18,7 @@ the application state machine owns the final permission to move.
   and angle tracker stay HAL-independent, while its SPI1/SPI4 board binding is
   isolated in the device layer. The Hiwonder 10-axis UART parser and its USART2
   service adapter stay HAL-independent at the protocol boundary; the service
-  owns provisioning and latest snapshot publication. VL53L0X/VL53L1X ST API
+  owns fixed-baud runtime configuration and latest snapshot publication. VL53L0X/VL53L1X ST API
   cores and their board-independent ToF wrappers also live here; obstacle
   decisions do not belong in the vendor drivers.
 - `Firmware/Protocol/`: byte-level framing, encoding, decoding, compatibility
@@ -30,6 +30,24 @@ the application state machine owns the final permission to move.
   odometry and closed-loop control. This layer should remain independent of HAL
   and FreeRTOS.
 - `Firmware/App/`: startup and task composition only.
+
+## Validation boundaries
+
+Public cross-module entry points validate caller-owned pointers, ranges and
+state once. Private helpers may rely on invariants established by their owning
+module and must not repeat the same full validation in high-frequency paths.
+The final hardware-output boundary retains an independent safety gate even when
+upstream control data is valid. Sequence/version checks around ISR/task or
+single-writer/single-reader snapshots are consistency checks, not redundant
+argument validation, and therefore remain in every read transaction.
+
+For the motor path, `Rz7889_ComputeInputs()` owns duty-range and FI/BI mutual
+exclusion checks, while the private board callback retains binding/timer
+lifecycle checks and does not repeat the duty-range validation.
+`MotorOutput_SetDuty()` intentionally checks motion permission before and after
+the hardware write to close the concurrent-fault window. Control-cycle failures
+coast immediately because the robot state can still be motion-allowed; the
+system loop then performs its single periodic `MotorOutput_EnforceSafety()`.
 
 ## Host-test boundary
 
@@ -64,7 +82,7 @@ Current and planned execution model:
 | Control task (planned) | Dedicated timer notification, 500-1000 Hz | Realtime | Move the complete current control chain here, with no parallel writer |
 | System task | 10 ms | High | Safety state, command timeout and future watchdog supervision; no motor-control calculation after migration |
 | Communication task | UART DMA HT/TC/idle event | AboveNormal | Zero-copy frame decoding and communication error recovery |
-| IMU task | UART DMA HT/TC/idle event | AboveNormal | Hiwonder provisioning, report parsing, latest snapshot publication and recovery |
+| IMU task | UART DMA HT/TC/idle event | AboveNormal | Fixed 921600 runtime report configuration, report parsing, latest snapshot publication and recovery |
 | Obstacle task | 10 ms poll; sensors measure every 33-40 ms | AboveNormal | ToF lifecycle, freshness validation, recovery and directional snapshot publication |
 | Telemetry task (planned) | 20-100 ms | BelowNormal | Low-priority status transmission |
 
@@ -223,9 +241,10 @@ layer stays HAL-independent.
 
 The Hiwonder 10-axis UART parser recognizes `55 55` report frames and `55 AF`
 config frames. Checksum is the low 8 bits of the frame-wide sum. The IMU
-service owns the boot probe, fallback provisioning at 115200, the target
-921600 reconfigure, report enabling and latest snapshot publication. The app
-currently requests 250 Hz active reporting with `RETURNSET=0x1F`.
+service assumes the module is already configured for 921600, sends runtime
+report settings at that fixed rate, and owns report parsing and latest snapshot
+publication. The app currently requests 250 Hz active reporting with
+`RETURNSET=0x1F`.
 
 ## STM32H7 constraints
 
@@ -256,6 +275,12 @@ currently requests 250 Hz active reporting with `RETURNSET=0x1F`.
   directly from the rings. They do not copy a complete frame; a consumer cursor
   advances only after checksum and callback processing succeed. Overrun recovery
   drops the oldest bytes instead of allowing the parser to read overwritten data.
+- Protocol TYPE metadata uses a 256-entry read-only lookup table indexed directly
+  by the 8-bit TYPE. This costs about 1 KB of Flash and removes the per-frame
+  linear search for payload length and direction. IMU report length/mask metadata
+  and the four ACC/GYRO range conversions use small read-only lookup tables as
+  well; field-specific physical decoding remains a switch for clarity and bounds
+  checking. The quadrature decoder already uses a 16-entry transition table.
 - USART1 TX uses the CubeMX DMA stream for bounded frame transmission. IMU TX is
   configuration-only and remains a short task-context transfer, because it is not
   on the 250 Hz receive path.

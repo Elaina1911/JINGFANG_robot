@@ -13,8 +13,10 @@
 #if defined(__GNUC__)
 __attribute__((section(".dma_buffer.usart2_rx"), aligned(32)))
 #endif
+/** USART2 DMA circular 接收缓冲区；必须位于 DMA 可访问 SRAM，不能放 DTCM。 */
 static uint8_t imu_rx_dma_buffer[PLATFORM_UART_IMU_RX_BUFFER_SIZE];
 
+/** USART2 的通用 DMA RX 实例，供 IMU 服务通过包装接口访问。 */
 static PlatformUartDmaRx imu_rx_instance;
 
 /** @brief 初始化 1024 字节 DMA ring 并启动 USART2 ReceiveToIdle 接收。 */
@@ -35,12 +37,6 @@ bool PlatformUartImu_Start(osThreadId_t owner_task)
 bool PlatformUartImu_Recover(void)
 {
   return PlatformUartDmaRx_Recover(&imu_rx_instance);
-}
-
-/** @brief 在任务上下文重配 USART2 波特率并按已绑定状态重启 DMA。 */
-bool PlatformUartImu_SetBaudRate(uint32_t baudrate)
-{
-  return PlatformUartDmaRx_ReconfigureBaud(&imu_rx_instance, baudrate);
 }
 
 /** @brief 以有限 HAL 超时发送一条低频 IMU 配置命令。 */

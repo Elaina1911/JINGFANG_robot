@@ -40,10 +40,10 @@ static int32_t Chassis_ClampInt32(int32_t value,
   return value;
 }
 
-/** @brief 计算命令范围内 32 位速度的绝对值，供正车/倒车共用阈值判断。 */
-static int32_t Chassis_AbsInt32(int32_t value)
+/** @brief 无溢出计算 int32_t 绝对值，INT32_MIN 映射为 2147483648。 */
+static uint32_t Chassis_AbsInt32(int32_t value)
 {
-  return (value < 0) ? -value : value;
+  return (value < 0) ? (uint32_t)(-(int64_t)value) : (uint32_t)value;
 }
 
 /** @brief 将线速度和角速度限制在底盘机械配置允许的最大范围内。 */
@@ -159,7 +159,7 @@ static ChassisTwist ChassisController_LimitTwist(
       clamped.angular_mrad_per_s,
       elapsed_ms,
       angular_limit);
-  limited = ChassisController_ClampTwist(controller, &limited);
+  /* previous 与 target 均已在机械范围内，斜率限制结果必位于两者之间。 */
   controller->last_limited_twist = limited;
   controller->last_limited_twist_ms = now_ms;
   controller->limited_twist_valid = true;
@@ -205,13 +205,13 @@ static bool ChassisController_ShouldHoldHeading(
   }
 
   if (Chassis_AbsInt32(command->twist.linear_mm_per_s) <=
-      controller->config.heading_hold_linear_threshold_mm_per_s)
+      (uint32_t)controller->config.heading_hold_linear_threshold_mm_per_s)
   {
     return false;
   }
 
   if (Chassis_AbsInt32(command->twist.angular_mrad_per_s) >
-      controller->config.heading_hold_angular_deadband_mrad_per_s)
+      (uint32_t)controller->config.heading_hold_angular_deadband_mrad_per_s)
   {
     return false;
   }
@@ -413,13 +413,14 @@ bool ChassisController_Update(ChassisController *controller,
   WheelSpeedSetpoint wheel_setpoint;
   ChassisTwist corrected_twist;
 
+  /* output 由调用者持有；只要地址有效，任何失败都不得遗留上一周期结果。 */
+  ChassisController_ZeroOutput(output);
   if ((controller == NULL) || (command == NULL) || (feedback == NULL) ||
       (output == NULL) || !controller->initialized)
   {
     return false;
   }
 
-  ChassisController_ZeroOutput(output);
   output->command = *command;
   /* 普通命令超时属于立即失效，不走 SOFT_STOP 的缓降语义。 */
   if (!ChassisController_CommandFresh(controller, command, now_ms))

@@ -19,7 +19,9 @@ extern "C" {
 /** @brief 跨 ring 环回的只读字节片段，指针只在本次解析回调期间有效。 */
 typedef struct
 {
+  /** 环形缓冲区中连续可读字节的起始地址。 */
   const uint8_t *data;
+  /** 该片段长度，单位 byte。 */
   size_t length;
 } ProtocolByteSpan;
 
@@ -31,6 +33,7 @@ typedef struct
  */
 typedef struct
 {
+  /** 传给以下回调的底层对象，例如 UART DMA 实例。 */
   void *context;
   size_t (*available)(void *context); /**< 返回未消费字节数。 */
   bool (*peek)(void *context, size_t offset, uint8_t *value); /**< 查看偏移字节。 */
