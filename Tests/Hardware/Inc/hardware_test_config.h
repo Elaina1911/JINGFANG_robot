@@ -50,4 +50,11 @@
 /** @brief ToF 设备恢复最大退避，单位 ms。 */
 #define HARDWARE_TEST_TOF_RECOVERY_MAX_DELAY_MS 5000U
 
+/** @brief USART1 收发压力测试固定帧长度，必须小于 DMA 接收环容量。 */
+#define HARDWARE_TEST_UART_STRESS_FRAME_SIZE 512U
+/** @brief USART1 压力测试统计报告周期，单位 ms。 */
+#define HARDWARE_TEST_UART_STRESS_REPORT_PERIOD_MS 2000U
+/** @brief 压力测试启动 DMA 发送时允许的 HAL 超时，单位 ms。 */
+#define HARDWARE_TEST_UART_STRESS_TX_TIMEOUT_MS 20U
+
 #endif /* HARDWARE_TEST_CONFIG_H */

@@ -17,7 +17,8 @@ cmake --build build-hardware-test `
   --target JINGFANG_encoder_hw_test `
             JINGFANG_mt6701_hw_test `
             JINGFANG_imu_hw_test `
-            JINGFANG_tof_hw_test -j 8
+            JINGFANG_tof_hw_test `
+            JINGFANG_uart_stress_hw_test -j 8
 ```
 
 生成文件位于构建目录的 `build-hardware-test/Tests/Hardware/`：
@@ -28,8 +29,9 @@ cmake --build build-hardware-test `
 | `JINGFANG_mt6701_hw_test.elf` | 两路 MT6701 原始角度、CRC、位置和转速 |
 | `JINGFANG_imu_hw_test.elf` | USART2 高速 IMU 接收和姿态输出 |
 | `JINGFANG_tof_hw_test.elf` | 一路 VL53L1X 加两路 VL53L0X 的初始化、测距和安全状态 |
+| `JINGFANG_uart_stress_hw_test.elf` | USART1 PB14/PB15 DMA 收发回环和压力统计 |
 
-使用 STM32CubeProgrammer、ST-LINK 或项目现有下载工具烧录对应 ELF。测试目标与正式固件使用同一链接地址；下载前确认目标板型号和供电电压正确。当前 CMake 默认只生成 ELF，如现场工具需要 BIN/HEX，可在下载工具中直接由 ELF 转换，或后续增加统一 post-build 转换规则。
+使用 STM32CubeProgrammer、J-Link、ST-LINK 或项目现有下载工具烧录对应 ELF。测试目标与正式固件使用同一链接地址；下载前确认目标板型号和供电电压正确。当前 CMake 默认只生成 ELF，本次 USART1 压力目标另外生成了同名 HEX；其他目标如需 BIN/HEX，可在下载工具中直接由 ELF 转换。
 
 ## 统一日志串口
 
@@ -37,6 +39,10 @@ cmake --build build-hardware-test `
 - 参数：921600 baud，8 数据位、无校验、1 停止位（8N1）。
 - 日志周期：100 ms；任务轮询周期：20 ms。
 - 测试固件不会主动输出电机 PWM；仅 `Tests/MotorTest/JINGFANG_motor_test` 用于电机实机测试。
+
+USART1 压力测试是独立例外：它以 512 字节二进制 DMA 帧持续发送，每 2 s
+暂停在安全窗口输出一行统计，因此不要用普通串口助手的文本回显功能替代原始
+字节回显。
 
 上电后应先看到：
 
@@ -94,9 +100,8 @@ MT t=1200 seq=12 mask=0x00000003 L(raw=8123 crc=1 pos=8123 rpm=4510) R(raw=4032 
 
 - USART2：`PD5 = TX`、`PD6 = RX`，DMA1 Stream2 circular，目标 921600 baud。
 - 预期主动上报：250 Hz，`RETURNSET=0x1F`。
-- 服务先在 921600 探测；无有效帧时切换到模块出厂默认
-  115200，写入 921600、250 Hz、`RETURNSET=0x1F`、主动上报和 SAVE，
-  随后切回 921600 验证。运行数据链始终以 921600 为目标。
+- IMU 模块已经手动固定为 921600；固件不再执行 115200 fallback、写配置或
+  自动保存，收不到有效帧时直接报告故障，避免把链路留在错误波特率。
 - 仅配置命令使用 USART2 TX，不在高频数据路径发送日志。
 
 实板专用 IMU 接口的丝印是按外接模块信号命名，因此在接插件层按
@@ -121,8 +126,52 @@ IMU t=1200 seq=301 mask=0x0000001f rpy=1.25,-0.40,87.13 parse(ok=301 crc=0 len=0
 `parse` 用于区分物理链路和协议问题：`ok` 持续增加表示帧有效；
 `crc/len/drop` 增加表示已收到字节，但校验、长度或帧头不匹配。
 
-如果模块只在掉电重启后才应用新 BAUD，日志会保持无有效样本。
-此时给 IMU 单独断电再上电，然后复位 STM32 重新验证 921600。
+如果没有有效样本，先确认模块已经独立配置为 921600，再检查共地和 TX/RX
+接线；固件不会替模块修改波特率。
+
+## USART1 收发压力测试
+
+目标：`JINGFANG_uart_stress_hw_test.elf`（也可使用同名 `.hex`）。
+
+USART1 的板级引脚为：
+
+- PB14：USART1_TX
+- PB15：USART1_RX
+- 921600 baud、8N1、无硬件流控
+- RX：DMA1_Stream0 circular，1024 字节 ring，位于 RAM_D2 非缓存区
+- TX：DMA1_Stream1 normal，512 字节测试帧缓冲位于 RAM_D2 非缓存区
+
+必须建立回显路径，二选一：
+
+1. 板内物理回环：用跳线短接 `PB14(TX)` 与 `PB15(RX)`，并保持共地。
+2. CH343/USB 串口回显：`CH343_TX -> PB15`、`CH343_RX <- PB14`、
+   `GND -> GND`，PC 端程序收到任意字节后必须原样写回。CH343 只接收而不
+   回显时，固件的 TX 统计会增加，但 RX 有效帧应保持为 0，这属于正常诊断结果。
+
+串口助手本身通常只显示文本，不会原样回发二进制；因此看到乱码是预期的，
+不能用文本窗口判断压力帧是否正确。921600 的理论有效吞吐约为 92.16 kB/s，
+如果 PC 回显程序只能达到约 85 kB/s，主机 USB 缓冲会丢字节，固件会统计
+CRC/重同步/序号错误，但这不等于 MCU DMA ring 溢出。无损验证优先使用板内
+PB14-PB15 短接；使用 CH343 时应换原生高吞吐回显程序，或降低发送压力。
+
+固件发送固定 512 字节帧，帧内包含 magic、版本、16 位序号、确定性 payload
+和 CRC16-Modbus。接收侧直接从 DMA ring 的一个或两个 span 计算 CRC、检查
+序号和 payload，不复制整帧。每 2 s 输出一行：
+
+```text
+UART t=2000 tx=350/179200B done=350 txfail=0 rx=350/179200B crc=0 fmt=0 resync=0 seq=0 pay=0 drop=0 err=0/0x00000000 rec=0/0 ring=512 stack=...B
+```
+
+重点观察：
+
+- `tx` 与 `done` 是否持续增长且 `txfail=0`；
+- 有回环时 `rx` 是否接近 `tx`，`crc/fmt/resync/seq/pay/drop` 是否保持 0；
+- `err`、`rec` 是否持续增长；
+- `ring` 峰值是否长期接近 1024，`stack` 是否持续有余量。
+
+该测试不启动正式 `Communication_Start()`，不会解析上位机协议，也不会输出
+电机 PWM。压力测试报告通过同一 USART1 发送，报告后会清理回环进来的文本，
+所以报告间隙出现少量统计暂停是设计行为。
 
 ## 三路 ToF 测试
 

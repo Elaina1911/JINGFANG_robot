@@ -353,10 +353,23 @@ uint32_t PlatformUartDmaRx_TakeErrors(PlatformUartDmaRx *instance)
   return errors;
 }
 
-/** @brief 判断错误集合是否包含会破坏连续接收的 ORE 或 DMA 错误。 */
+/**
+ * @brief 判断错误集合是否要求重新启动 DMA 接收。
+ *
+ * HAL 在 DMAR 模式下会把 PE/NE/FE/ORE/RTO 等 UART 错误视为阻塞错误，
+ * 自动结束当前接收并关闭 DMA 请求；平台层必须统一走任务上下文恢复，
+ * 不能只处理 ORE/DMA，否则一次帧错误就会让 RX 静默停止。
+ */
 bool PlatformUartDmaRx_ErrorRequiresRecovery(uint32_t errors)
 {
-  return (errors & (HAL_UART_ERROR_ORE | HAL_UART_ERROR_DMA)) != 0U;
+  const uint32_t recovery_errors = HAL_UART_ERROR_PE |
+                                   HAL_UART_ERROR_NE |
+                                   HAL_UART_ERROR_FE |
+                                   HAL_UART_ERROR_ORE |
+                                   HAL_UART_ERROR_DMA |
+                                   HAL_UART_ERROR_RTO;
+
+  return (errors & recovery_errors) != 0U;
 }
 
 /**

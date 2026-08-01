@@ -214,13 +214,18 @@ static int TestErrorsAndRecovery(PlatformUartDmaRx *instance)
   uint32_t errors;
   uint32_t starts_before;
 
-  test_uart.ErrorCode = HAL_UART_ERROR_ORE | HAL_UART_ERROR_DMA;
+  test_uart.ErrorCode = HAL_UART_ERROR_FE | HAL_UART_ERROR_ORE |
+                        HAL_UART_ERROR_DMA;
   HAL_UART_ErrorCallback(&test_uart);
   CHECK(test_error_signal_count == 1U);
   errors = PlatformUartDmaRx_TakeErrors(instance);
-  CHECK(errors == (HAL_UART_ERROR_ORE | HAL_UART_ERROR_DMA));
+  CHECK(errors == (HAL_UART_ERROR_FE | HAL_UART_ERROR_ORE |
+                   HAL_UART_ERROR_DMA));
   CHECK(PlatformUartDmaRx_TakeErrors(instance) == 0U);
   CHECK(PlatformUartDmaRx_ErrorRequiresRecovery(errors));
+  CHECK(PlatformUartDmaRx_ErrorRequiresRecovery(HAL_UART_ERROR_PE));
+  CHECK(PlatformUartDmaRx_ErrorRequiresRecovery(HAL_UART_ERROR_NE));
+  CHECK(PlatformUartDmaRx_ErrorRequiresRecovery(HAL_UART_ERROR_RTO));
   CHECK(!PlatformUartDmaRx_ErrorRequiresRecovery(0U));
 
   starts_before = test_dma_start_count;

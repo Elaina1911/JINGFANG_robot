@@ -1,6 +1,7 @@
 # CMake / Ninja build trees
 /build/
 /build-host/
+/build-host-*/
 /build-motor-test*/
 /build-hardware-test*/
 /build-*-verify/

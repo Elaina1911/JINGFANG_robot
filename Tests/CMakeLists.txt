@@ -331,13 +331,13 @@ target_include_directories(motor_output_test PRIVATE
 
 add_test(NAME motor_output_test COMMAND motor_output_test)
 
-add_executable(l298n_test
-    l298n_test.c
-    MotorTest/Src/l298n.c
+add_executable(tb6612_test
+    tb6612_test.c
+    MotorTest/Src/tb6612.c
 )
 
-target_include_directories(l298n_test PRIVATE
+target_include_directories(tb6612_test PRIVATE
     MotorTest/Inc
 )
 
-add_test(NAME l298n_test COMMAND l298n_test)
+add_test(NAME tb6612_test COMMAND tb6612_test)

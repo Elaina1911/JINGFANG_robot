@@ -1,6 +1,6 @@
 # JINGFANG 轮式机器人固件推进记录
 
-最后更新：2026-07-31
+最后更新：2026-08-01
 
 ## 使用方式
 
@@ -64,11 +64,15 @@
 | 2026-07-31 | 接通唯一底盘主链：命令邮箱 → 二选一轮速反馈/IMU 航向 → 差速控制器 → MotorOutput；邮箱改为非阻塞一致性读取，首条命令也受斜坡限速保护 | 正式固件编译、底盘控制和邮箱测试 |
 | 2026-07-31 | 删除历史图片/文件分片解析器，保留 `ProtocolByteSpan`/`ProtocolStreamSource` 双 span 基础接口；停止发送无采样依据的电池占位遥测 | 协议回归测试、正式固件编译 |
 | 2026-07-31 | 完成 H7 DMA 内存与缓存策略：RAM_D2 32 KB 配置为 MPU 共享不可缓存区，启用 I/D-cache；USART1/2 RX DMA 提升为 HIGH，TX 保持 LOW，避免逐帧 cache 维护和控制面饥饿 | 正式固件、四个实机测试目标编译通过 |
-| 2026-07-31 | 在 `Tests/MotorTest` 增加外接 L298N 双轮驱动与独立 `JINGFANG_l298n_motor_test` 目标，复用四路 PWM 但不进入正式固件 | L298N 主机转换测试、L298N/RZ7889 两个实机目标编译通过 |
+| 2026-08-01 | 将独立外接电机测试收敛为 TB6612：PWMA/PWMB 使用 PA7/PA3，AIN/BIN 使用 PA6/PA0/PA2/PA1，STBY 外部固定 5 V；驱动核心和板级绑定不进入正式固件 | `tb6612_test` 主机测试、TB6612/RZ7889 两个实机目标编译通过 |
+| 2026-08-01 | 将 TB6612 独立电机测试扩展为带 AB 编码器诊断：保留 PC4/PC5/PA4/PA5 编码器输入，方向脚调整为 PA6/PA0/PA2/PA1；启动 TIM7 20 kHz 采样并通过 USART1 输出 count、milli-rpm 和非法跳变统计；动作序列改为前进、后退、左转、右转 | 两路独立实机目标重新编译；待实板核对 52 count/rev、方向符号和转速 |
 | 2026-07-31 | 完成首轮传感器实板联调：1 路 VL53L1X、1 路 VL53L0X 测距通过；IMU 手动配置 921600 后可稳定收数 | 确认 IMU 接插件丝印按模块信号命名，外部 TX-TX/RX-RX 对应板内 PD6_RX/PD5_TX |
 | 2026-08-01 | 修复重复 Twist 刷新运动 TTL、控制失败输出残留和 `INT32_MIN` 绝对值溢出；序号窗口明确 NEW/DUPLICATE/STALE 三态，并收敛电机、限速、ToF 与 PID 配置重复校验 | 24/24 主机测试、正式固件编译通过 |
 | 2026-08-01 | 修复 ACTIVE 被健康 IMU/ToF 回调误改为 STANDBY、8 字节 PARAM_SET 越界读取、非法 MODE 清故障副作用、IMU DMA overrun 解析顺序和 UART DMA 注册失败假初始化；IMU 固定 921600，不再切换波特率 | 25/25 主机测试、正式固件和硬件测试固件编译通过 |
 | 2026-08-01 | 协议 TYPE 改为 256 项只读直接索引表；IMU 报告长度/字段掩码和量程换算改为查表，保留具体物理量解码分支 | 25/25 主机测试、正式固件和硬件测试固件编译通过；Flash 增加约 900 B |
+| 2026-08-01 | 新增 USART1 PB14/PB15 独立收发压力测试：512 字节 DMA TX、USART1 RX circular ring 双 span 零拷贝 CRC/序号/payload 校验、overrun/UART 错误恢复、ring 峰值和任务栈水位统计；不接入正式通信和底盘主线 | `JINGFANG_uart_stress_hw_test.elf/.hex` 编译通过，25/25 主机测试通过；随后完成板内物理回环实测 |
+| 2026-08-01 | 使用 J-Link 对 PB14/PB15 板内物理回环进行 USART1 压力实测；连续运行期间 TX/RX 帧持续增长，CRC、格式、payload、序号、overrun、UART 错误和恢复失败均保持 0 | 约 15438 帧 TX、15391 帧 RX、512 字节峰值积压；差值来自每 2 s 报告窗口主动清场，不是链路错误；无 HardFault/BusFault |
+| 2026-08-01 | 接入 CH343（COM29）完成两轮 5 分钟原始字节回显；首轮发现 FE 会让 HAL 终止 DMA RX，平台层补齐 PE/NE/FE/ORE/DMA/RTO 统一恢复；修复版复测期间 RX DMA 未停止 | 修复版无 UART 错误、DMA dropped 和恢复失败，但 PC 回显平均约 84.7 kB/s，低于 921600 理论 92.16 kB/s，导致 CH343/Windows 侧丢字节并出现 CRC/重同步错误；问题在主机回显吞吐，不是 MCU DMA ring 溢出 |
 
 ## 已废弃：串口图片协议
 
@@ -193,14 +197,14 @@
 | VL53L0X/VL53L1X API、板级管理与避障服务编译 | 完成 | 驱动、板级生命周期和任务均已进入最终 ELF |
 | ToF 实板识别、初始化和连续测距 | 部分完成 | 1 路 L1X 和 1 路 L0X 已通过；第二路 L0X 及三路同时运行仍待验证 |
 | TIM2/TIM3 四路 PWM 与 RZ7889 驱动编译 | 完成 | 20 kHz，DRV1/DRV2，启动比较值为 0 |
-| 两轮方向、PWM 波形和空载转动 | 未开始 | RZ7889/L298N 均必须先架空轮子并限占空比验证 |
-| L298N 独立实机测试固件 | 完成待实板 | ENA/ENB 保留跳帽常高；PA7/PA6 驱动左轮 IN1/IN2，PA3/PA2 驱动右轮 IN3/IN4；无真正 coast，停止时双输入低 |
+| 两轮方向、PWM 波形和空载转动 | 未开始 | RZ7889/TB6612 均必须先架空轮子并限占空比验证 |
+| TB6612 独立实机测试固件 | 已实现待实板 | PWMA=PA7、AIN1/2=PA6/PA0，PWMB=PA3、BIN1/2=PA2/PA1；STBY 外部 5 V；PC4/PC5/PA4/PA5 保留给两路 AB 编码器 |
 | AB 霍尔解码与测速算法主机测试 | 完成 | 正反转、无变化、错跳、方向反转、计数回绕、13 极对换算、低速周期、高速窗口、停转超时 |
 | TIM7 20 kHz AB 采样目标编译 | 完成 | PA4/PA5/PC4/PC5 GPIO 上拉输入，TIM7 IRQ priority 5 |
 | AB 霍尔实板脉冲、方向和 PPR 验证 | 未开始 | 需要架空轮子/手转一圈，核对 52 count/rev 与左右符号 |
 | WheelSpeedController / IncrementalPid 主机测试 | 完成 | 增量式 PID、磁编码源兼容、stale / missing feedback |
 | MT6701 SSI core 主机测试 | 完成 | CRC6、帧解析、CRC 错误、跨零解圈、方向反转、状态异常和传输失败 |
-| 传感器实机测试固件编译 | 完成 | `JINGFANG_encoder_hw_test`、`JINGFANG_mt6701_hw_test`、`JINGFANG_imu_hw_test`、`JINGFANG_tof_hw_test`；烧录和接线步骤见 `Docs/hardware_test.md` |
+| 传感器/串口实机测试固件编译 | 完成 | `JINGFANG_encoder_hw_test`、`JINGFANG_mt6701_hw_test`、`JINGFANG_imu_hw_test`、`JINGFANG_tof_hw_test`、`JINGFANG_uart_stress_hw_test`；烧录和接线步骤见 `Docs/hardware_test.md` |
 | 传感器实板接线、波形、测距和串口稳定性 | 部分完成 | 已用 J-Link 在无外设条件下完成 MCU 初始化、寄存器、任务调度和故障路径检查；真实传感器波形/数据仍待连接 |
 
 ## 遗留风险
@@ -254,6 +258,40 @@
 - 无外设时主线状态为 `FAULT`，当前故障位包含通信/ToF/IMU；ToF 运动禁止位有效，IMU 固定波特率配置保持故障可诊断；无 HardFault/BusFault。
 - 主线任务栈最低剩余：system 1204 B、communication 3388 B、imu 1344 B、obstacle 3364 B，当前没有栈水位风险。
 - USART1 未接上位机时观察到少量 UART/DMA 错误计数，这是悬空 RX 线的预期抗干扰路径；接入 CH343 后应再次确认错误计数不持续增长。
+
+### USART1 DMA 板内回环压力实测（2026-08-01）
+
+- 使用 J-Link V8.24、J-Link V9 硬件、`STM32H723ZG`、SWD 4 MHz，目标电压
+  约 3.27-3.28 V；只烧录独立 `JINGFANG_uart_stress_hw_test`，未触碰正式
+  底盘固件。
+- PB14（USART1_TX）与 PB15（USART1_RX）建立板内物理回环，USART1 保持
+  921600/8N1；RX DMA1 Stream0 circular 的 1024 字节 ring 位于
+  `0x30000000`，TX DMA1 Stream1 使用 `0x30000400` 的 512 字节缓冲。
+- 按 TX 字节量和 921600/8N1 线速折算约 86 s 的累计运行窗口内读取统计：TX `15438` 帧、`789C00` 字节，发送失败
+  `0`；RX `15391` 帧、`783E00` 字节；CRC、格式、错头重同步、序号错误、
+  payload 错误、ring dropped、UART 错误、恢复次数和恢复失败均为 `0`；ring
+  峰值积压 `512` 字节。
+- TX/RX 帧数差值来自每 2 s 文本报告窗口主动停止发帧并清理回环输入，随后
+  重新建立接收序号基准，不应解读为物理链路丢帧。
+- J-Link 读取 USART1 `CR1=0x1D`、`CR3=0xC1`，DMA Stream1 保持内存到外设
+  配置；`CFSR/HFSR` 为 0，未观察到 HardFault/BusFault。该结果证明 DMA
+  ring、双 span 解析、CRC 和回环链路在当前板上可持续运行；长时间 EMI、
+  CH343 外部回显和正式通信并行场景仍需另测。
+
+### CH343 921600 回显结果（2026-08-01）
+
+- CH343 枚举为 `COM29`；串口助手不能作为回显器，只会把二进制压力帧显示为
+  乱码。测试使用 Python 原始字节回显，端口打开、读取和写入均无软件异常。
+- 修复版 300 s 窗口内，PC 端回显 `25,419,776` 字节，平均约 `84.7 kB/s`；
+  固件 TX 累计 `53809` 帧（`27,550,208` 字节），RX 解析 `44521` 帧。
+- 固件统计：`uart_error_events=0`、`recovery_count=0`、`recovery_failures=0`、
+  `dropped_bytes=0`；但是 `crc_errors=4532`、`resync_bytes=2395598`、
+  `sequence_errors=2306`、`payload_errors=179`，ring 峰值 `1023`。
+- 这些错误与 PC 回显吞吐不足相符：CH343/USB 接收缓冲或 Python 回显队列
+  无法持续跟上 921600 线速，主机侧丢字节后 MCU 解析器正确拒绝并重同步；
+  MCU 自身没有 DMA ring overrun 或 UART 错误。要做无损 CH343 回环，应使用
+  原生高吞吐回显程序，或把压力测试波特率/发送速率降到主机能稳定跟上的范围；
+  串口助手显示乱码不应作为链路质量判断依据。
 
 ## 通信参数服务收敛（2026-07-31）
 

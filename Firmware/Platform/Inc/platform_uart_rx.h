@@ -38,7 +38,7 @@ bool PlatformUartRx_Consume(size_t length);
 bool PlatformUartRx_TrimOverrun(size_t *dropped_bytes);
 /** @brief 原子取出并清零 USART1 错误事件计数。 */
 uint32_t PlatformUartRx_TakeErrors(void);
-/** @brief 判断 USART1 错误是否需要执行接收恢复。 */
+/** @brief 判断 USART1 UART/DMA 错误是否需要执行接收恢复。 */
 bool PlatformUartRx_ErrorRequiresRecovery(uint32_t errors);
 
 #ifdef __cplusplus

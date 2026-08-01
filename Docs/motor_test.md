@@ -1,50 +1,79 @@
 # 电机实机点动测试
 
-该目录提供两个完全独立的固件目标：原理图 RZ7889 和外接
-L298N 模块。两者都只验证两路 PWM、方向和电机接线，不读取
-编码器，也不启动 IMU、ToF 或上位机通信。L298N 驱动和板级
-适配仅由 `JINGFANG_l298n_motor_test` 链接，正式 `JINGFANG_robot`
-仍使用 RZ7889，不包含 L298N 代码。
+该目录提供两个完全独立的固件目标：原理图 RZ7889 和外接 TB6612 模块。
+两者都验证两路 PWM、方向、电机接线以及两路 AB 编码器计数/转速；不启动
+IMU、ToF 或上位机协议业务。编码器诊断文本通过 USART1 输出。TB6612 驱动
+和板级适配仅由 `JINGFANG_tb6612_motor_test`
+链接，正式 `JINGFANG_robot` 不包含测试代码。
 
 ## 使用前安全条件
 
 1. 拆下轮子负载，或把底盘可靠抬高，使两个驱动轮完全离地。
 2. 准备可以立即断开电机电源的开关，并确认急停链路有效。
 3. 当前联调配置为 `MOTOR_TEST_DUTY = 5000`（50%）；烧录前必须架空车轮，
-   并准备随时切断 L298N 电机电源。
-4. 确认 CubeMX/原理图中的 PWM 绑定：左轮使用 TIM3 CH2/CH1，
-   右轮使用 TIM2 CH4/CH3。
-5. L298N 高边管压降和发热均较大；先限流、架空车轮并确认模块
-   额定电压/电流，不能将电机电源接入 STM32 供电脚。
+   并准备随时切断 TB6612 电机电源。
+4. TB6612 的 `STBY` 默认外部接 5 V。必须与 STM32 共地，并确认模块的逻辑
+   输入高电平阈值能够识别 STM32 的 3.3 V；若模块 VCC=5 V 且 VIH 不兼容，
+   需要电平转换，不能直接强行连接。
+5. 电机电源接 TB6612 的 VM，不能接入 STM32 3.3 V/5 V 供电脚；逻辑电源按
+   模块手册连接，并在首次测试时限制电流。
 
-## L298N 接线
+## TB6612 接线
 
-L298N 目标复用现有四路 20 kHz PWM，不额外占用正式固件引脚：
+测试固件使用两个已有定时器 PWM 输出作为 PWMA/PWMB，并把四个方向输入
+配置为独立 GPIO。STBY 不占用 MCU 引脚，外部固定为高电平。
 
-| L298N | STM32H723 | 用途 |
+| TB6612 | STM32H723 | 用途 |
 | --- | --- | --- |
-| `IN1` | `PA7 / TIM3_CH2` | 左轮正向 PWM |
-| `IN2` | `PA6 / TIM3_CH1` | 左轮反向 PWM |
-| `IN3` | `PA3 / TIM2_CH4` | 右轮正向 PWM |
-| `IN4` | `PA2 / TIM2_CH3` | 右轮反向 PWM |
-| `ENA` | 保留跳帽 | 左桥始终使能，不连接 STM32 |
-| `ENB` | 保留跳帽 | 右桥始终使能，不连接 STM32 |
+| `PWMA` | `PA7 / TIM3_CH2` | 左轮速度 PWM |
+| `AIN1` | `PA6` | 左轮方向输入 1 |
+| `AIN2` | `PA0` | 左轮方向输入 2 |
+| `PWMB` | `PA3 / TIM2_CH4` | 右轮速度 PWM |
+| `BIN1` | `PA2` | 右轮方向输入 1 |
+| `BIN2` | `PA1` | 右轮方向输入 2 |
+| `STBY` | 外部 `5 V` | 默认使能，不连接 MCU |
 | `GND` | 板上 `GND` | 逻辑与电机电源共地 |
-| `OUT1/OUT2` | 左电机 | 左轮输出 |
-| `OUT3/OUT4` | 右电机 | 右轮输出 |
+| `AO1/AO2` | 左电机 | 左轮输出 |
+| `BO1/BO2` | 右电机 | 右轮输出 |
 
-- **保留 `ENA`/`ENB` 跳帽，不要把这两个端子再接到 STM32**。速度 PWM
-  直接施加在 `IN1..IN4`，只需要四根控制线和一根共地线。
-- PC0/PC1 不再被测试固件占用，两路 VL53L0X XSHUT 不与 L298N 冲突；
-  但电机测试固件本身不会启动 ToF 服务。
-- `5V_EN` 是模块逻辑供电选择，不是电机使能。必须按具体模块手册
-  选择板载稳压或外部 5 V，禁止板载 5 V 输出与外部 5 V 对接。
-- STM32 只连逻辑输入和共地；电机电源接 L298N `Vs/+12V`，不接 MCU。
-- EN 被跳帽固定为高，软件不能实现真正的 coast。所有 coast/安全停止
-  请求都会把该电机的两个方向输入同时拉低，表现为快速停止；brake 请求
-  则把两输入同时拉高。正反转任何时刻只允许其中一路输出 PWM。
-- 调速 PWM 施加在方向输入，因此 PWM 低电平期间是快衰减/制动，不是
-  coast。这是为复用已有四路 PWM 的实机测试方案，不作为正式产品驱动架构。
+注意：独立测试固件启动后会把 `PA6/PA2`（CubeMX 原先的 PWM 复用脚）和
+`PA0/PA1` 重新配置为方向 GPIO；`PC4/PC5` 必须保留给左轮 AB 编码器。
+这些改动只影响测试固件，不会修改正式固件的 CubeMX 配置。
+
+## AB 编码器接线
+
+编码器输入沿用正式工程的两路绑定，测试固件会启动 TIM7 20 kHz 采样和
+四倍频解码：
+
+| 编码器信号 | STM32H723 | 用途 |
+| --- | --- | --- |
+| 左轮 A | `PC5` | `DRV1_A` |
+| 左轮 B | `PC4` | `DRV1_B` |
+| 右轮 A | `PA5` | `DRV2_A` |
+| 右轮 B | `PA4` | `DRV2_B` |
+| 编码器 VCC | 传感器额定逻辑电源 | 不能超过 MCU 输入耐压 |
+| 编码器 GND | STM32 `GND` | 必须共地 |
+
+13 极对按四倍频计算为 52 count/rev。USART1 每 100 ms 输出一行，例如：
+
+```text
+ENC t=1234 Lcnt=52 Lrpm_milli=12000 Rcnt=51 Rrpm_milli=11800 invalid=0/0
+```
+
+其中 `Lrpm_milli/Rrpm_milli` 的单位是 1/1000 rpm，`invalid` 是两路 AB
+非法跳变累计计数。手动转轮时应观察计数方向、每圈约 52 个计数以及左右
+转速符号是否符合实际。
+
+TB6612 逻辑如下：
+
+- 正向：`IN1/IN2 = 1/0`，PWM 占空比为正值绝对值；
+- 反向：`IN1/IN2 = 0/1`，PWM 占空比为正值绝对值；
+- 滑行：PWM=0，方向输入清零；
+- 刹车：PWM=100%，方向输入=1/1。
+
+换向时软件先清零 PWM，再改变方向 GPIO，最后恢复 PWM，避免换向瞬间产生
+重叠驱动。`STBY` 若没有稳定高电平，两个通道都会保持高阻，软件输出不会
+表现为电机转动。
 
 ## 单独编译
 
@@ -53,10 +82,12 @@ L298N 目标复用现有四路 20 kHz PWM，不额外占用正式固件引脚：
 ```powershell
 cmake -S . -B build-motor-test -G Ninja -DBUILD_MOTOR_TEST_FIRMWARE=ON
 cmake --build build-motor-test `
-  --target JINGFANG_motor_test JINGFANG_l298n_motor_test -j 8
+  --target JINGFANG_motor_test JINGFANG_tb6612_motor_test -j 8
 ```
 
-该目标需要 `arm-none-eabi-gcc` 工具链在 `PATH` 中；如果使用工程附带的工具链，先将其 `bin` 目录加入当前 PowerShell 会话的 `PATH`，再执行上面的命令。构建目录与正式固件相互独立，关闭 `BUILD_MOTOR_TEST_FIRMWARE`（默认值）时不会生成该目标。
+该目标需要 `arm-none-eabi-gcc` 工具链在 `PATH` 中；如果使用工程附带的工具链，
+先将其 `bin` 目录加入当前 PowerShell 会话的 `PATH`。构建目录与正式固件相互
+独立，关闭 `BUILD_MOTOR_TEST_FIRMWARE`（默认值）时不会生成这些目标。
 
 测试参数位于 `Tests/MotorTest/Inc/motor_test_config.h`：
 
@@ -71,30 +102,38 @@ cmake --build build-motor-test `
 ```text
 build-motor-test/Tests/MotorTest/JINGFANG_motor_test.elf
 build-motor-test/Tests/MotorTest/JINGFANG_motor_test.hex
-build-motor-test/Tests/MotorTest/JINGFANG_l298n_motor_test.elf
-build-motor-test/Tests/MotorTest/JINGFANG_l298n_motor_test.hex
+build-motor-test/Tests/MotorTest/JINGFANG_tb6612_motor_test.elf
+build-motor-test/Tests/MotorTest/JINGFANG_tb6612_motor_test.hex
 ```
 
-HEX 会在对应 ELF 链接完成后由 `arm-none-eabi-objcopy` 自动生成，
-不需要再执行单独的格式转换命令。
+HEX 会在对应 ELF 链接完成后由 `arm-none-eabi-objcopy` 自动生成。
 
-下载对应驱动的 ELF 后，测试固件只初始化平台、RobotState 和
-MotorOutput，然后按以下顺序点动；正式 `JINGFANG_robot` 不会链接
-测试代码：
+下载 TB6612 固件后，测试顺序为：
 
 ```text
-双输入低 -> 左正 -> 双输入低 -> 左反 -> 双输入低
-         -> 右正 -> 双输入低 -> 右反 -> 双输入低
+滑行 -> 前进 -> 滑行 -> 后退 -> 滑行
+     -> 左转 -> 滑行 -> 右转 -> 滑行
 ```
 
-每个方向段默认 1 s，启动前及各方向之间默认双输入低 2.5 s；每 10 ms 刷新一次安全命令。任一 PWM 写入、RTOS 延时或状态闸门失败都会立即清零四个方向输入，并锁存硬件故障。完整测试约 14 s，结束后保持停止。
+每个动作段默认 1 s，启动前及各动作之间默认停止 2.5 s；每 10 ms 刷新一次
+安全命令和编码器测速。任一 PWM 写入、RTOS 延时或状态闸门失败都会立即清零
+PWM 和方向输入，并锁存硬件故障。完整测试约 14 s，结束后保持停止。
 
 ## 观察结果
 
 - 正方向与预期相反：只修改 `MOTOR_TEST_LEFT_DIRECTION_INVERTED` 或
   `MOTOR_TEST_RIGHT_DIRECTION_INVERTED`，不必交换定时器通道。
-- 某一路不转：先检查对应定时器通道、驱动供电、ENA/ENB 或
-  STBY 和电机电源。当前 50% 配置下仍不转时不要继续提高占空比，
-  应先用示波器确认 PWM，并检查 L298N 压降、供电限流和电机接线。
-- 两个方向同时有动作或换向异常：立即断电，检查 IN1/IN2 或
-  IN3/IN4 是否互斥，以及 PWM 通道是否与接线表一致。
+- 某一路不转：先检查 `STBY=5 V`、逻辑/电机共地、VM 电源、电流限流和对应
+  PWM 波形，再检查 AIN/BIN 接线。不要直接提高占空比掩盖供电或阈值问题。
+- 方向异常或换向有冲击：立即断电，检查每路 AIN/BIN 是否接到同一电机通道，
+  并确认 PWM 没有误接到方向脚。
+- 若 STM32 3.3 V 不能满足 TB6612 的 VIH，需要增加电平转换；STBY 接 5 V
+  不等于所有 MCU 逻辑输入都自动兼容 3.3 V。
+
+## 验证清单
+
+| 项目 | 状态 | 说明 |
+| --- | --- | --- |
+| TB6612 纯 C 状态转换主机测试 | 完成 | 覆盖正反转、方向反相、滑行、刹车和越界拒绝 |
+| TB6612 独立实机测试固件 | 已编译待实板 | PWMA/PWMB=PA7/PA3，AIN/BIN=PA6/PA0/PA2/PA1；AB=PC5/PC4/PA5/PA4；STBY 外部 5 V |
+| 正式 RZ7889 固件 | 不受影响 | 测试目标不链接 TB6612 文件 |

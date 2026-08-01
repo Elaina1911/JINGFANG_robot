@@ -24,12 +24,16 @@
 #include "obstacle.h"
 #include "platform.h"
 #include "robot_state.h"
+#if defined(HARDWARE_TEST_CASE) && (HARDWARE_TEST_CASE == 5)
+#include "uart_stress_test.h"
+#endif
 #include "usart.h"
 
 #define HARDWARE_TEST_CASE_ENCODER 1
 #define HARDWARE_TEST_CASE_MT6701  2
 #define HARDWARE_TEST_CASE_IMU     3
 #define HARDWARE_TEST_CASE_TOF     4
+#define HARDWARE_TEST_CASE_UART_STRESS 5
 
 #ifndef HARDWARE_TEST_CASE
 #error "HARDWARE_TEST_CASE must be supplied by the target CMake definition"
@@ -344,8 +348,10 @@ void App_Run(void *argument)
     Platform_Panic();
   }
 
+#if HARDWARE_TEST_CASE != HARDWARE_TEST_CASE_UART_STRESS
   HardwareTest_Log("\r\n[JINGFANG hardware test] case=%d\r\n",
                    HARDWARE_TEST_CASE);
+#endif
 
 #if HARDWARE_TEST_CASE == HARDWARE_TEST_CASE_ENCODER
   HardwareTest_RunEncoder();
@@ -355,6 +361,8 @@ void App_Run(void *argument)
   HardwareTest_RunImu();
 #elif HARDWARE_TEST_CASE == HARDWARE_TEST_CASE_TOF
   HardwareTest_RunTof();
+#elif HARDWARE_TEST_CASE == HARDWARE_TEST_CASE_UART_STRESS
+  HardwareTest_RunUartStress();
 #else
 #error "Unsupported HARDWARE_TEST_CASE"
 #endif

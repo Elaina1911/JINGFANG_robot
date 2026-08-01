@@ -73,3 +73,10 @@ add_hardware_test_target(JINGFANG_tof_hw_test 4
     ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/ToF/VL53L1X/core/VL53L1X_calibration.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/ToF/VL53L1X/platform/vl53l1_platform.c
 )
+
+add_hardware_test_target(JINGFANG_uart_stress_hw_test 5
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Src/dma_ring_cursor.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Src/platform_uart_dma_rx.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Src/platform_uart_rx.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Src/uart_stress_test.c
+)

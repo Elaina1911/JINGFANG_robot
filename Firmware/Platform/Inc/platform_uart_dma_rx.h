@@ -120,7 +120,10 @@ bool PlatformUartDmaRx_TrimOverrun(PlatformUartDmaRx *instance,
 /** @brief 原子取出并清空 ISR 累计的 HAL UART 错误位。 */
 uint32_t PlatformUartDmaRx_TakeErrors(PlatformUartDmaRx *instance);
 
-/** @brief 判断错误位是否要求中止并重启 UART DMA 接收。 */
+/**
+ * @brief 判断 UART 错误位是否要求中止并重启 DMA 接收。
+ * @note DMAR 模式下 PE/NE/FE/ORE/RTO/DMA 都可能使 HAL 终止当前 RX。
+ */
 bool PlatformUartDmaRx_ErrorRequiresRecovery(uint32_t errors);
 
 #ifdef __cplusplus

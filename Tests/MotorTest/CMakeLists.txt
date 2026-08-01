@@ -11,17 +11,20 @@ find_program(MOTOR_TEST_OBJCOPY
     REQUIRED
 )
 
-# 为独立电机实机目标加入共享的测试序列、安全闸门和 CubeMX 资源。
-# 驱动型号源文件由各目标单独追加，不链接正式 App/Services。
+# 为独立电机实机目标加入共享的测试序列、安全闸门、AB 编码器服务和 CubeMX 资源。
+# 驱动型号源文件由各目标单独追加；不链接正式 App、通信和底盘控制任务。
 function(configure_motor_hardware_test target_name)
     target_sources(${target_name} PRIVATE
         Src/app.c
         Src/motor_test.c
-        Src/encoder_stub.c
         ../../Firmware/Platform/Src/platform.c
         ../../Firmware/Platform/Src/platform_crc.c
         ../../Firmware/Platform/Src/platform_i2c.c
         ../../Firmware/Control/Src/motor_output.c
+        ../../Firmware/Control/Src/wheel_speed_estimator.c
+        ../../Firmware/Devices/Encoder/Src/quadrature_decoder.c
+        ../../Firmware/Devices/Encoder/Src/encoder_board.c
+        ../../Firmware/Services/Src/encoder.c
         ../../Firmware/Services/Src/robot_state.c
     )
 
@@ -56,10 +59,10 @@ target_sources(JINGFANG_motor_test PRIVATE
     ../../Firmware/Devices/Motor/Src/motor_board.c
 )
 
-# L298N 仅存在于独立测试目标，不进入正式 JINGFANG_robot。
-add_executable(JINGFANG_l298n_motor_test)
-configure_motor_hardware_test(JINGFANG_l298n_motor_test)
-target_sources(JINGFANG_l298n_motor_test PRIVATE
-    Src/l298n.c
-    Src/l298n_motor_board.c
+# TB6612 仅存在于独立测试目标，不进入正式 JINGFANG_robot。
+add_executable(JINGFANG_tb6612_motor_test)
+configure_motor_hardware_test(JINGFANG_tb6612_motor_test)
+target_sources(JINGFANG_tb6612_motor_test PRIVATE
+    Src/tb6612.c
+    Src/tb6612_motor_board.c
 )
