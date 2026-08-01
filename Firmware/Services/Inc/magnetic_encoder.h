@@ -36,7 +36,7 @@ typedef struct
   Mt6701Snapshot wheel[MT6701_BOARD_WHEEL_COUNT];
 } MagneticEncoderSnapshot;
 
-/** @brief 启动 SPI4 左轮和 SPI1 右轮 MT6701 服务。 */
+/** @brief 启动 SPI1 左轮和 SPI2 右轮 MT6701 服务。 */
 bool MagneticEncoder_Start(const MagneticEncoderConfig *config);
 /** @brief 更新两路 MT6701 解圈/测速快照。 */
 void MagneticEncoder_Update(uint32_t now_ms);

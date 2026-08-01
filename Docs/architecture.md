@@ -212,8 +212,8 @@ The current schematic exposes two SPI connectors for two MT6701 SSI sensors:
 
 | Wheel | Bus | SCK | DO/MISO | CSN | MOSI |
 | --- | --- | --- | --- | --- | --- |
-| Left | SPI4 | PE2 | PE5 | PF5 | PE6 |
-| Right | SPI1 | PB3 | PG9 | PE4 | PD7 |
+| Left | SPI1 | PA5 | PB4 | PA4 | NC |
+| Right | SPI2 | PA12 | PB14 | PA11 | NC |
 
 MT6701 SSI uses `CSN`, `CLK` and `DO`; MOSI is configured only because the STM32
 HAL full-duplex read sends dummy bytes to generate the clock. Both buses use
@@ -307,9 +307,9 @@ recovery. The current mapping is:
 
 | Direction/model | Bus | Runtime address | XSHUT |
 | --- | --- | --- | --- |
-| Front VL53L1X | I2C2 PF1/PF0 | `0x29` | PC2 |
-| Left VL53L0X | I2C1 PB6/PB7 | `0x30` | PC0 |
-| Right VL53L0X | I2C1 PB6/PB7 | `0x31` | PC1 |
+| Front VL53L1X | I2C4 PF14/PF15 | `0x29` | PD10 |
+| Left VL53L0X | I2C2 PF1/PF0 | `0x29` | PG4 |
+| Right VL53L0X | I2C1 PB6/PB7 | `0x29` | PG2 |
 
 All XSHUT outputs are open-drain, power up low and require an external pull-up
 to the sensor I/O voltage. The two VL53L0X devices are started sequentially from

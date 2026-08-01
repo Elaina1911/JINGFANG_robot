@@ -1,5 +1,16 @@
 cmake_minimum_required(VERSION 3.22)
 
+# 直接从当前 Arm GCC 工具链定位 objcopy，保证独立测试目标链接后同时产出
+# 可供 STM32CubeProgrammer/J-Link 使用的 Intel HEX，不依赖桌面 PATH 配置。
+get_filename_component(HARDWARE_TEST_TOOLCHAIN_BIN_DIR
+    "${CMAKE_C_COMPILER}" DIRECTORY)
+find_program(HARDWARE_TEST_OBJCOPY
+    NAMES arm-none-eabi-objcopy arm-none-eabi-objcopy.exe
+    HINTS "${HARDWARE_TEST_TOOLCHAIN_BIN_DIR}"
+    NO_DEFAULT_PATH
+    REQUIRED
+)
+
 set(HARDWARE_TEST_COMMON_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Src/app.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Src/platform.c
@@ -36,6 +47,16 @@ function(add_hardware_test_target target_name case_id)
   target_compile_definitions(${target_name} PRIVATE
       HARDWARE_TEST_CASE=${case_id})
   target_link_libraries(${target_name} PRIVATE stm32cubemx)
+
+  # ELF 保留用于调试；HEX 便于现场直接下载，二者由同一次链接生成。
+  add_custom_command(TARGET ${target_name} POST_BUILD
+      COMMAND ${HARDWARE_TEST_OBJCOPY}
+              -O ihex
+              $<TARGET_FILE:${target_name}>
+              $<TARGET_FILE_DIR:${target_name}>/$<TARGET_FILE_BASE_NAME:${target_name}>.hex
+      COMMENT "Generating ${target_name}.hex"
+      VERBATIM
+  )
 endfunction()
 
 add_hardware_test_target(JINGFANG_encoder_hw_test 1
@@ -79,4 +100,11 @@ add_hardware_test_target(JINGFANG_uart_stress_hw_test 5
     ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Src/platform_uart_dma_rx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Src/platform_uart_rx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Src/uart_stress_test.c
+)
+
+add_hardware_test_target(JINGFANG_uart_text_hw_test 6
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Src/dma_ring_cursor.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Src/platform_uart_dma_rx.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Src/platform_uart_rx.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Src/uart_text_test.c
 )

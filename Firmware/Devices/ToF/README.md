@@ -44,16 +44,14 @@ failures instead of treating every failure as an obstacle.
 
 ## Hardware topology
 
-- I2C1 (PB6/PB7), 400 kHz: left VL53L0X at `0x30`, XSHUT PC0; right
-  VL53L0X at `0x31`, XSHUT PC1.
-- I2C2 (PF1/PF0), 400 kHz: front VL53L1X at `0x29`, XSHUT PC2.
+- I2C4 (PF14/PF15), 400 kHz: front VL53L1X at `0x29`, XSHUT PD10.
+- I2C2 (PF1/PF0), 400 kHz: left VL53L0X at `0x29`, XSHUT PG4.
+- I2C1 (PB6/PB7), 400 kHz: right VL53L0X at `0x29`, XSHUT PG2.
 - XSHUT is configured open-drain, no internal pull-up and initial output low.
   Each line requires an external pull-up to the sensor I/O voltage.
 
-Both VL53L0X devices power up at 7-bit address `0x29`. `tof_board` holds both in
-shutdown and starts them one at a time before assigning `0x30` and `0x31`. The
-VL53L0X ST address API is a direct register write and does not require
-`VL53L0X_DataInit()` first. The isolated VL53L1X remains at `0x29`.
+Each sensor is on an independent I2C bus, so all three remain at the default
+7-bit address `0x29`; no runtime address assignment is required.
 
 ## Runtime policy
 

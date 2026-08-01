@@ -13,8 +13,8 @@
 - RTOS：FreeRTOS，使用 CMSIS-RTOS2 接口。
 - HAL 时基：TIM6；SysTick 留给 FreeRTOS。
 - 主机通信：USART1，921600、8N1、无硬件流控，DMA RX/TX。
-- 串口 IMU：USART2（PD5/PD6），目标 921600、回退 115200，250 Hz 主动上报，
-  `RETURNSET=0x1F`，DMA circular + idle/HT/TC + ring cursor 零拷贝解析。
+- 串口 IMU：USART2（PD5/PD6），固定 921600，250 Hz 主动上报，`RETURNSET=0x1F`，
+  DMA circular + idle/HT/TC + ring cursor 零拷贝解析。
 - 测距总线：两个 VL53L0X 共用 I2C1（PB6/PB7），一个 VL53L1X 独占 I2C2
   （PF1/PF0），两路均配置为 400 kHz Fast-mode。
 - ToF 拓扑：前向 L1X 为 I2C2 `0x29`/PC2；左 L0X 为 I2C1 `0x30`/PC0；
@@ -204,7 +204,7 @@
 | AB 霍尔实板脉冲、方向和 PPR 验证 | 未开始 | 需要架空轮子/手转一圈，核对 52 count/rev 与左右符号 |
 | WheelSpeedController / IncrementalPid 主机测试 | 完成 | 增量式 PID、磁编码源兼容、stale / missing feedback |
 | MT6701 SSI core 主机测试 | 完成 | CRC6、帧解析、CRC 错误、跨零解圈、方向反转、状态异常和传输失败 |
-| 传感器/串口实机测试固件编译 | 完成 | `JINGFANG_encoder_hw_test`、`JINGFANG_mt6701_hw_test`、`JINGFANG_imu_hw_test`、`JINGFANG_tof_hw_test`、`JINGFANG_uart_stress_hw_test`；烧录和接线步骤见 `Docs/hardware_test.md` |
+| 传感器/串口实机测试固件编译 | 完成 | `JINGFANG_encoder_hw_test`、`JINGFANG_mt6701_hw_test`、`JINGFANG_imu_hw_test`、`JINGFANG_tof_hw_test`、`JINGFANG_uart_stress_hw_test`、`JINGFANG_uart_text_hw_test`；烧录和接线步骤见 `Docs/hardware_test.md` |
 | 传感器实板接线、波形、测距和串口稳定性 | 部分完成 | 已用 J-Link 在无外设条件下完成 MCU 初始化、寄存器、任务调度和故障路径检查；真实传感器波形/数据仍待连接 |
 
 ## 遗留风险
@@ -293,6 +293,17 @@
   原生高吞吐回显程序，或把压力测试波特率/发送速率降到主机能稳定跟上的范围；
   串口助手显示乱码不应作为链路质量判断依据。
 
+### USART1 ASCII 文本测试（2026-08-01）
+
+- 已烧录独立 `JINGFANG_uart_text_hw_test.hex`，目标为 `STM32H723ZG`，J-Link
+  连接电压约 3.28 V，USART1 使用 921600、8N1。
+- CH343 枚举为 `COM29`。在串口助手/pyserial 以 ASCII 模式读取约 6 s，收到
+  600 字节，内容均为正常可读文本，例如：
+  `UART_TEXT seq=29 hello=JINGFANG_ROBOT baud=921600`；统计行显示
+  `tx=35 fail=0`、`err=0`，确认 MCU TX、波特率和 CH343 接收链路正常。
+- 当前未短接 PB14/PB15，因此 `UART_TEXT_REPORT` 中 `rx=0` 是预期结果；若要
+  验证 DMA circular RX 和行解析，再用跳线短接 PB14(TX) 与 PB15(RX)。
+
 ## 通信参数服务收敛（2026-07-31）
 
 - 已确认当前参数服务只实现四个运行时可写项：`0x0050..0x0053`。
@@ -304,6 +315,14 @@
   `communication_parameters.c`、`communication_telemetry.c` 和保留公共入口的
   `communication.c`；任务、邮箱和协议帧语义保持不变。
 
+## 新原理图资源重映射（2026-08-02）
+
+- 以 `SCH_Schematic2_2026-08-01.pdf` 为当前资源基线：上位机 USART3 使用 PB10/PB11，IMU USART2 使用 PD5/PD6，UART8 使用 PE1/PE0。
+- 两路 MT6701 改为三线 SPI：左轮 SPI1（SCK PA5、MISO PB4、CS PA4），右轮 SPI2（SCK PA12、MISO PB14、CS PA11）；MOSI 不接出，已移除 SPI4 旧绑定并启用 HAL SPI。
+- ToF 当前三路逻辑绑定为：前方 VL53L1X 使用 I2C4/PF14-PF15/PD10，左侧 VL53L0X 使用 I2C2/PF1-PF0/PG4，右侧 VL53L0X 使用 I2C1/PB6-PB7/PG2。三路独占总线，保持默认地址 `0x29`；I2C3/I2C5 与 TOF4/TOF5 作为扩展资源保留。
+- ADC1 改为 PB0、PF11、PF12 三路单端扫描，ADC2 使用 PF13；TIM2/TIM3 PWM、DMA1 USART1/2/3 以及 USART1 PA9/PA10 均已同步到 `.ioc` 和生成层。
+- 原理图中“3 路 AB 相脉冲输入”按硬件确认视为遗留文字，PC4-PC7 仅保留兼容输入定义，不作为当前实际传感器资源；雷达和 CH340 不纳入主控连接。
+
 ## 下一步
 
 1. 按 [Docs/motor_test.md](motor_test.md) 构建并下载独立 `JINGFANG_motor_test`，架空两轮执行四方向点动，确认 PA2/PA3/PA6/PA7 上电均为低、PWM 为 20 kHz、
@@ -312,8 +331,8 @@
    正方向；只通过 `APP_MOTOR_*_DIRECTION_INVERTED` 修正逻辑方向。
 3. 测量起转死区、空载电流、堵转趋势和刹车冲击，再决定零速使用滑行还是刹车；
    未完成这些测试前保持 `APP_MOTION_OUTPUT_ENABLED=0`，不得打开正式固件 ACTIVE。
-4. 实板确认 XSHUT 外部上拉、电压兼容和 I2C Fast-mode 波形。
-5. 依次验证 I2C1 `0x30/0x31`、I2C2 `0x29`，记录型号 ID、初始化时间、
+4. 实板确认 TOF1/2/3 XSHUT 外部上拉、电压兼容和 I2C1/2/4 Fast-mode 波形。
+5. 依次验证 I2C1/I2C2/I2C4 上三颗设备的默认地址 `0x29`、型号 ID、初始化时间、
    连续测距频率和 range status。
 6. 验证近距离遮挡、无目标、黑色表面、斜面和强光，依据实测调整阈值和
    150 ms 超时，不凭桌面数据定最终参数。

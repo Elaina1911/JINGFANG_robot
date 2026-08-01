@@ -1,10 +1,10 @@
 /**
  * @file tof_board.c
- * @brief 三路 ToF 板级编排：I2C2 上 1 路 VL53L1X，I2C1 上 2 路 VL53L0X。
+ * @brief 三路 ToF 板级编排：三路分别使用独立 I2C 总线。
  *
- * 通过 XSHUT 逐路上电，利用 VL53L0X 默认地址为左右传感器分配 0x30/0x31；
- * L1X 独占 I2C2 的默认地址。底层型号驱动负责 ST API 调用，本文件只管理
- * 引脚、总线、地址和初始化状态，不把三路设备误当作单一传感器。
+ * 新板将每颗传感器放在独立 I2C 总线上，因此三颗器件都保留默认 7 位地址
+ * 0x29，不再执行同总线地址重分配。底层型号驱动负责 ST API 调用，本文件只
+ * 管理引脚、总线、地址和初始化状态，不把三路设备误当作单一传感器。
  */
 #include "tof_board.h"
 
@@ -16,8 +16,6 @@
 #include "main.h"
 #include "platform.h"
 
-#define TOF_BOARD_L0_LEFT_ADDRESS_7BIT  0x30U
-#define TOF_BOARD_L0_RIGHT_ADDRESS_7BIT 0x31U
 #define TOF_BOARD_BOOT_DELAY_MS            5U
 #define TOF_BOARD_RESET_DELAY_MS           2U
 #define TOF_BOARD_L0_TIMING_BUDGET_US  33000U
@@ -50,18 +48,18 @@ static void TofBoard_SetEnabled(TofBoardSensor sensor, bool enabled)
   switch (sensor)
   {
     case TOF_BOARD_SENSOR_FRONT:
-      port = TOF_L1_FRONT_XSHUT_GPIO_Port;
-      pin = TOF_L1_FRONT_XSHUT_Pin;
+      port = TOF1_XSHUT_GPIO_Port;
+      pin = TOF1_XSHUT_Pin;
       break;
 
     case TOF_BOARD_SENSOR_LEFT:
-      port = TOF_L0_LEFT_XSHUT_GPIO_Port;
-      pin = TOF_L0_LEFT_XSHUT_Pin;
+      port = TOF2_XSHUT_GPIO_Port;
+      pin = TOF2_XSHUT_Pin;
       break;
 
     case TOF_BOARD_SENSOR_RIGHT:
-      port = TOF_L0_RIGHT_XSHUT_GPIO_Port;
-      pin = TOF_L0_RIGHT_XSHUT_Pin;
+      port = TOF3_XSHUT_GPIO_Port;
+      pin = TOF3_XSHUT_Pin;
       break;
 
     default:
@@ -119,8 +117,8 @@ void TofBoard_ShutdownSensor(TofBoard *board, TofBoardSensor sensor)
 /**
  * @brief 按 XSHUT -> 上电等待 -> 默认地址 -> 新地址顺序启动一路传感器。
  *
- * LEFT/RIGHT 共用 I2C1，因此每次改地址前必须保证另一颗 L0 仍处于 XSHUT 关闭；
- * FRONT 使用 I2C2 上的 L1X 长距离模式。任一步 HAL/ST API 失败都会立即关闭该路，
+ * FRONT 使用 I2C4 上的 L1X，LEFT/RIGHT 分别使用 I2C2/I2C1 上的 L0X。任一步
+ * HAL/ST API 失败都会立即关闭该路，
  * 不留下“initialized=true 但设备不可读”的假在线状态。
  */
 TofStatus TofBoard_StartSensor(TofBoard *board, TofBoardSensor sensor)
@@ -149,7 +147,7 @@ TofStatus TofBoard_StartSensor(TofBoard *board, TofBoardSensor sensor)
   {
     case TOF_BOARD_SENSOR_FRONT:
       status = TofVl53l1x_Init(&board->front,
-                               &hi2c2,
+                               &hi2c4,
                                TOF_VL53L1X_DEFAULT_ADDRESS_7BIT,
                                TOF_VL53L1X_DISTANCE_LONG,
                                TOF_BOARD_L1_TIMING_BUDGET_MS,
@@ -157,31 +155,17 @@ TofStatus TofBoard_StartSensor(TofBoard *board, TofBoardSensor sensor)
       break;
 
     case TOF_BOARD_SENSOR_LEFT:
-      status = TofVl53l0x_AssignAddress(
-        &hi2c1,
-        TOF_VL53L0X_DEFAULT_ADDRESS_7BIT,
-        TOF_BOARD_L0_LEFT_ADDRESS_7BIT);
-      if (status == TOF_STATUS_OK)
-      {
-        status = TofVl53l0x_Init(&board->left,
-                                 &hi2c1,
-                                 TOF_BOARD_L0_LEFT_ADDRESS_7BIT,
-                                 TOF_BOARD_L0_TIMING_BUDGET_US);
-      }
+      status = TofVl53l0x_Init(&board->left,
+                               &hi2c2,
+                               TOF_VL53L0X_DEFAULT_ADDRESS_7BIT,
+                               TOF_BOARD_L0_TIMING_BUDGET_US);
       break;
 
     case TOF_BOARD_SENSOR_RIGHT:
-      status = TofVl53l0x_AssignAddress(
-        &hi2c1,
-        TOF_VL53L0X_DEFAULT_ADDRESS_7BIT,
-        TOF_BOARD_L0_RIGHT_ADDRESS_7BIT);
-      if (status == TOF_STATUS_OK)
-      {
-        status = TofVl53l0x_Init(&board->right,
-                                 &hi2c1,
-                                 TOF_BOARD_L0_RIGHT_ADDRESS_7BIT,
-                                 TOF_BOARD_L0_TIMING_BUDGET_US);
-      }
+      status = TofVl53l0x_Init(&board->right,
+                               &hi2c1,
+                               TOF_VL53L0X_DEFAULT_ADDRESS_7BIT,
+                               TOF_BOARD_L0_TIMING_BUDGET_US);
       break;
 
     default:

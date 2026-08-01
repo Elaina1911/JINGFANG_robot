@@ -369,7 +369,7 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 /**
  * @brief 启动 USART1 压力测试并持续输出统计。
  *
- * 要求 PB14/PB15 做物理回环，或由外部串口工具原样回显测试帧。若只接入
+ * 要求 PA9/PA10 做物理回环，或由外部串口工具原样回显测试帧。若只接入
  * TX/RX 但没有回显路径，发送统计仍会增长，而接收帧统计应保持为零，这是
  * 接线状态的可诊断结果，并不应被固件伪装成成功。
  */
@@ -387,7 +387,7 @@ void HardwareTest_RunUartStress(void)
   }
 
   UartStress_DrainRx();
-  UartStress_Log("[OK] USART1 PB14(TX)/PB15(RX) stress 921600 8N1, "
+  UartStress_Log("[OK] USART1 PA9(TX)/PA10(RX) stress 921600 8N1, "
                  "512B DMA frame; use loopback or PC echo\r\n");
   (void)osDelay(Platform_MillisecondsToKernelTicks(10U));
   UartStress_DrainRx();

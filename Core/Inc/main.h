@@ -57,36 +57,42 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define TOF_L0_LEFT_XSHUT_Pin GPIO_PIN_0
-#define TOF_L0_LEFT_XSHUT_GPIO_Port GPIOC
-#define TOF_L0_RIGHT_XSHUT_Pin GPIO_PIN_1
-#define TOF_L0_RIGHT_XSHUT_GPIO_Port GPIOC
-#define TOF_L1_FRONT_XSHUT_Pin GPIO_PIN_2
-#define TOF_L1_FRONT_XSHUT_GPIO_Port GPIOC
-#define MT6701_RIGHT_CSN_Pin GPIO_PIN_4
-#define MT6701_RIGHT_CSN_GPIO_Port GPIOE
-#define MT6701_LEFT_CSN_Pin GPIO_PIN_5
-#define MT6701_LEFT_CSN_GPIO_Port GPIOF
+#define LEDPWR_EN_Pin GPIO_PIN_0
+#define LEDPWR_EN_GPIO_Port GPIOC
+#define DRV3_BI_Pin GPIO_PIN_0
+#define DRV3_BI_GPIO_Port GPIOA
+#define DRV3_FI_Pin GPIO_PIN_1
+#define DRV3_FI_GPIO_Port GPIOA
 #define DRV2_BI_Pin GPIO_PIN_2
 #define DRV2_BI_GPIO_Port GPIOA
 #define DRV2_FI_Pin GPIO_PIN_3
 #define DRV2_FI_GPIO_Port GPIOA
-#define DRV2_B_Pin GPIO_PIN_4
-#define DRV2_B_GPIO_Port GPIOA
-#define DRV2_A_Pin GPIO_PIN_5
-#define DRV2_A_GPIO_Port GPIOA
-#define DRV1_B_Pin GPIO_PIN_4
-#define DRV1_B_GPIO_Port GPIOC
-#define DRV1_A_Pin GPIO_PIN_5
-#define DRV1_A_GPIO_Port GPIOC
+#define MT6701_LEFT_CSN_Pin GPIO_PIN_4
+#define MT6701_LEFT_CSN_GPIO_Port GPIOA
 #define DRV1_BI_Pin GPIO_PIN_6
 #define DRV1_BI_GPIO_Port GPIOA
 #define DRV1_FI_Pin GPIO_PIN_7
 #define DRV1_FI_GPIO_Port GPIOA
-#define IMU_UART_TX_Pin GPIO_PIN_5
-#define IMU_UART_TX_GPIO_Port GPIOD
-#define IMU_UART_RX_Pin GPIO_PIN_6
-#define IMU_UART_RX_GPIO_Port GPIOD
+#define DRV1_B_Pin GPIO_PIN_4
+#define DRV1_B_GPIO_Port GPIOC
+#define DRV1_A_Pin GPIO_PIN_5
+#define DRV1_A_GPIO_Port GPIOC
+#define TOF1_XSHUT_Pin GPIO_PIN_10
+#define TOF1_XSHUT_GPIO_Port GPIOD
+#define TOF4_XSHUT_Pin GPIO_PIN_14
+#define TOF4_XSHUT_GPIO_Port GPIOD
+#define TOF5_XSHUT_Pin GPIO_PIN_15
+#define TOF5_XSHUT_GPIO_Port GPIOD
+#define TOF3_XSHUT_Pin GPIO_PIN_2
+#define TOF3_XSHUT_GPIO_Port GPIOG
+#define TOF2_XSHUT_Pin GPIO_PIN_4
+#define TOF2_XSHUT_GPIO_Port GPIOG
+#define DRV2_B_Pin GPIO_PIN_6
+#define DRV2_B_GPIO_Port GPIOC
+#define DRV2_A_Pin GPIO_PIN_7
+#define DRV2_A_GPIO_Port GPIOC
+#define MT6701_RIGHT_CSN_Pin GPIO_PIN_11
+#define MT6701_RIGHT_CSN_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
 

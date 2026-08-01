@@ -1,6 +1,6 @@
 /**
  * @file tof_board.h
- * @brief 1 路 VL53L1X 加 2 路 VL53L0X 的 XSHUT、地址和采样编排接口。
+ * @brief 1 路 VL53L1X 加 2 路 VL53L0X 的 XSHUT、总线和采样编排接口。
  *
  * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
  */
@@ -31,16 +31,17 @@ typedef enum
 /**
  * @brief ToF 板级资源及各路初始化状态。
  *
- * 左右 VL53L0X 位于 I2C1，前方 VL53L1X 位于 I2C2；三路通过独立 XSHUT
- * 按顺序启动，避免共享默认地址冲突。
+ * 当前板级绑定为：前方 VL53L1X 使用 I2C4/TOF1，左侧 VL53L0X 使用
+ * I2C2/TOF2，右侧 VL53L0X 使用 I2C1/TOF3。三路总线独立，所以都使用
+ * 默认 7 位地址 0x29。
  */
 typedef struct
 {
-  /** 左侧 VL53L0X 实例，共享当前板级 I2C1。 */
+  /** 左侧 VL53L0X 实例，使用当前板级 I2C2。 */
   TofVl53l0x left;
-  /** 右侧 VL53L0X 实例，共享当前板级 I2C1。 */
+  /** 右侧 VL53L0X 实例，使用当前板级 I2C1。 */
   TofVl53l0x right;
-  /** 前方 VL53L1X 实例，使用当前板级 I2C2。 */
+  /** 前方 VL53L1X 实例，使用当前板级 I2C4。 */
   TofVl53l1x front;
   /** 各路是否已完成地址配置和测距启动。 */
   bool initialized[TOF_BOARD_SENSOR_COUNT];

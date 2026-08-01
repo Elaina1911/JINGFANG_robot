@@ -15,7 +15,7 @@ ISR only updates counters and edge timestamps.
 The MT6701 magnetic encoder driver follows the same split. `mt6701.c` parses
 the 24-bit SSI frame, checks CRC6, unwraps the 14-bit absolute angle and
 estimates milli-rpm without HAL dependencies. `mt6701_board.c` binds the two
-schematic SPI connectors: left on SPI4 (`PE2/PE5/PF5`) and right on SPI1
-(`PB3/PG9/PE4`). The optional service adapter can publish magnetic feedback
+schematic SPI connectors: left on SPI1 (`PA5/PB4/PA4`) and right on SPI2
+(`PA12/PB14/PA11`). The optional service adapter can publish magnetic feedback
 through the shared wheel-speed feedback contract, but AB Hall remains the
 active app path until bench validation chooses the primary source.

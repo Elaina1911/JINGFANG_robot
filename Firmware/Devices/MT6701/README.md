@@ -10,8 +10,8 @@ The temporary schematic exposes two SPI connectors. They are mapped as:
 
 | Wheel | Connector/bus | SCK | DO/MISO | CSN | MOSI |
 | --- | --- | --- | --- | --- | --- |
-| Left | SPI4 | PE2 | PE5 | PF5 | PE6 |
-| Right | SPI1 | PB3 | PG9 | PE4 | PD7 |
+| Left | SPI1 | PA5 | PB4 | PA4 | NC |
+| Right | SPI2 | PA12 | PB14 | PA11 | NC |
 
 MT6701 SSI only needs `CSN`, `CLK` and `DO`. The MOSI pins are configured
 because STM32 HAL full-duplex SPI uses dummy transmit bytes to generate clocks;
@@ -26,7 +26,7 @@ task and avoids DMA/cache complexity.
 
 - `mt6701.c`: HAL-independent SSI frame parser, CRC6 check, status parsing,
   angle unwrapping and speed estimation.
-- `mt6701_board.c`: concrete SPI1/SPI4 + CS pin binding.
+- `mt6701_board.c`: concrete SPI1/SPI2 + CS pin binding.
 - `magnetic_encoder.c`: optional service adapter that publishes the same
   `WheelSpeedFeedbackSnapshot` contract used by the wheel-speed controller.
 

@@ -57,4 +57,13 @@
 /** @brief 压力测试启动 DMA 发送时允许的 HAL 超时，单位 ms。 */
 #define HARDWARE_TEST_UART_STRESS_TX_TIMEOUT_MS 20U
 
+/** @brief ASCII 文本测试发送周期，单位 ms。 */
+#define HARDWARE_TEST_UART_TEXT_PERIOD_MS 1000U
+/** @brief ASCII 文本测试统计报告周期，单位 ms。 */
+#define HARDWARE_TEST_UART_TEXT_REPORT_PERIOD_MS 2000U
+/** @brief ASCII 文本测试阻塞发送超时，单位 ms。 */
+#define HARDWARE_TEST_UART_TEXT_TX_TIMEOUT_MS 100U
+/** @brief ASCII 文本测试单行缓冲容量，必须覆盖一整行诊断文本。 */
+#define HARDWARE_TEST_UART_TEXT_LINE_SIZE 160U
+
 #endif /* HARDWARE_TEST_CONFIG_H */

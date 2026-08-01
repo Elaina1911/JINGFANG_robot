@@ -2,7 +2,7 @@
  * @file app.c
  * @brief 传感器实机测试固件的统一诊断入口。
  *
- * 该文件通过 HARDWARE_TEST_CASE 编译为四个独立 ELF 目标。每个目标只启动
+ * 该文件通过 HARDWARE_TEST_CASE 编译为多个独立 ELF 目标。每个目标只启动
  * 对应的传感器服务，不启动正式底盘控制、电机输出或上位机协议业务；诊断
  * 文本统一从 USART1 921600 发送，便于串口助手直接观察。
  */
@@ -27,6 +27,9 @@
 #if defined(HARDWARE_TEST_CASE) && (HARDWARE_TEST_CASE == 5)
 #include "uart_stress_test.h"
 #endif
+#if defined(HARDWARE_TEST_CASE) && (HARDWARE_TEST_CASE == 6)
+#include "uart_text_test.h"
+#endif
 #include "usart.h"
 
 #define HARDWARE_TEST_CASE_ENCODER 1
@@ -34,6 +37,7 @@
 #define HARDWARE_TEST_CASE_IMU     3
 #define HARDWARE_TEST_CASE_TOF     4
 #define HARDWARE_TEST_CASE_UART_STRESS 5
+#define HARDWARE_TEST_CASE_UART_TEXT   6
 
 #ifndef HARDWARE_TEST_CASE
 #error "HARDWARE_TEST_CASE must be supplied by the target CMake definition"
@@ -363,6 +367,8 @@ void App_Run(void *argument)
   HardwareTest_RunTof();
 #elif HARDWARE_TEST_CASE == HARDWARE_TEST_CASE_UART_STRESS
   HardwareTest_RunUartStress();
+#elif HARDWARE_TEST_CASE == HARDWARE_TEST_CASE_UART_TEXT
+  HardwareTest_RunUartText();
 #else
 #error "Unsupported HARDWARE_TEST_CASE"
 #endif
