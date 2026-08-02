@@ -17,7 +17,7 @@
 #include "usart.h"
 
 #define MOTOR_TEST_MAX_DUTY             5000U
-#define MOTOR_TEST_MAX_SEGMENT_MS       3000U
+#define MOTOR_TEST_MAX_SEGMENT_MS       5000U
 #define MOTOR_TEST_MAX_SETTLE_MS        3000U
 #define MOTOR_TEST_REFRESH_PERIOD_MS      10U
 

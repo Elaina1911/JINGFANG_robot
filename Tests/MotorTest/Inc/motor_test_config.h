@@ -9,8 +9,8 @@
 
 /** @brief 测试占空比，10000 表示 100%；当前实板测试使用 50%。 */
 #define MOTOR_TEST_DUTY                    5000U
-/** @brief 每个方向的点动持续时间，单位 ms。 */
-#define MOTOR_TEST_SEGMENT_MS              1000U
+/** @brief 每个方向的点动持续时间，单位 ms；延长到 5 秒便于实机观察 PWM。 */
+#define MOTOR_TEST_SEGMENT_MS              5000U
 /** @brief 各方向之间的 coast 静止时间，单位 ms。 */
 #define MOTOR_TEST_SETTLE_MS               2500U
 /** @brief 左右电机逻辑正方向反相配置。 */
