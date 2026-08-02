@@ -183,45 +183,70 @@ bool Communication_SendParamValue(uint16_t param_id,
 
 /** @brief 从可能跨环的 payload 中读取 U8 字段。 */
 bool Communication_ReadU8(const ChassisProtocolFrameView *frame,
-                          size_t offset,
-                          uint8_t *value)
+                           size_t offset,
+                           uint8_t *value)
 {
+  if (frame == NULL)
+  {
+    return false;
+  }
+
   return ChassisProtocol_ReadU8(frame->payload, frame->payload_span_count,
                                 offset, value);
 }
 
 /** @brief 从可能跨环的 payload 中读取小端 I16 字段。 */
 bool Communication_ReadI16(const ChassisProtocolFrameView *frame,
-                           size_t offset,
-                           int16_t *value)
+                            size_t offset,
+                            int16_t *value)
 {
+  if (frame == NULL)
+  {
+    return false;
+  }
+
   return ChassisProtocol_ReadI16Le(frame->payload, frame->payload_span_count,
                                    offset, value);
 }
 
 /** @brief 从可能跨环的 payload 中读取小端 U16 字段。 */
 bool Communication_ReadU16(const ChassisProtocolFrameView *frame,
-                           size_t offset,
-                           uint16_t *value)
+                            size_t offset,
+                            uint16_t *value)
 {
+  if (frame == NULL)
+  {
+    return false;
+  }
+
   return ChassisProtocol_ReadU16Le(frame->payload, frame->payload_span_count,
                                    offset, value);
 }
 
 /** @brief 从可能跨环的 payload 中读取小端 U32 字段。 */
 bool Communication_ReadU32(const ChassisProtocolFrameView *frame,
-                           size_t offset,
-                           uint32_t *value)
+                            size_t offset,
+                            uint32_t *value)
 {
+  if (frame == NULL)
+  {
+    return false;
+  }
+
   return ChassisProtocol_ReadU32Le(frame->payload, frame->payload_span_count,
                                    offset, value);
 }
 
 /** @brief 从可能跨环的 payload 中读取小端 U64 字段。 */
 bool Communication_ReadU64(const ChassisProtocolFrameView *frame,
-                           size_t offset,
-                           uint64_t *value)
+                            size_t offset,
+                            uint64_t *value)
 {
+  if (frame == NULL)
+  {
+    return false;
+  }
+
   return ChassisProtocol_ReadU64Le(frame->payload, frame->payload_span_count,
                                    offset, value);
 }

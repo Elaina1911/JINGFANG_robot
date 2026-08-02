@@ -524,6 +524,25 @@ static void TestWrappedPayloadSpans(void)
   AssertNear(capture.snapshot.roll_deg, 90.0f, 0.01f);
 }
 
+/** @brief 验证公开 IMU 解码接口拒绝超过双 span 的非法数量。 */
+static void TestSpanCountBounds(void)
+{
+  static const uint8_t attitude_payload[] = {
+      0x00U, 0x40U, 0x00U, 0xC0U, 0x00U, 0x00U};
+  HiwonderImuParser parser;
+  HiwonderImuFrameView frame = {0};
+  HiwonderImuSnapshot snapshot = {0};
+
+  HiwonderImuParser_Init(&parser);
+  frame.frame_type = HIWONDER_IMU_FRAME_TYPE_REPORT;
+  frame.frame_id = HIWONDER_IMU_FRAME_ATTITUDE;
+  frame.payload_length = sizeof(attitude_payload);
+  frame.payload[0].data = attitude_payload;
+  frame.payload[0].length = sizeof(attitude_payload);
+  frame.payload_span_count = 3U;
+  assert(!HiwonderImu_DecodeReportFrame(&parser, &frame, &snapshot));
+}
+
 /** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
@@ -532,5 +551,6 @@ int main(void)
   TestReportDecodingAndStickyPackets();
   TestHalfPacketAndResync();
   TestWrappedPayloadSpans();
+  TestSpanCountBounds();
   return 0;
 }

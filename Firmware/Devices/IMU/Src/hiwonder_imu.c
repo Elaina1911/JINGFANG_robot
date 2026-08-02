@@ -17,7 +17,7 @@ static bool HiwonderImu_ReadSpanByte(const HiwonderImuByteSpan spans[2],
 {
   size_t current = 0U;
 
-  if ((spans == NULL) || (value == NULL))
+  if ((spans == NULL) || (span_count > 2U) || (value == NULL))
   {
     return false;
   }
@@ -729,6 +729,7 @@ size_t HiwonderImuParser_Process(HiwonderImuParser *parser,
 
     if (!source->get_spans(source->context, 0U, frame_length - 1U,
                            checksum_spans, &checksum_span_count) ||
+        ((checksum_span_count != 1U) && (checksum_span_count != 2U)) ||
         !source->peek(source->context, frame_length - 1U, &received_checksum))
     {
       break;
@@ -761,6 +762,13 @@ size_t HiwonderImuParser_Process(HiwonderImuParser *parser,
                              &frame.payload_span_count))
       {
         break;
+      }
+      if ((frame.payload_span_count != 1U) &&
+          (frame.payload_span_count != 2U))
+      {
+        parser->stats.discarded_bytes++;
+        (void)source->consume(source->context, 1U);
+        continue;
       }
     }
 

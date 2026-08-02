@@ -42,6 +42,14 @@ uint32_t Platform_MillisecondsToKernelTicks(uint32_t milliseconds);
  */
 void Platform_Panic(void);
 
+/**
+ * @brief 平台级故障停机的板级输出钩子。
+ *
+ * 默认实现为空操作；电机板级模块提供强定义，在进入不可恢复停机前清零并
+ * 关闭所有 PWM。这样平台层不依赖具体电机驱动，同时保留最后一道硬件停机路径。
+ */
+void Platform_PanicStopOutputs(void);
+
 #ifdef __cplusplus
 }
 #endif

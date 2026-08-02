@@ -12,6 +12,11 @@
 #include "platform_crc.h"
 #include "platform_i2c.h"
 
+/** @brief 未集成执行器板级模块时的安全停机默认实现。 */
+__attribute__((weak)) void Platform_PanicStopOutputs(void)
+{
+}
+
 /**
  * @brief 初始化 I2C 总线和 CRC 自检。
  * @note 必须在任何依赖 I2C mutex 或协议 CRC 的服务启动前调用。
@@ -63,6 +68,7 @@ uint32_t Platform_MillisecondsToKernelTicks(uint32_t milliseconds)
  */
 void Platform_Panic(void)
 {
+  Platform_PanicStopOutputs();
   __disable_irq();
   for (;;)
   {

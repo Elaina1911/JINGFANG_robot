@@ -23,6 +23,31 @@ static _Atomic uint32_t command_timeout_ms = 0U;
 /** 是否已经收到过有效命令；与 last_command_ms 配合避免初值误判。 */
 static _Atomic bool command_seen = false;
 
+/**
+ * @brief 串行化 active_faults 与 state_value 的复合状态转换。
+ *
+ * 单独对两个原子变量做 load/store 不能保证故障位图和状态机状态同步；例如
+ * 清故障与置故障交错时，可能出现 faults 非零但 state 仍为 STANDBY。所有会
+ * 同时访问这两个变量的路径都通过该短临界区更新。当前调用者均为任务上下文，
+ * 临界区只包含几个原子读写，不执行 HAL 或阻塞操作。
+ */
+static atomic_flag robot_state_lock = ATOMIC_FLAG_INIT;
+
+/** @brief 获取状态转换锁；锁内禁止调用会再次获取该锁的公开接口。 */
+static void RobotState_Lock(void)
+{
+  while (atomic_flag_test_and_set_explicit(&robot_state_lock,
+                                            memory_order_acquire))
+  {
+  }
+}
+
+/** @brief 释放状态转换锁并发布本次复合状态更新。 */
+static void RobotState_Unlock(void)
+{
+  atomic_flag_clear_explicit(&robot_state_lock, memory_order_release);
+}
+
 /** @brief 以 release/acquire 语义判断是否收到过且未超时的最新运动命令。 */
 static bool RobotState_IsCommandFresh(uint32_t now_ms)
 {
@@ -50,12 +75,14 @@ bool RobotState_Init(uint32_t timeout_ms)
     return false;
   }
 
+  RobotState_Lock();
   atomic_store(&active_faults, ROBOT_FAULT_NONE);
   atomic_store(&motion_inhibits, ROBOT_MOTION_INHIBIT_NONE);
+  atomic_store(&state_value, ROBOT_STATE_STANDBY);
+  RobotState_Unlock();
   atomic_store(&last_command_ms, 0U);
   atomic_store(&command_timeout_ms, timeout_ms);
   atomic_store(&command_seen, false);
-  atomic_store(&state_value, ROBOT_STATE_STANDBY);
   return true;
 }
 
@@ -83,7 +110,13 @@ uint32_t RobotState_GetCommandTimeout(void)
  */
 void RobotState_Update(uint32_t now_ms)
 {
-  if ((RobotState)atomic_load(&state_value) != ROBOT_STATE_ACTIVE)
+  RobotState current_state;
+
+  RobotState_Lock();
+  current_state = (RobotState)atomic_load(&state_value);
+  RobotState_Unlock();
+
+  if (current_state != ROBOT_STATE_ACTIVE)
   {
     return;
   }
@@ -107,35 +140,36 @@ void RobotState_NotifyCommand(uint32_t now_ms)
  */
 bool RobotState_RequestEnable(uint32_t now_ms)
 {
-  uint32_t expected_state = ROBOT_STATE_STANDBY;
+  bool enabled = false;
 
-  if (atomic_load(&active_faults) != ROBOT_FAULT_NONE)
-  {
-    return false;
-  }
-
-  if (atomic_load(&motion_inhibits) != ROBOT_MOTION_INHIBIT_NONE)
-  {
-    return false;
-  }
-
+  RobotState_Lock();
   if (!RobotState_IsCommandFresh(now_ms))
   {
-    RobotState_RaiseFault(ROBOT_FAULT_COMMAND_TIMEOUT);
-    return false;
+    atomic_fetch_or(&active_faults, ROBOT_FAULT_COMMAND_TIMEOUT);
+    if (atomic_load(&state_value) != ROBOT_STATE_ESTOP)
+    {
+      atomic_store(&state_value, ROBOT_STATE_FAULT);
+    }
   }
-
-  return atomic_compare_exchange_strong(&state_value,
-                                         &expected_state,
-                                         ROBOT_STATE_ACTIVE);
+  else if ((atomic_load(&active_faults) == ROBOT_FAULT_NONE) &&
+           (atomic_load(&motion_inhibits) == ROBOT_MOTION_INHIBIT_NONE) &&
+           ((RobotState)atomic_load(&state_value) == ROBOT_STATE_STANDBY))
+  {
+    atomic_store(&state_value, ROBOT_STATE_ACTIVE);
+    enabled = true;
+  }
+  RobotState_Unlock();
+  return enabled;
 }
 
 /** @brief 撤销 ACTIVE；根据 ESTOP/其他故障选择 ESTOP、FAULT 或 STANDBY。 */
 void RobotState_RequestDisable(void)
 {
-  uint32_t faults = atomic_load(&active_faults);
+  uint32_t faults;
   RobotState next_state;
 
+  RobotState_Lock();
+  faults = atomic_load(&active_faults);
   if ((faults & ROBOT_FAULT_ESTOP) != 0U)
   {
     next_state = ROBOT_STATE_ESTOP;
@@ -147,6 +181,7 @@ void RobotState_RequestDisable(void)
                    : ROBOT_STATE_FAULT;
   }
   atomic_store(&state_value, (uint32_t)next_state);
+  RobotState_Unlock();
 }
 
 /**
@@ -160,6 +195,7 @@ void RobotState_RaiseFault(RobotFaultMask faults)
     return;
   }
 
+  RobotState_Lock();
   atomic_fetch_or(&active_faults, faults);
   if ((faults & ROBOT_FAULT_ESTOP) != 0U)
   {
@@ -169,6 +205,7 @@ void RobotState_RaiseFault(RobotFaultMask faults)
   {
     atomic_store(&state_value, ROBOT_STATE_FAULT);
   }
+  RobotState_Unlock();
 }
 
 /**
@@ -179,46 +216,36 @@ void RobotState_RaiseFault(RobotFaultMask faults)
 void RobotState_ClearFaults(RobotFaultMask faults)
 {
   uint32_t remaining_faults;
-  uint32_t current_state;
 
   if (faults == ROBOT_FAULT_NONE)
   {
     return;
   }
 
-  remaining_faults = atomic_fetch_and(&active_faults, ~faults) & ~faults;
+  RobotState_Lock();
+  atomic_fetch_and(&active_faults, ~faults);
+  remaining_faults = atomic_load(&active_faults);
   if ((remaining_faults & ROBOT_FAULT_ESTOP) != 0U)
   {
     atomic_store(&state_value, ROBOT_STATE_ESTOP);
+    RobotState_Unlock();
     return;
   }
   if (remaining_faults != ROBOT_FAULT_NONE)
   {
     atomic_store(&state_value, ROBOT_STATE_FAULT);
+    RobotState_Unlock();
     return;
   }
 
-  /* 置位/清除可能来自不同任务；再次读取确保不会把并发新故障误判为已清空。 */
-  remaining_faults = atomic_load(&active_faults);
-  if (remaining_faults != ROBOT_FAULT_NONE)
-  {
-    if ((remaining_faults & ROBOT_FAULT_ESTOP) != 0U)
-    {
-      atomic_store(&state_value, ROBOT_STATE_ESTOP);
-    }
-    else
-    {
-      atomic_store(&state_value, ROBOT_STATE_FAULT);
-    }
-  }
   /* 清除一个本来就不存在的故障不能打断 ACTIVE；只有故障态才回 STANDBY。 */
-  current_state = atomic_load(&state_value);
+  uint32_t current_state = atomic_load(&state_value);
   if ((current_state == ROBOT_STATE_FAULT) ||
       (current_state == ROBOT_STATE_ESTOP))
   {
-    (void)atomic_compare_exchange_strong(&state_value, &current_state,
-                                         ROBOT_STATE_STANDBY);
+    atomic_store(&state_value, ROBOT_STATE_STANDBY);
   }
+  RobotState_Unlock();
 }
 
 /** @brief 锁存 ESTOP 故障并立即使状态进入 ESTOP。 */
@@ -244,6 +271,7 @@ void RobotState_SetMotionInhibit(RobotMotionInhibitMask inhibits,
     return;
   }
 
+  RobotState_Lock();
   if (active)
   {
     atomic_fetch_or(&motion_inhibits, inhibits);
@@ -252,6 +280,7 @@ void RobotState_SetMotionInhibit(RobotMotionInhibitMask inhibits,
   {
     atomic_fetch_and(&motion_inhibits, ~inhibits);
   }
+  RobotState_Unlock();
 }
 
 /**
@@ -262,22 +291,15 @@ void RobotState_SetMotionInhibit(RobotMotionInhibitMask inhibits,
  */
 bool RobotState_IsMotionAllowed(uint32_t now_ms)
 {
-  if ((RobotState)atomic_load(&state_value) != ROBOT_STATE_ACTIVE)
-  {
-    return false;
-  }
+  bool allowed;
 
-  if (atomic_load(&active_faults) != ROBOT_FAULT_NONE)
-  {
-    return false;
-  }
-
-  if (atomic_load(&motion_inhibits) != ROBOT_MOTION_INHIBIT_NONE)
-  {
-    return false;
-  }
-
-  return RobotState_IsCommandFresh(now_ms);
+  RobotState_Lock();
+  allowed = ((RobotState)atomic_load(&state_value) == ROBOT_STATE_ACTIVE) &&
+            (atomic_load(&active_faults) == ROBOT_FAULT_NONE) &&
+            (atomic_load(&motion_inhibits) == ROBOT_MOTION_INHIBIT_NONE) &&
+            RobotState_IsCommandFresh(now_ms);
+  RobotState_Unlock();
+  return allowed;
 }
 
 /** @brief 原子读取状态、故障、禁止位和 motion_allowed 组成的诊断快照。 */
@@ -285,13 +307,19 @@ RobotStateSnapshot RobotState_GetSnapshot(uint32_t now_ms)
 {
   RobotStateSnapshot snapshot;
 
+  RobotState_Lock();
   snapshot.state = (RobotState)atomic_load(&state_value);
   snapshot.active_faults = atomic_load(&active_faults);
   snapshot.motion_inhibits = atomic_load(&motion_inhibits);
   snapshot.last_command_ms = atomic_load(&last_command_ms);
   snapshot.command_seen = atomic_load(&command_seen);
-  snapshot.motion_allowed = RobotState_IsMotionAllowed(now_ms);
+  snapshot.motion_allowed =
+    (snapshot.state == ROBOT_STATE_ACTIVE) &&
+    (snapshot.active_faults == ROBOT_FAULT_NONE) &&
+    (snapshot.motion_inhibits == ROBOT_MOTION_INHIBIT_NONE) &&
+    RobotState_IsCommandFresh(now_ms);
   snapshot.estop_latched =
     (snapshot.active_faults & ROBOT_FAULT_ESTOP) != 0U;
+  RobotState_Unlock();
   return snapshot;
 }

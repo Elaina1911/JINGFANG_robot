@@ -114,7 +114,7 @@ static bool ChassisProtocol_CopyFromSpans(const ProtocolByteSpan spans[2],
   size_t remaining = length;
   size_t skipped = offset;
 
-  if ((spans == NULL) || (destination == NULL))
+  if ((spans == NULL) || (span_count > 2U) || (destination == NULL))
   {
     return false;
   }
@@ -164,7 +164,8 @@ static bool ChassisProtocol_ReadLittleEndian(const ProtocolByteSpan spans[2],
 {
   uint8_t buffer[8];
 
-  if ((value == NULL) || (value_length == 0U) || (value_length > sizeof(buffer)) ||
+  if ((spans == NULL) || (span_count > 2U) || (value == NULL) ||
+      (value_length == 0U) || (value_length > sizeof(buffer)) ||
       !ChassisProtocol_CopyFromSpans(spans, span_count, offset, buffer,
                                      value_length))
   {
@@ -201,9 +202,12 @@ static bool ChassisProtocol_GetFrameSpans(ProtocolStreamSource *source,
     return true;
   }
 
-  return source->get_spans(source->context, offset, length, spans,
-                           span_count) &&
-         ((*span_count == 1U) || (*span_count == 2U));
+  if (!source->get_spans(source->context, offset, length, spans, span_count))
+  {
+    return false;
+  }
+
+  return (*span_count == 1U) || (*span_count == 2U);
 }
 
 /**

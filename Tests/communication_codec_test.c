@@ -87,6 +87,8 @@ static int TestCrossRingPayloadReads(void)
         u64 == UINT64_C(0xCCBBAA9988776655));
   CHECK(!Communication_ReadU32(&frame, frame.payload_length - 2U, &u32));
   CHECK(!Communication_ReadU8(&frame, frame.payload_length, &u8));
+  CHECK(!Communication_ReadU8(NULL, 0U, &u8));
+  CHECK(!ChassisProtocol_ReadU8(frame.payload, 3U, 0U, &u8));
   return 0;
 }
 

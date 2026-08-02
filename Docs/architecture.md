@@ -113,6 +113,11 @@ to `FAULT`. Enabling requires a fresh command, zero active faults and zero
 motion-inhibit bits. Clearing all faults returns the state to `STANDBY`; it
 never re-enables motion directly.
 
+`active_faults` and `state_value` are protected by one short state-transition lock.
+They remain atomic for diagnostic readers, but fault raise/clear and state changes
+are serialized as one operation so a concurrent health callback cannot publish a
+non-zero fault mask together with `STANDBY`.
+
 Motion inhibits are non-latching conditions such as a front obstacle or a ToF
 sensor becoming unavailable. They can stop an active robot without converting
 an ordinary obstacle into a latched fault. The obstacle service owns its sensor
@@ -398,4 +403,6 @@ state is added.
 - replacement host protocol. Image-fragment storage and ACK/NACK design remain
   frozen because the previous protocol document was withdrawn;
 - final decision on whether `RAM_D2` will remain non-cacheable when D-cache is enabled;
-- linker-script cleanup for the existing RWX LOAD segment.
+- linker-script permission tightening is complete: Flash `.init_array` and
+  `.fini_array` are explicitly read-only, so the formal ELF no longer contains an
+  `RWE` LOAD segment.

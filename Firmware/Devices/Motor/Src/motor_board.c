@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 
+#include "platform.h"
 #include "tim.h"
 
 typedef struct
@@ -108,14 +109,26 @@ static bool MotorBoard_StartBinding(const MotorPwmBinding *binding)
 /** @brief 关闭两路四个 PWM 通道并清零比较寄存器。 */
 static void MotorBoard_StopPwm(void)
 {
-  __HAL_TIM_SET_COMPARE(left_binding.timer, left_binding.fi_channel, 0U);
-  __HAL_TIM_SET_COMPARE(left_binding.timer, left_binding.bi_channel, 0U);
-  __HAL_TIM_SET_COMPARE(right_binding.timer, right_binding.fi_channel, 0U);
-  __HAL_TIM_SET_COMPARE(right_binding.timer, right_binding.bi_channel, 0U);
-  (void)HAL_TIM_PWM_Stop(left_binding.timer, left_binding.fi_channel);
-  (void)HAL_TIM_PWM_Stop(left_binding.timer, left_binding.bi_channel);
-  (void)HAL_TIM_PWM_Stop(right_binding.timer, right_binding.fi_channel);
-  (void)HAL_TIM_PWM_Stop(right_binding.timer, right_binding.bi_channel);
+  if ((left_binding.timer != NULL) && (left_binding.timer->Instance != NULL))
+  {
+    __HAL_TIM_SET_COMPARE(left_binding.timer, left_binding.fi_channel, 0U);
+    __HAL_TIM_SET_COMPARE(left_binding.timer, left_binding.bi_channel, 0U);
+    (void)HAL_TIM_PWM_Stop(left_binding.timer, left_binding.fi_channel);
+    (void)HAL_TIM_PWM_Stop(left_binding.timer, left_binding.bi_channel);
+  }
+  if ((right_binding.timer != NULL) && (right_binding.timer->Instance != NULL))
+  {
+    __HAL_TIM_SET_COMPARE(right_binding.timer, right_binding.fi_channel, 0U);
+    __HAL_TIM_SET_COMPARE(right_binding.timer, right_binding.bi_channel, 0U);
+    (void)HAL_TIM_PWM_Stop(right_binding.timer, right_binding.fi_channel);
+    (void)HAL_TIM_PWM_Stop(right_binding.timer, right_binding.bi_channel);
+  }
+}
+
+/** @brief 为 Platform_Panic 提供不依赖初始化状态的最终 PWM 停机路径。 */
+void Platform_PanicStopOutputs(void)
+{
+  MotorBoard_StopPwm();
 }
 
 /** @brief 启动左右 PWM、注入 RZ7889 回调并确保初始为 coast。 */
