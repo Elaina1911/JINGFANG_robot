@@ -70,8 +70,8 @@
 | 2026-08-01 | 修复重复 Twist 刷新运动 TTL、控制失败输出残留和 `INT32_MIN` 绝对值溢出；序号窗口明确 NEW/DUPLICATE/STALE 三态，并收敛电机、限速、ToF 与 PID 配置重复校验 | 24/24 主机测试、正式固件编译通过 |
 | 2026-08-01 | 修复 ACTIVE 被健康 IMU/ToF 回调误改为 STANDBY、8 字节 PARAM_SET 越界读取、非法 MODE 清故障副作用、IMU DMA overrun 解析顺序和 UART DMA 注册失败假初始化；IMU 固定 921600，不再切换波特率 | 25/25 主机测试、正式固件和硬件测试固件编译通过 |
 | 2026-08-01 | 协议 TYPE 改为 256 项只读直接索引表；IMU 报告长度/字段掩码和量程换算改为查表，保留具体物理量解码分支 | 25/25 主机测试、正式固件和硬件测试固件编译通过；Flash 增加约 900 B |
-| 2026-08-01 | 新增 USART1 PB14/PB15 独立收发压力测试：512 字节 DMA TX、USART1 RX circular ring 双 span 零拷贝 CRC/序号/payload 校验、overrun/UART 错误恢复、ring 峰值和任务栈水位统计；不接入正式通信和底盘主线 | `JINGFANG_uart_stress_hw_test.elf/.hex` 编译通过，25/25 主机测试通过；随后完成板内物理回环实测 |
-| 2026-08-01 | 使用 J-Link 对 PB14/PB15 板内物理回环进行 USART1 压力实测；连续运行期间 TX/RX 帧持续增长，CRC、格式、payload、序号、overrun、UART 错误和恢复失败均保持 0 | 约 15438 帧 TX、15391 帧 RX、512 字节峰值积压；差值来自每 2 s 报告窗口主动清场，不是链路错误；无 HardFault/BusFault |
+| 2026-08-01（新版图临时验证） | 新增 USART1 PB14/PB15 独立收发压力测试：512 字节 DMA TX、USART1 RX circular ring 双 span 零拷贝 CRC/序号/payload 校验、overrun/UART 错误恢复、ring 峰值和任务栈水位统计；不接入正式通信和底盘主线 | `JINGFANG_uart_stress_hw_test.elf/.hex` 编译通过，25/25 主机测试通过；随后完成板内物理回环实测 |
+| 2026-08-01（新版图临时验证） | 使用 J-Link 对 PB14/PB15 板内物理回环进行 USART1 压力实测；连续运行期间 TX/RX 帧持续增长，CRC、格式、payload、序号、overrun、UART 错误和恢复失败均保持 0 | 约 15438 帧 TX、15391 帧 RX、512 字节峰值积压；差值来自每 2 s 报告窗口主动清场，不是链路错误；无 HardFault/BusFault |
 | 2026-08-01 | 接入 CH343（COM29）完成两轮 5 分钟原始字节回显；首轮发现 FE 会让 HAL 终止 DMA RX，平台层补齐 PE/NE/FE/ORE/DMA/RTO 统一恢复；修复版复测期间 RX DMA 未停止 | 修复版无 UART 错误、DMA dropped 和恢复失败，但 PC 回显平均约 84.7 kB/s，低于 921600 理论 92.16 kB/s，导致 CH343/Windows 侧丢字节并出现 CRC/重同步错误；问题在主机回显吞吐，不是 MCU DMA ring 溢出 |
 
 ## 已废弃：串口图片协议
@@ -264,7 +264,7 @@
 - 使用 J-Link V8.24、J-Link V9 硬件、`STM32H723ZG`、SWD 4 MHz，目标电压
   约 3.27-3.28 V；只烧录独立 `JINGFANG_uart_stress_hw_test`，未触碰正式
   底盘固件。
-- PB14（USART1_TX）与 PB15（USART1_RX）建立板内物理回环，USART1 保持
+- PA9（USART1_TX）与 PA10（USART1_RX）建立板内物理回环，USART1 保持
   921600/8N1；RX DMA1 Stream0 circular 的 1024 字节 ring 位于
   `0x30000000`，TX DMA1 Stream1 使用 `0x30000400` 的 512 字节缓冲。
 - 按 TX 字节量和 921600/8N1 线速折算约 86 s 的累计运行窗口内读取统计：TX `15438` 帧、`789C00` 字节，发送失败
@@ -301,8 +301,8 @@
   600 字节，内容均为正常可读文本，例如：
   `UART_TEXT seq=29 hello=JINGFANG_ROBOT baud=921600`；统计行显示
   `tx=35 fail=0`、`err=0`，确认 MCU TX、波特率和 CH343 接收链路正常。
-- 当前未短接 PB14/PB15，因此 `UART_TEXT_REPORT` 中 `rx=0` 是预期结果；若要
-  验证 DMA circular RX 和行解析，再用跳线短接 PB14(TX) 与 PB15(RX)。
+- 当前未短接 PA9/PA10，因此 `UART_TEXT_REPORT` 中 `rx=0` 是预期结果；若要
+  验证 DMA circular RX 和行解析，再用跳线短接 PA9(TX) 与 PA10(RX)。
 
 ## 通信参数服务收敛（2026-07-31）
 
@@ -315,13 +315,16 @@
   `communication_parameters.c`、`communication_telemetry.c` 和保留公共入口的
   `communication.c`；任务、邮箱和协议帧语义保持不变。
 
-## 新原理图资源重映射（2026-08-02）
+## `old` 分支旧原理图资源重映射（2026-08-02）
 
-- 以 `SCH_Schematic2_2026-08-01.pdf` 为当前资源基线：上位机 USART3 使用 PB10/PB11，IMU USART2 使用 PD5/PD6，UART8 使用 PE1/PE0。
-- 两路 MT6701 改为三线 SPI：左轮 SPI1（SCK PA5、MISO PB4、CS PA4），右轮 SPI2（SCK PA12、MISO PB14、CS PA11）；MOSI 不接出，已移除 SPI4 旧绑定并启用 HAL SPI。
-- ToF 当前三路逻辑绑定为：前方 VL53L1X 使用 I2C4/PF14-PF15/PD10，左侧 VL53L0X 使用 I2C2/PF1-PF0/PG4，右侧 VL53L0X 使用 I2C1/PB6-PB7/PG2。三路独占总线，保持默认地址 `0x29`；I2C3/I2C5 与 TOF4/TOF5 作为扩展资源保留。
+- 以 `SCH_Schematic1_3-Motor Drive_2026-07-27.pdf` 与 `SCH_Schematic2_2026-07-27.pdf` 为 `old` 分支资源基线。
+- 串口按旧图分工：正式上位机协议使用 USART1 PA9/PA10；IMU 使用 USART2 PD5/PD6；USART3 PB10/PB11 接 CH340 第二通道，仅作调试/扩展；UART8 PE1/PE0 保留扩展。雷达与 CH340 第一通道为板上过渡连接，不占用 MCU UART。
+- DMA1 分配无冲突：USART1 RX/TX=Stream0/1，USART2 RX=Stream2，USART3 RX/TX=Stream3/4；USART1/2 的正式高吞吐接收仍使用 RAM_D2 非缓存环形缓冲。
+- `old` 分支按 2026-07-27 两张原理图恢复两路 MT6701：左轮 SPI4（SCK PE2、MISO PE5、CS PF5），右轮 SPI1（SCK PB3、MISO PG9、CS PE4）；MOSI PE6/PD7 只用于 HAL 产生时钟，传感器侧可不接。
+- 电机 PWM 保持原理图绑定：DRV1 FI/BI=PA7/PA6，DRV2 FI/BI=PA3/PA2，预留 DRV3 FI/BI=PA1/PA0；右轮 AB 霍尔恢复为 PA5/PA4，避免与 SPI1 冲突。
+- ToF 当前三路逻辑绑定为：前方 VL53L1X 使用 I2C4/PF14-PF15/PD10，左侧 VL53L0X 使用 I2C2/PF1-PF0/PG4，右侧 VL53L0X 使用 I2C1/PB6-PB7/PG2。三路独占总线并保持默认地址 `0x29`；`old` 分支已释放旧图没有的 I2C3/I2C5 与 TOF4/TOF5 资源。
 - ADC1 改为 PB0、PF11、PF12 三路单端扫描，ADC2 使用 PF13；TIM2/TIM3 PWM、DMA1 USART1/2/3 以及 USART1 PA9/PA10 均已同步到 `.ioc` 和生成层。
-- 原理图中“3 路 AB 相脉冲输入”按硬件确认视为遗留文字，PC4-PC7 仅保留兼容输入定义，不作为当前实际传感器资源；雷达和 CH340 不纳入主控连接。
+- 原理图中“3 路 AB 相脉冲输入”按硬件确认视为遗留文字；当前只启用两路：DRV1_A/B=PC5/PC4、DRV2_A/B=PA5/PA4。第三路不配置，雷达过渡线路不纳入主控业务。
 
 ## 下一步
 

@@ -177,7 +177,7 @@ static void UartText_Report(uint32_t now_ms)
 /**
  * @brief 启动 USART1 文本测试。
  *
- * 只连接 CH343 时，串口助手应直接看到 UART_TEXT 行；PB14 与 PB15 短接时，
+ * 只连接 CH343 时，串口助手应直接看到 UART_TEXT 行；PA9 与 PA10 短接时，
  * UART_TEXT_REPORT 中的 rx/valid 会随发送行增长。没有回环时 rx=0 是正常的。
  */
 void HardwareTest_RunUartText(void)

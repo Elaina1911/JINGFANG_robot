@@ -82,8 +82,8 @@ AB t=1200 seq=12 L(c=104 rpm=19230 e=104) R(c=-98 rpm=-18100 e=98)
 
 当前 SPI 资源：
 
-- 左轮 MT6701：SPI1，SCK `PA5`、MISO `PB4`、MOSI 不接、CSN `PA4`。
-- 右轮 MT6701：SPI2，SCK `PA12`、MISO `PB14`、MOSI 不接、CSN `PA11`。
+- 左轮 MT6701：SPI4，SCK `PE2`、MISO `PE5`、MOSI `PE6` 可不接、CSN `PF5`。
+- 右轮 MT6701：SPI1，SCK `PB3`、MISO `PG9`、MOSI `PD7` 可不接、CSN `PE4`。
 - SSI 读取每次传输 3 字节，CSN 由驱动控制；SPI 超时 2 ms。
 
 操作：先只连接一颗传感器也可以，未连接的一路应保持 `crc=0` 或不在 `mask` 中，不应影响另一轮。手动转动磁铁，观察 `raw` 是否在 0…16383 范围变化，`crc=1` 且 `pos/rpm` 连续变化。
@@ -218,7 +218,7 @@ UART_TEXT_REPORT t=2000 tx=2 fail=0 rx=0 valid=0 invalid=0 bytes=0 drop=0 err=0 
 - 前方 VL53L1X：I2C4，SDA `PF15`、SCL `PF14`，XSHUT `PD10`。
 - 左侧 VL53L0X：I2C2，SDA `PF0`、SCL `PF1`，XSHUT `PG4`，默认地址 `0x29`（7-bit）。
 - 右侧 VL53L0X：I2C1，SDA `PB7`、SCL `PB6`，XSHUT `PG2`，默认地址 `0x29`（7-bit）。
-- 三路 I2C 均配置为 400 kHz；每颗传感器独占总线，因此不再做 L0 地址重分配。I2C3/5 与 TOF4/5 作为扩展资源保留。
+- 三路 I2C 均配置为 400 kHz；每颗传感器独占总线，因此不再做 L0 地址重分配。`old` 分支不占用旧图未引出的 I2C3/I2C5 与 TOF4/TOF5。
 
 启动时驱动先拉低三路 XSHUT，再逐路上电初始化；三路使用独立总线，都保持默认地址。操作时确认三路 XSHUT 均可控、I2C 有上拉、传感器共地。日志字段：`init` 为成功初始化位，`valid` 为最近有效测距位，`blocked` 为距离低于停止阈值，`unavailable` 为超时/恢复中的设备。
 

@@ -212,8 +212,8 @@ The current schematic exposes two SPI connectors for two MT6701 SSI sensors:
 
 | Wheel | Bus | SCK | DO/MISO | CSN | MOSI |
 | --- | --- | --- | --- | --- | --- |
-| Left | SPI1 | PA5 | PB4 | PA4 | NC |
-| Right | SPI2 | PA12 | PB14 | PA11 | NC |
+| Left | SPI4 | PE2 | PE5 | PF5 | PE6（可不接） |
+| Right | SPI1 | PB3 | PG9 | PE4 | PD7（可不接） |
 
 MT6701 SSI uses `CSN`, `CLK` and `DO`; MOSI is configured only because the STM32
 HAL full-duplex read sends dummy bytes to generate the clock. Both buses use
@@ -246,6 +246,20 @@ report settings at that fixed rate, and owns report parsing and latest snapshot
 publication. The app currently requests 250 Hz active reporting with
 `RETURNSET=0x1F`.
 
+## Serial resource map
+
+| Function | Peripheral | MCU pins | DMA/role |
+| --- | --- | --- | --- |
+| Upper-computer protocol | USART1 | PA9 TX / PA10 RX | DMA1 Stream0 RX circular + Stream1 TX |
+| IMU | USART2 | PD5 TX / PD6 RX | DMA1 Stream2 RX circular; TX only for configuration |
+| CH340 second channel | USART3 | PB10 TX / PB11 RX | DMA1 Stream3 RX + Stream4 TX; extension/debug only |
+| Reserved extension | UART8 | PE1 TX / PE0 RX | No formal service yet |
+
+The radar and CH340 first channel shown on the schematic are pass-through wiring
+and are intentionally not assigned to the MCU. The formal communication service
+uses USART1; keeping USART3/UART8 initialized only reserves the documented pins
+without coupling them into the robot control path.
+
 ## STM32H7 constraints
 
 - DMA1/2 cannot access DTCM. The USART1 and USART2 RX DMA rings are explicitly
@@ -260,7 +274,7 @@ publication. The app currently requests 250 Hz active reporting with
   the ISR must remain free of RTOS calls and blocking HAL operations.
 - CRC is configured for CRC16-Modbus and owned by the communication task.
   Other tasks must not access the hardware CRC concurrently.
-- I2C1 and I2C2 run at 400 kHz Fast-mode and use a recursive per-bus mutex with
+- I2C1, I2C2 and I2C4 run at 400 kHz Fast-mode and use a recursive per-bus mutex with
   finite HAL timeouts. Blocking I2C access is task-context only. VL53L0X uses
   8-bit register addresses; VL53L1X uses 16-bit register addresses.
 

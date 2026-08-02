@@ -1,6 +1,6 @@
 /**
  * @file mt6701_board.h
- * @brief 左右 MT6701 的 SPI1/SPI2 片选绑定和独立有效位快照接口。
+ * @brief 左右 MT6701 的 SPI1/SPI4 片选绑定和独立有效位快照接口。
  *
  * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
  */
@@ -44,11 +44,12 @@ typedef struct
 
 /*
  * Current schematic binding:
- *   left  MT6701: SPI1, SCK=PA5, DO/MISO=PB4, CSN=PA4
- *   right MT6701: SPI2, SCK=PA12, DO/MISO=PB14, CSN=PA11
- * CubeMX/HAL 使用标准双线主机模式产生时钟；MOSI 不接出，MT6701 只使用 MISO。
+ *   left  MT6701: SPI4, SCK=PE2, DO/MISO=PE5, CSN=PF5
+ *   right MT6701: SPI1, SCK=PB3, DO/MISO=PG9, CSN=PE4
+ * MOSI 的 PE6/PD7 仅用于 HAL 双线主机模式产生时钟；MT6701 没有数据输入，
+ * 原理图上可保持物理不接。
  */
-/** @brief 初始化 SPI1/SPI2、片选 GPIO 和两颗 MT6701 状态。 */
+/** @brief 初始化 SPI1/SPI4、片选 GPIO 和两颗 MT6701 状态。 */
 bool Mt6701Board_Init(const Mt6701BoardConfig *config);
 /** @brief 读取两颗磁编码器并更新快照；单路失败不污染另一侧有效位。 */
 bool Mt6701Board_Update(uint32_t now_ms, Mt6701BoardSnapshot *snapshot);

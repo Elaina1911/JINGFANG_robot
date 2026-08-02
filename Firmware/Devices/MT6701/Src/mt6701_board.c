@@ -1,6 +1,6 @@
 /**
  * @file mt6701_board.c
- * @brief 两路 MT6701 SPI/片选板级绑定：左轮 SPI1、右轮 SPI2。
+ * @brief 两路 MT6701 SPI/片选板级绑定：左轮 SPI4、右轮 SPI1。
  *
  * 每次读取拉低对应 CSN，收发 3 字节 SSI 帧后立即拉高；SPI 超时 2 ms。设备
  * 算法层通过回调获得原始 24 位帧，因此更换 SPI、片选或引脚只需修改本文件。
@@ -32,7 +32,7 @@ typedef struct
 static Mt6701BoardChannel mt6701_channels[MT6701_BOARD_WHEEL_COUNT] = {
   [MT6701_BOARD_WHEEL_LEFT] = {
     .transport = {
-      .spi = &hspi1,
+      .spi = &hspi4,
       .csn_port = MT6701_LEFT_CSN_GPIO_Port,
       .csn_pin = MT6701_LEFT_CSN_Pin,
       .timeout_ms = MT6701_BOARD_SPI_TIMEOUT_MS
@@ -40,7 +40,7 @@ static Mt6701BoardChannel mt6701_channels[MT6701_BOARD_WHEEL_COUNT] = {
   },
   [MT6701_BOARD_WHEEL_RIGHT] = {
     .transport = {
-      .spi = &hspi2,
+      .spi = &hspi1,
       .csn_port = MT6701_RIGHT_CSN_GPIO_Port,
       .csn_pin = MT6701_RIGHT_CSN_Pin,
       .timeout_ms = MT6701_BOARD_SPI_TIMEOUT_MS
