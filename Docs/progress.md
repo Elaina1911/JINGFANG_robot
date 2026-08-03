@@ -27,8 +27,8 @@
 - 底盘几何：两动力轮差速转向，轮径 130 mm，轮距 300 mm，控制和里程计按该基线换算。
 - 两轮电机：RZ7889，DRV1 暂定左轮、DRV2 暂定右轮，20 kHz 双输入 PWM。
 - 两路 AB 霍尔：DRV1 `A=PC5/B=PC4` 暂定左轮，DRV2 `A=PA5/B=PA4`
-  暂定右轮；TIM7 20 kHz GPIO 采样，按用户给定 13 极对、x4 解码，即
-  52 count/rev。
+  暂定右轮；TIM7 20 kHz GPIO 采样，按用户给定 12 极对、x4 解码和 30:1
+  减速比，即 1440 wheel count/rev（假设霍尔位于电机轴）。
 - 两路 MT6701：左轮暂定 SPI4 `SCK=PE2/DO=PE5/CSN=PF5`，右轮暂定
   SPI1 `SCK=PB3/DO=PG9/CSN=PE4`；SSI 24 bit 读角度，驱动和服务适配已
   编译进入固件，但应用默认仍使用 AB 霍尔反馈。
@@ -65,7 +65,7 @@
 | 2026-07-31 | 删除历史图片/文件分片解析器，保留 `ProtocolByteSpan`/`ProtocolStreamSource` 双 span 基础接口；停止发送无采样依据的电池占位遥测 | 协议回归测试、正式固件编译 |
 | 2026-07-31 | 完成 H7 DMA 内存与缓存策略：RAM_D2 32 KB 配置为 MPU 共享不可缓存区，启用 I/D-cache；USART1/2 RX DMA 提升为 HIGH，TX 保持 LOW，避免逐帧 cache 维护和控制面饥饿 | 正式固件、四个实机测试目标编译通过 |
 | 2026-08-01 | 将独立外接电机测试收敛为 TB6612：PWMA/PWMB 使用 PA7/PA3，AIN/BIN 使用 PA6/PA0/PA2/PA1，STBY 外部固定 5 V；驱动核心和板级绑定不进入正式固件 | `tb6612_test` 主机测试、TB6612/RZ7889 两个实机目标编译通过 |
-| 2026-08-01 | 将 TB6612 独立电机测试扩展为带 AB 编码器诊断：保留 PC4/PC5/PA4/PA5 编码器输入，方向脚调整为 PA6/PA0/PA2/PA1；启动 TIM7 20 kHz 采样并通过 USART1 输出 count、milli-rpm 和非法跳变统计；动作序列改为前进、后退、左转、右转 | 两路独立实机目标重新编译；待实板核对 52 count/rev、方向符号和转速 |
+| 2026-08-01 | 将 TB6612 独立电机测试扩展为带 AB 编码器诊断：保留 PC4/PC5/PA4/PA5 编码器输入，方向脚调整为 PA6/PA0/PA2/PA1；启动 TIM7 20 kHz 采样并通过 USART1 输出 count、milli-rpm 和非法跳变统计；动作序列改为前进、后退、左转、右转 | 两路独立实机目标重新编译；待实板核对 1440 wheel count/rev、方向符号和转速 |
 | 2026-07-31 | 完成首轮传感器实板联调：1 路 VL53L1X、1 路 VL53L0X 测距通过；IMU 手动配置 921600 后可稳定收数 | 确认 IMU 接插件丝印按模块信号命名，外部 TX-TX/RX-RX 对应板内 PD6_RX/PD5_TX |
 | 2026-08-01 | 修复重复 Twist 刷新运动 TTL、控制失败输出残留和 `INT32_MIN` 绝对值溢出；序号窗口明确 NEW/DUPLICATE/STALE 三态，并收敛电机、限速、ToF 与 PID 配置重复校验 | 24/24 主机测试、正式固件编译通过 |
 | 2026-08-01 | 修复 ACTIVE 被健康 IMU/ToF 回调误改为 STANDBY、8 字节 PARAM_SET 越界读取、非法 MODE 清故障副作用、IMU DMA overrun 解析顺序和 UART DMA 注册失败假初始化；IMU 固定 921600，不再切换波特率 | 25/25 主机测试、正式固件和硬件测试固件编译通过 |
@@ -119,7 +119,7 @@
   非法双位跳变。
 - `encoder_board` 集中维护当前引脚和 TIM7 绑定；换引脚只改 CubeMX 和
   `encoder_board.c`。
-- `WheelSpeedEstimator` 按 13 极对、x4 解码换算 `52 count/rev`，高速时使用
+  - `WheelSpeedEstimator` 按 12 极对、x4 解码和 30:1 减速比换算 `1440 wheel count/rev`，高速时使用
   窗口计数平均，低速单边沿时使用边沿周期，超过 1000 ms 无边沿报 0 rpm。
 - `Encoder` service 不创建新 RTOS 任务，由现有 systemTask 每 10 ms 发布
   快照：累计 count、milli-rpm、edge count、最近边沿时间/周期、AB 状态和
@@ -127,8 +127,8 @@
 - 控制层新增增量式 PID 与 `WheelSpeedController`：它吃统一的
   `WheelSpeedFeedbackSnapshot`，AB 霍尔和磁编码都可以通过同一 source
   contract 喂给它；目前还没接到自动非零 PWM 输出。
-- 功率板图上出现过 12 PPR 字样，和用户给定 13 极对冲突；当前实现按 13，
-  但实板必须用一圈机械转动验证 52 count/rev 是否正确。
+  - 当前按用户确认的 12 对极、四倍频和 30:1 减速比配置 1440 wheel count/rev；
+  实板仍需用一圈车轮机械转动验证计数，若霍尔在减速器后则应去掉减速比因子。
 
 ## 已完成待实板：两路 MT6701 磁编码基线
 
@@ -199,9 +199,9 @@
 | TIM2/TIM3 四路 PWM 与 RZ7889 驱动编译 | 完成 | 20 kHz，DRV1/DRV2，启动比较值为 0 |
 | 两轮方向、PWM 波形和空载转动 | 未开始 | RZ7889/TB6612 均必须先架空轮子并限占空比验证 |
 | TB6612 独立实机测试固件 | 已实现待实板 | PWMA=PA7、AIN1/2=PA6/PA0，PWMB=PA3、BIN1/2=PA2/PA1；STBY 外部 5 V；PC4/PC5/PA4/PA5 保留给两路 AB 编码器 |
-| AB 霍尔解码与测速算法主机测试 | 完成 | 正反转、无变化、错跳、方向反转、计数回绕、13 极对换算、低速周期、高速窗口、停转超时 |
+| AB 霍尔解码与测速算法主机测试 | 完成 | 正反转、无变化、错跳、方向反转、计数回绕、12 极对换算、低速周期、高速窗口、停转超时 |
 | TIM7 20 kHz AB 采样目标编译 | 完成 | PA4/PA5/PC4/PC5 GPIO 上拉输入，TIM7 IRQ priority 5 |
-| AB 霍尔实板脉冲、方向和 PPR 验证 | 未开始 | 需要架空轮子/手转一圈，核对 52 count/rev 与左右符号 |
+| AB 霍尔实板脉冲、方向和 PPR 验证 | 未开始 | 需要架空轮子/手转一圈，核对 1440 wheel count/rev 与左右符号 |
 | WheelSpeedController / IncrementalPid 主机测试 | 完成 | 增量式 PID、磁编码源兼容、stale / missing feedback |
 | MT6701 SSI core 主机测试 | 完成 | CRC6、帧解析、CRC 错误、跨零解圈、方向反转、状态异常和传输失败 |
 | 传感器/串口实机测试固件编译 | 完成 | `JINGFANG_encoder_hw_test`、`JINGFANG_mt6701_hw_test`、`JINGFANG_imu_hw_test`、`JINGFANG_tof_hw_test`、`JINGFANG_uart_stress_hw_test`、`JINGFANG_uart_text_hw_test`；烧录和接线步骤见 `Docs/hardware_test.md` |
@@ -227,7 +227,7 @@
   控制周期和硬件保护路径。
 - AB 霍尔当前使用内部上拉稳定输入；若 Hall 输出已外部推挽，通常无害，但若
   模块电平或上拉电压不符合 MCU 规格，必须先用示波器确认。
-- TIM7 20 kHz 采样对 52 count/rev 有较大余量，但最终最高轮速、线缆噪声和
+- TIM7 20 kHz 采样对 1440 wheel count/rev 有较大余量，但最终最高轮速、线缆噪声和
   边沿抖动仍需实测；`invalid_transition_count` 应作为线束/采样裕量诊断指标。
 - 编码器方向反转配置暂为 false，必须和电机正方向一起实测；不要靠图纸直接
   认定左右符号。
@@ -342,7 +342,7 @@
 7. 验证拔线、单颗复位、总线错误和恢复退避，确认故障恢复后只回 STANDBY，
    不会自动恢复 ACTIVE。
 8. 手转或低速驱动每个轮子，读取 encoder 快照：确认 A/B 状态变化、每圈
-   count 是否为 52、左右方向符号是否和电机正方向一致，必要时只改
+  count 是否为 1440、左右方向符号是否和电机正方向一致，必要时只改
    `APP_ENCODER_*_DIRECTION_INVERTED`。
 9. MT6701 三线 SPI 磁编码器驱动核心和两路板级绑定已完成；先做实板联调，
    再确定它是诊断冗余、绝对角度源，还是未来替代 AB 霍尔的主反馈。

@@ -3,7 +3,7 @@
  * @brief 与 GPIO 引脚无关的 AB 相四倍频状态转移解码器。
  *
  * phase_state 的 bit0=A、bit1=B。每次任一相边沿后由板级层采样两相并调用
- * Update，因此一个完整 AB 周期产生 4 个计数。13 极对对应的机械每圈换算由
+ * Update，因此一个完整 AB 周期产生 4 个计数。12 极对对应的机械每圈换算由
  * wheel_speed_estimator 配置处理，本解码器只维护无单位累计边沿数。
  */
 #include "quadrature_decoder.h"

@@ -121,7 +121,8 @@ static void HardwareTest_RunEncoder(void)
   }
   else
   {
-    HardwareTest_Log("[OK] AB encoder started, 52 counts/rev\r\n");
+    HardwareTest_Log("[OK] AB encoder started, %u wheel counts/rev\r\n",
+                     (unsigned)HARDWARE_TEST_ENCODER_COUNTS_PER_REVOLUTION);
   }
 
   for (;;)

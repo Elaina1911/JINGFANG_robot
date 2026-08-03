@@ -142,9 +142,14 @@ bench. CubeMX owns the pin mux and 20 kHz PWM configuration:
 | Left / DRV1 | PA7 | PA6 | TIM3 CH2 / CH1 |
 | Right / DRV2 | PA3 | PA2 | TIM2 CH4 / CH3 |
 
+DRV3 is reserved for the lift-rod actuator, not a third chassis wheel. Its
+current FI/BI mapping is FI=PA1 (TIM2 CH2) and BI=PA0 (TIM2 CH1). It must have
+an independent lift service, command validation and end-stop/current safety;
+it is intentionally excluded from chassis kinematics, wheel PID and odometry.
+
 The RZ7889 device core converts a signed normalized duty command into FI/BI
 according to the vendor truth table and has no HAL dependency. `motor_board.c`
-is the only concrete timer/channel mapping. `MotorOutput` is the only intended
+is the only concrete timer/channel mapping for DRV1/DRV2. `MotorOutput` is the only intended
 non-zero PWM gateway and checks `RobotState_IsMotionAllowed()` both before and
 after a write. A board write failure coasts both motors and raises
 `ROBOT_FAULT_HARDWARE`.
@@ -194,12 +199,14 @@ service publishes a 10 ms snapshot with raw count, rpm in milli-rpm, last edge
 time, last edge period, phase state and invalid-transition counters.
 It also exports a source-agnostic wheel-speed snapshot so the control layer can
 accept AB Hall or magnetic encoder feedback through the same contract.
-`WheelSpeedEstimator` uses the user-specified 13 pole pairs with x4 decode,
-therefore 52 counts per mechanical revolution. It uses window averaging when
+`WheelSpeedEstimator` uses the user-specified 12 pole pairs with x4 decode and
+the 30:1 motor-to-wheel reduction, therefore 1440 counts per wheel mechanical
+revolution. It uses window averaging when
 multiple counts arrive in one service interval, latest-edge period estimation
 for single-count low-speed updates, and a configurable timeout before reporting
-zero speed. The 13-pole-pair assumption conflicts with the temporary schematic
-note mentioning 12 PPR and must be validated with one measured wheel turn.
+zero speed. The current hardware input is 12 pole pairs; the temporary
+schematic's 12 PPR wording still needs one measured wheel turn to confirm
+whether it describes pole pairs or an already-geared pulse count.
 
 The control layer uses `WheelSpeedFeedbackSnapshot`, `IncrementalPid` and
 `WheelSpeedController` to keep PID math source-agnostic. The controller cares
@@ -400,7 +407,7 @@ state is added.
 - measured RZ7889 start duty, zero-speed coast/brake policy and an
   MCU-independent emergency-stop implementation;
 - physical encoder count validation, left/right sign inversion and whether the
-  drive-board 12 PPR note or user-provided 13 pole pairs matches the real motor;
+  drive-board 12 PPR note means motor pole pairs or an already-geared pulse count;
 - MT6701 bench validation and whether it is a diagnostic source, commutation
   source or future replacement for AB Hall feedback;
 - IMU USART2 baud switching and save/reboot behavior on the actual module;

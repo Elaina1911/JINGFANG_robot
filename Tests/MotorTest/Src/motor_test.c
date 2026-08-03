@@ -7,6 +7,7 @@
 #include "motor_test.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "cmsis_os2.h"
 #include "encoder.h"
@@ -20,7 +21,7 @@
 #endif
 
 #define MOTOR_TEST_MAX_DUTY             7000U
-#define MOTOR_TEST_MAX_SEGMENT_MS       5000U
+#define MOTOR_TEST_MAX_SEGMENT_MS      10000U
 #define MOTOR_TEST_MAX_SETTLE_MS        3000U
 #define MOTOR_TEST_REFRESH_PERIOD_MS      10U
 
@@ -82,7 +83,7 @@ static void MotorTest_UpdateEncoder(uint32_t now_ms, bool emit_log)
   encoder_next_log_ms = now_ms + MOTOR_TEST_ENCODER_LOG_PERIOD_MS;
 }
 
-/** @brief 校验点动参数，防止误配成高占空比或长时间连续运行。 */
+/** @brief 校验测试参数，防止误配成超限输出或非法动作时长。 */
 static bool MotorTest_ConfigValid(const MotorTestConfig *config)
 {
   if ((config == NULL) ||
@@ -98,7 +99,8 @@ static bool MotorTest_ConfigValid(const MotorTestConfig *config)
 #if defined(MOTOR_TEST_RZ7889)
   return (config->target_rpm_milli > 0) &&
          (config->target_rpm_milli <=
-          MOTOR_TEST_PID_OVERSPEED_RPM_MILLI);
+          MOTOR_TEST_PID_OVERSPEED_RPM_MILLI) &&
+         (MOTOR_TEST_PID_START_DUTY <= config->duty);
 #else
   return true;
 #endif
@@ -163,6 +165,20 @@ static bool MotorTest_RunSegment(int16_t left_duty,
 #endif
 
 #if defined(MOTOR_TEST_RZ7889)
+
+/** @brief 输出一次 PID 测试错误原因，帮助区分反馈、控制器和硬件写入失败。 */
+static void MotorTest_LogPidError(const char *message)
+{
+  if (message == NULL)
+  {
+    return;
+  }
+
+  (void)HAL_UART_Transmit(&huart1,
+                          (uint8_t *)message,
+                          (uint16_t)strlen(message),
+                          20U);
+}
 
 /** @brief 检查反馈方向是否与当前目标一致，并限制第一轮测试的最高机械转速。 */
 static bool MotorTest_PidFeedbackSafe(
@@ -239,7 +255,11 @@ static void MotorTest_LogPid(uint32_t now_ms,
   pid_next_log_ms = now_ms + MOTOR_TEST_ENCODER_LOG_PERIOD_MS;
 }
 
-/** @brief 使用 AB 轮速反馈运行一个固定目标转速段，失败时双轮立即 coast。 */
+/**
+ * @brief 使用 AB 轮速反馈运行目标转速。
+ * @param duration_ms 运行时长，单位 ms。
+ * @return 反馈、输出或安全检查失败时返回 false，并立即 coast 双轮。
+ */
 static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
                                     int32_t left_target_rpm_milli,
                                     int32_t right_target_rpm_milli,
@@ -249,41 +269,100 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
     .rpm_milli = { left_target_rpm_milli, right_target_rpm_milli }
   };
   uint32_t start_ms = Platform_TimeMilliseconds();
+#if MOTOR_TEST_PID_STALL_PROTECTION_ENABLED
+  uint32_t stall_since_ms = 0U;
+#endif
 
   WheelSpeedController_Reset(controller);
+  /* 先给一个受限启动前馈，避免弱 PID 长时间停留在静摩擦死区。 */
+  for (uint32_t index = 0U; index < (uint32_t)WHEEL_ID_COUNT; ++index)
+  {
+    int32_t start_duty = (setpoint.rpm_milli[index] >= 0)
+                           ? (int32_t)MOTOR_TEST_PID_START_DUTY
+                           : -(int32_t)MOTOR_TEST_PID_START_DUTY;
+    IncrementalPid_Reset(&controller->pid[index], start_duty);
+  }
   pid_next_log_ms = start_ms;
-  while ((uint32_t)(Platform_TimeMilliseconds() - start_ms) < duration_ms)
+  while ((duration_ms == 0U) ||
+         ((uint32_t)(Platform_TimeMilliseconds() - start_ms) < duration_ms))
   {
     WheelSpeedFeedbackSnapshot feedback;
     WheelSpeedControllerOutput output;
     uint32_t now_ms = Platform_TimeMilliseconds();
 
     MotorTest_UpdateEncoder(now_ms, false);
-    if (!Encoder_GetWheelSpeedFeedback(&feedback) ||
-        !MotorTest_PidFeedbackSafe(&setpoint, &feedback) ||
-        !WheelSpeedController_Update(controller,
+    if (!Encoder_GetWheelSpeedFeedback(&feedback))
+    {
+      MotorTest_LogPidError("PID ERR feedback_unavailable\r\n");
+      WheelSpeedController_Reset(controller);
+      (void)MotorOutput_SetDuty(0, 0, now_ms);
+      return false;
+    }
+    if (!MotorTest_PidFeedbackSafe(&setpoint, &feedback))
+    {
+      MotorTest_LogPidError("PID ERR feedback_direction_or_overspeed\r\n");
+      WheelSpeedController_Reset(controller);
+      (void)MotorOutput_SetDuty(0, 0, now_ms);
+      return false;
+    }
+    if (!WheelSpeedController_Update(controller,
                                      &setpoint,
                                      &feedback,
                                      now_ms,
                                      &output))
     {
+      MotorTest_LogPidError("PID ERR controller_update\r\n");
       WheelSpeedController_Reset(controller);
       (void)MotorOutput_SetDuty(0, 0, now_ms);
       return false;
     }
 
+    /* 先打印控制器计算结果，再写硬件，便于区分“PID 未出力”和“PWM 未到驱动器”。 */
+    MotorTest_LogPid(now_ms, &setpoint, &output);
     RobotState_NotifyCommand(now_ms);
     if (!MotorOutput_SetDuty(output.duty[WHEEL_ID_LEFT],
                              output.duty[WHEEL_ID_RIGHT],
                              now_ms))
     {
+      MotorTest_LogPidError("PID ERR motor_output_rejected\r\n");
       WheelSpeedController_Reset(controller);
       return false;
     }
-    MotorTest_LogPid(now_ms, &setpoint, &output);
+
+#if MOTOR_TEST_PID_STALL_PROTECTION_ENABLED
+    /* 直行测试中，防止编码器断线或机械堵转时长期保持大 PWM。 */
+    if ((output.duty[WHEEL_ID_LEFT] >=
+         (int16_t)MOTOR_TEST_PID_STALL_DUTY_THRESHOLD) &&
+        (output.duty[WHEEL_ID_RIGHT] >=
+         (int16_t)MOTOR_TEST_PID_STALL_DUTY_THRESHOLD) &&
+        (output.measured_rpm_milli[WHEEL_ID_LEFT] <
+         MOTOR_TEST_PID_DIRECTION_CHECK_RPM_MILLI) &&
+        (output.measured_rpm_milli[WHEEL_ID_RIGHT] <
+         MOTOR_TEST_PID_DIRECTION_CHECK_RPM_MILLI))
+    {
+      if (stall_since_ms == 0U)
+      {
+        stall_since_ms = now_ms;
+      }
+      else if ((uint32_t)(now_ms - stall_since_ms) >=
+               MOTOR_TEST_PID_STALL_TIMEOUT_MS)
+      {
+        MotorTest_LogPidError("PID ERR stall_timeout\r\n");
+        WheelSpeedController_Reset(controller);
+        (void)MotorOutput_SetDuty(0, 0, now_ms);
+        return false;
+      }
+    }
+    else
+    {
+      stall_since_ms = 0U;
+    }
+#endif
+
     if (osDelay(Platform_MillisecondsToKernelTicks(
                   MOTOR_TEST_REFRESH_PERIOD_MS)) != osOK)
     {
+      MotorTest_LogPidError("PID ERR delay_failed\r\n");
       WheelSpeedController_Reset(controller);
       (void)MotorOutput_SetDuty(0, 0, now_ms);
       return false;
@@ -297,8 +376,9 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
 #endif /* MOTOR_TEST_RZ7889 */
 
 /**
- * @brief 执行前进、后退、左转、右转四个底盘动作段。
- * @note RZ7889 目标使用 AB 轮速 PID，其他目标保持开环；任何失败都会 coast。
+ * @brief 执行独立电机测试动作。
+ * @note RZ7889 目标在静止等待后直行 segment_ms 并使用 AB 轮速 PID；其他目标
+ *       保留原有的开环动作序列。任何失败都会先关闭输出并进入故障路径。
  */
 bool MotorTest_RunBlocking(const MotorTestConfig *config)
 {
@@ -364,21 +444,6 @@ bool MotorTest_RunBlocking(const MotorTestConfig *config)
                 MotorTest_RunPidSegment(&speed_controller,
                                         target_rpm_milli,
                                         target_rpm_milli,
-                                        config->segment_ms) &&
-                MotorTest_Settle(config->settle_ms) &&
-                MotorTest_RunPidSegment(&speed_controller,
-                                        -target_rpm_milli,
-                                        -target_rpm_milli,
-                                        config->segment_ms) &&
-                MotorTest_Settle(config->settle_ms) &&
-                MotorTest_RunPidSegment(&speed_controller,
-                                        -target_rpm_milli,
-                                        target_rpm_milli,
-                                        config->segment_ms) &&
-                MotorTest_Settle(config->settle_ms) &&
-                MotorTest_RunPidSegment(&speed_controller,
-                                        target_rpm_milli,
-                                        -target_rpm_milli,
                                         config->segment_ms);
 #else
   duty = (int16_t)config->duty;

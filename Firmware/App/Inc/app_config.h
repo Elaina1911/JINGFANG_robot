@@ -77,8 +77,10 @@
 #define APP_TELEMETRY_TOF_PERIOD_MS            50U /**< ToF 遥测周期，单位 ms。 */
 
 /* AB 霍尔编码器基线。 */
-#define APP_ENCODER_POLE_PAIRS                13U /**< AB 霍尔电机极对数。 */
-#define APP_ENCODER_COUNTS_PER_REVOLUTION (APP_ENCODER_POLE_PAIRS * 4U) /**< 四倍频后每机械圈计数。 */
+#define APP_ENCODER_POLE_PAIRS                12U /**< AB 霍尔电机极对数。 */
+#define APP_ENCODER_GEAR_RATIO                30U /**< 电机轴到车轮轴的减速比，按 30:1 计算。 */
+#define APP_ENCODER_COUNTS_PER_REVOLUTION \
+  (APP_ENCODER_POLE_PAIRS * 4U * APP_ENCODER_GEAR_RATIO) /**< 每车轮机械圈计数。 */
 #define APP_ENCODER_STOP_TIMEOUT_MS          1000U /**< 无新边沿判定停止的超时，单位 ms。 */
 #define APP_ENCODER_SPEED_WINDOW_MIN_COUNTS     2U /**< 窗口测速采用的最小计数差。 */
 

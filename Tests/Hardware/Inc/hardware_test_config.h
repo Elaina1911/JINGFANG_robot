@@ -8,8 +8,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/** @brief 每圈 AB 霍尔计数：13 极对 × 四倍频。 */
-#define HARDWARE_TEST_ENCODER_COUNTS_PER_REVOLUTION 52U
+/** @brief 电机轴到车轮轴的减速比，按 30:1 计算。 */
+#define HARDWARE_TEST_ENCODER_GEAR_RATIO 30U
+#define HARDWARE_TEST_ENCODER_POLE_PAIRS 12U
+/** @brief 每车轮机械圈 AB 霍尔计数：12 极对 × 四倍频 × 减速比。 */
+#define HARDWARE_TEST_ENCODER_COUNTS_PER_REVOLUTION \
+  (HARDWARE_TEST_ENCODER_POLE_PAIRS * 4U * HARDWARE_TEST_ENCODER_GEAR_RATIO)
 /** @brief AB 编码器停止超时，单位 ms。 */
 #define HARDWARE_TEST_ENCODER_STOP_TIMEOUT_MS 1000U
 /** @brief AB 编码器窗口测速最小计数差。 */

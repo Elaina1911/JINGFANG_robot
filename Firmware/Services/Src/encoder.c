@@ -1,10 +1,11 @@
 /**
  * @file encoder.c
- * @brief AB 相霍尔编码器服务：板级采样、13 极对计数测速和快照发布。
+ * @brief AB 相霍尔编码器服务：板级采样、12 极对计数测速和快照发布。
  *
  * 该服务只在 APP_USE_MAGNETIC_ENCODER=0 时参与底盘反馈；与 MT6701 服务共享
  * WheelSpeedFeedbackSnapshot 接口，但不同时驱动两种编码器。每圈计数、方向反相
- * 和低速测速窗口由配置注入，AB 引脚绑定留在 EncoderBoard。
+ * 和低速测速窗口由配置注入；电机轴霍尔的每车轮计数需包含减速比，AB
+ * 引脚绑定留在 EncoderBoard。
  */
 #include "encoder.h"
 
@@ -46,7 +47,7 @@ static uint32_t encoder_snapshot_sequence;
 /** 保护 encoder_snapshot 的互斥量。 */
 static osMutexId_t encoder_snapshot_mutex;
 
-/** @brief 校验 13 极对对应的每圈计数、停车超时和测速窗口参数。 */
+/** @brief 校验包含减速比的每车轮计数、停车超时和测速窗口参数。 */
 static bool Encoder_ConfigValid(const EncoderConfig *config)
 {
   return (config != NULL) &&

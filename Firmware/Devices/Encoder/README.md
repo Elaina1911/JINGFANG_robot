@@ -19,7 +19,8 @@ is the only place that binds the current schematic pins and TIM7. To move the
 signals later, change CubeMX and the bindings in `encoder_board.c`.
 
 The service layer converts raw counts to wheel speed through
-`WheelSpeedEstimator`. The first configuration uses the user-specified
-13 pole pairs, x4 decode, so `counts_per_revolution = 52`. The drive-board
-marking that mentioned 12 PPR still needs bench validation against real wheel
-rotation.
+`WheelSpeedEstimator`. The Hall signals are assumed to be on the motor shaft;
+with 12 pole pairs, x4 decode and a 30:1 reduction, the wheel-side setting is
+`counts_per_revolution = 12 * 4 * 30 = 1440`. If the sensor is mounted after
+the gearbox, remove the reduction factor. The drive-board marking that
+mentioned 12 PPR still needs bench validation against one measured wheel turn.
