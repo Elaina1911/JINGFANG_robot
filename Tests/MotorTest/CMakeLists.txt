@@ -51,10 +51,15 @@ function(configure_motor_hardware_test target_name)
     )
 endfunction()
 
-# 原 RZ7889 实机目标保留，避免新驱动改变既有验证路径。
+# RZ7889 目标使用已验证的 5 kHz PWM，并应用实测得到的 DRV1 方向反相。
 add_executable(JINGFANG_motor_test)
 configure_motor_hardware_test(JINGFANG_motor_test)
+target_compile_definitions(JINGFANG_motor_test PRIVATE
+    MOTOR_TEST_RZ7889=1
+)
 target_sources(JINGFANG_motor_test PRIVATE
+    ../../Firmware/Control/Src/incremental_pid.c
+    ../../Firmware/Control/Src/wheel_speed_controller.c
     ../../Firmware/Devices/Motor/Src/rz7889.c
     ../../Firmware/Devices/Motor/Src/motor_board.c
 )

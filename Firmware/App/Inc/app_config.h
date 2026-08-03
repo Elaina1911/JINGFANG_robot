@@ -82,8 +82,8 @@
 #define APP_ENCODER_STOP_TIMEOUT_MS          1000U /**< 无新边沿判定停止的超时，单位 ms。 */
 #define APP_ENCODER_SPEED_WINDOW_MIN_COUNTS     2U /**< 窗口测速采用的最小计数差。 */
 
-/* Confirm both signs during the first wheel-off-ground board test. */
-#define APP_MOTOR_LEFT_DIRECTION_INVERTED false /**< 左电机逻辑正方向是否反相。 */
+/* 首轮离地实测确认 DRV1 安装方向与逻辑正方向相反，DRV2 保持默认方向。 */
+#define APP_MOTOR_LEFT_DIRECTION_INVERTED true /**< 左电机逻辑正方向反相。 */
 #define APP_MOTOR_RIGHT_DIRECTION_INVERTED false /**< 右电机逻辑正方向是否反相。 */
 #define APP_ENCODER_LEFT_DIRECTION_INVERTED false /**< 左编码器计数方向是否反相。 */
 #define APP_ENCODER_RIGHT_DIRECTION_INVERTED false /**< 右编码器计数方向是否反相。 */

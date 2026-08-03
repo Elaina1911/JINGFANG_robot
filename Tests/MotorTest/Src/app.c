@@ -16,11 +16,12 @@
 #include "platform.h"
 #include "robot_state.h"
 
-/** @brief 初始化 AB 编码器和 PWM 并执行一次四动作底盘点动测试。 */
+/** @brief 初始化平台并执行当前构建目标选择的电机实机测试。 */
 void App_Run(void *argument)
 {
   static const MotorTestConfig config = {
     .duty = MOTOR_TEST_DUTY,
+    .target_rpm_milli = MOTOR_TEST_TARGET_RPM_MILLI,
     .segment_ms = MOTOR_TEST_SEGMENT_MS,
     .settle_ms = MOTOR_TEST_SETTLE_MS
   };
