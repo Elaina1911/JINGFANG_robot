@@ -135,7 +135,7 @@ bridging until the hardware changes.
 
 The current motor hardware uses two RZ7889 bridges. DRV1 is assigned to the
 left wheel and DRV2 to the right wheel until the harness is checked on the
-bench. CubeMX owns the pin mux and 20 kHz PWM configuration:
+bench. CubeMX owns the pin mux and current 5 kHz wheel PWM configuration:
 
 | Wheel/driver | FI input | BI input | Timer |
 | --- | --- | --- | --- |
@@ -143,9 +143,19 @@ bench. CubeMX owns the pin mux and 20 kHz PWM configuration:
 | Right / DRV2 | PA3 | PA2 | TIM2 CH4 / CH3 |
 
 DRV3 is reserved for the lift-rod actuator, not a third chassis wheel. Its
-current FI/BI mapping is FI=PA1 (TIM2 CH2) and BI=PA0 (TIM2 CH1). It must have
-an independent lift service, command validation and end-stop/current safety;
+current FI/BI mapping is FI=PA1 and BI=PA0, both configured as low-speed GPIO
+outputs with a safe low boot state. Bench testing confirmed that FI=1/BI=0
+raises the lift. The actuator provides its own end-of-travel protection, so the
+MCU does not need external limit-switch or endpoint-position handling. The
+formal lift service must still provide command validation, FI/BI mutual
+exclusion, a command timeout and an explicit FI=BI=0 stop state;
 it is intentionally excluded from chassis kinematics, wheel PID and odometry.
+Before that formal service is connected, `Tests/LiftTest/` provides a separate
+one-shot bring-up firmware. It drives DRV3 with mutually-exclusive GPIO high/
+low levels, applies one bounded FI-direction run and then
+coasts forever; it does not link the chassis App or drive DRV1/DRV2. Because no
+endpoint feedback is exposed to the MCU, the test reports direction but does
+not infer whether the mechanism is currently at an endpoint.
 
 The RZ7889 device core converts a signed normalized duty command into FI/BI
 according to the vendor truth table and has no HAL dependency. `motor_board.c`

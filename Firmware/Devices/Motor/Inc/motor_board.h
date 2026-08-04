@@ -33,7 +33,7 @@ typedef struct
  * Board mapping from the current schematic:
  *   left / DRV1: FI=PA7 TIM3_CH2, BI=PA6 TIM3_CH1
  *   right/ DRV2: FI=PA3 TIM2_CH4, BI=PA2 TIM2_CH3
- *   lift / DRV3: FI=PA1 TIM2_CH2, BI=PA0 TIM2_CH1 (reserved; not handled here)
+ *   lift / DRV3: FI=PA1 GPIO, BI=PA0 GPIO (reserved; not handled here)
  * Change pins/timers only in CubeMX and motor_board.c; the RZ7889 core is
  * independent of STM32 HAL and the concrete pin assignment. DRV3 must be
  * exposed through a separate lift-actuator service rather than the wheel API.

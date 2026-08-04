@@ -29,6 +29,10 @@ option(BUILD_HARDWARE_TEST_FIRMWARES
        "构建独立的传感器实机测试固件"
        OFF)
 
+option(BUILD_LIFT_TEST_FIRMWARE
+       "构建独立的升降杆点动测试固件"
+       OFF)
+
 # Include toolchain file
 include("cmake/gcc-arm-none-eabi.cmake")
 
@@ -137,4 +141,8 @@ endif()
 
 if(BUILD_HARDWARE_TEST_FIRMWARES)
     add_subdirectory(Tests/Hardware)
+endif()
+
+if(BUILD_LIFT_TEST_FIRMWARE)
+    add_subdirectory(Tests/LiftTest)
 endif()

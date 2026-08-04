@@ -321,10 +321,11 @@
 - 串口按旧图分工：正式上位机协议使用 USART1 PA9/PA10；IMU 使用 USART2 PD5/PD6；USART3 PB10/PB11 接 CH340 第二通道，仅作调试/扩展；UART8 PE1/PE0 保留扩展。雷达与 CH340 第一通道为板上过渡连接，不占用 MCU UART。
 - DMA1 分配无冲突：USART1 RX/TX=Stream0/1，USART2 RX=Stream2，USART3 RX/TX=Stream3/4；USART1/2 的正式高吞吐接收仍使用 RAM_D2 非缓存环形缓冲。
 - `old` 分支按 2026-07-27 两张原理图恢复两路 MT6701：左轮 SPI4（SCK PE2、MISO PE5、CS PF5），右轮 SPI1（SCK PB3、MISO PG9、CS PE4）；MOSI PE6/PD7 只用于 HAL 产生时钟，传感器侧可不接。
-- 电机 PWM 保持原理图绑定：DRV1 FI/BI=PA7/PA6，DRV2 FI/BI=PA3/PA2，预留 DRV3 FI/BI=PA1/PA0；右轮 AB 霍尔恢复为 PA5/PA4，避免与 SPI1 冲突。
+- 电机 PWM 保持原理图绑定：DRV1 FI/BI=PA7/PA6，DRV2 FI/BI=PA3/PA2；DRV3 升降杆使用 GPIO 高低电平控制，FI/BI=PA1/PA0；右轮 AB 霍尔恢复为 PA5/PA4，避免与 SPI1 冲突。
 - ToF 当前三路逻辑绑定为：前方 VL53L1X 使用 I2C4/PF14-PF15/PD10，左侧 VL53L0X 使用 I2C2/PF1-PF0/PG4，右侧 VL53L0X 使用 I2C1/PB6-PB7/PG2。三路独占总线并保持默认地址 `0x29`；`old` 分支已释放旧图没有的 I2C3/I2C5 与 TOF4/TOF5 资源。
 - ADC1 改为 PB0、PF11、PF12 三路单端扫描，ADC2 使用 PF13；TIM2/TIM3 PWM、DMA1 USART1/2/3 以及 USART1 PA9/PA10 均已同步到 `.ioc` 和生成层。
 - 原理图中“3 路 AB 相脉冲输入”按硬件确认视为遗留文字；当前只启用两路：DRV1_A/B=PC5/PC4、DRV2_A/B=PA5/PA4。第三路不配置，雷达过渡线路不纳入主控业务。
+- 2026-08-04 升降杆单向实测通过：PA1/FI=高、PA0/BI=低时机构上升。升降杆自带行程端点保护，主控不采集外部限位；后续正式服务只负责方向互斥、双低停止和命令超时。
 
 ## 下一步
 
