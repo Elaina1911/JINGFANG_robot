@@ -13,6 +13,9 @@ JINGFANG Robot 是基于 **STM32H723 + FreeRTOS** 的差速底盘控制固件。
 >
 > 因此默认固件允许初始化、通信和遥测，但会阻止正式应用通过通信命令使能真实运动输出。请先完成编译、烧录、通信、传感器和悬空轮方向测试，再由项目负责人明确决定是否改为 `1U`。
 
+> [!NOTE]
+> **本 README 以当前 `old` 分支为基线。** 当前实车标定已经确认：左电机逻辑方向需要反相；AB 霍尔按 **12 极对 × 四倍频 × 30:1 减速比 = 1440 count/车轮机械圈** 计算。若与旧截图、旧说明冲突，以 `Firmware/App/Inc/app_config.h` 的当前代码为准。
+
 ## 从这里开始
 
 如果你是第一次接触本工程，请按下面顺序操作：
@@ -60,6 +63,7 @@ JINGFANG Robot 是基于 **STM32H723 + FreeRTOS** 的差速底盘控制固件。
 | [Firmware/Devices/Encoder/README.md](Firmware/Devices/Encoder/README.md) | AB 编码器说明 |
 | [Firmware/Devices/MT6701/README.md](Firmware/Devices/MT6701/README.md) | MT6701 磁编码器说明 |
 | [Firmware/Devices/ToF/README.md](Firmware/Devices/ToF/README.md) | 三路 ToF 说明 |
+| [Tests/LiftTest/README.md](Tests/LiftTest/README.md) | `old` 分支升降杆 DRV3 独立实机测试说明 |
 
 ## 工程目录
 
@@ -75,7 +79,10 @@ JINGFANG_robot/
 │  ├─ Devices/           电机/编码器/IMU/ToF 设备驱动
 │  ├─ Protocol/          底盘 UART V2 协议编解码
 │  └─ Platform/          HAL、I2C、UART DMA、CRC 等平台封装
-├─ Tests/                主机单元测试和独立硬件测试固件
+├─ Tests/
+│  ├─ MotorTest/         左右驱动电机独立实机测试
+│  ├─ Hardware/          编码器、IMU、ToF、UART 等硬件测试
+│  └─ LiftTest/          DRV3 升降杆独立点动测试（old 分支）
 ├─ Docs/                 协议、硬件资料和使用文档
 ├─ CMakeLists.txt        正式固件构建入口
 └─ CMakePresets.json     Debug/Release 等标准构建预设
@@ -134,24 +141,52 @@ Firmware/App/Inc/app_config.h
 - 遥测周期；
 - **正式运动输出总门禁 `APP_MOTION_OUTPUT_ENABLED`**。
 
-修改后必须重新编译并重新烧录。
+当前 `old` 分支与实车相关的关键默认值是：
 
-## 硬件测试固件
+```c
+#define APP_ENCODER_POLE_PAIRS                 12U
+#define APP_ENCODER_GEAR_RATIO                 30U
+#define APP_ENCODER_COUNTS_PER_REVOLUTION \
+  (APP_ENCODER_POLE_PAIRS * 4U * APP_ENCODER_GEAR_RATIO)
 
-正式上车前，建议至少做一次独立硬件测试。启用测试目标：
-
-```powershell
-cmake --preset Debug -DBUILD_MOTOR_TEST_FIRMWARE=ON -DBUILD_HARDWARE_TEST_FIRMWARES=ON
+#define APP_MOTOR_LEFT_DIRECTION_INVERTED    true
+#define APP_MOTOR_RIGHT_DIRECTION_INVERTED   false
+#define APP_ENCODER_LEFT_DIRECTION_INVERTED  false
+#define APP_ENCODER_RIGHT_DIRECTION_INVERTED false
 ```
 
-常用目标：
+即 AB 霍尔当前按 **1440 count/车轮机械圈**，左电机方向已经按首轮离地实测反相。不要把其他分支的旧参数直接覆盖过来。
+
+修改后必须重新编译并重新烧录。
+
+## 独立硬件测试固件
+
+正式上车前，建议至少做一次独立硬件测试。不同测试可以分别开启，不要求一次把所有目标都打开。
+
+### 电机测试
 
 ```bash
+cmake --preset Debug -DBUILD_MOTOR_TEST_FIRMWARE=ON
 cmake --build --preset Debug --target JINGFANG_motor_test --parallel
+```
+
+### 编码器 / IMU / ToF 等硬件测试
+
+```bash
+cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
 cmake --build --preset Debug --target JINGFANG_encoder_hw_test --parallel
 cmake --build --preset Debug --target JINGFANG_imu_hw_test --parallel
 cmake --build --preset Debug --target JINGFANG_tof_hw_test --parallel
 ```
+
+### 升降杆 DRV3 测试（`old` 分支）
+
+```bash
+cmake --preset Debug -DBUILD_LIFT_TEST_FIRMWARE=ON
+cmake --build --preset Debug --target JINGFANG_lift_test --parallel
+```
+
+升降杆测试是独立固件，不链接正式 App、底盘 PID、IMU、ToF 或上位机通信，不会让左右轮动作。当前实测：`DRV3_FI` 高、`DRV3_BI` 低对应升降杆上升；测试流程上电先 coast 3 秒，再单向运行 2 秒，之后永久 coast。烧录前请先阅读 [Tests/LiftTest/README.md](Tests/LiftTest/README.md)。
 
 这些独立硬件测试目标链接完成后会自动生成同名 `.hex`。详细步骤、安全顺序和故障排查见完整手册。
 
@@ -162,5 +197,6 @@ cmake --build --preset Debug --target JINGFANG_tof_hw_test --parallel
 - 新功能按现有分层放置：设备驱动 → Service → Control/Protocol → App。
 - 不要在中断里做复杂业务；UART DMA 数据在任务上下文解析。
 - 任何涉及电机方向、PID、速度上限、避障阈值的改动，都先做悬空轮或台架验证。
+- `old` 分支包含未合并的实机标定和 LiftTest 修改，处理硬件参数时优先以该分支当前源码和对应测试 README 为准。
 
 更多操作请直接阅读 **[Docs/SDK_USER_MANUAL.md](Docs/SDK_USER_MANUAL.md)**。
