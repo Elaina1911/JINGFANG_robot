@@ -2,128 +2,156 @@
 
 > 面向客户、集成人员和二次开发人员的完整操作说明。
 >
-> 本手册按“**第一次接触 STM32 工程也能照着操作**”编写。建议从头按顺序执行，不要跳过安全检查。
+> **本文档以当前 `old` 分支为基线。** 该分支包含尚未合入 `main` 的实机标定、左右电机/编码器配置以及 `LiftTest`。如果本文与其他旧截图、旧文档发生冲突，以 `old` 分支当前源码为准。
 
 ---
 
 ## 1. 这套工程是什么
 
-JINGFANG Robot 固件运行在 **STM32H723** 主控上，使用 FreeRTOS。它负责：
+JINGFANG Robot 固件运行在 **STM32H723** 主控上，使用 FreeRTOS，主要负责：
 
 - 接收 RK3576 / ROS2 下发的底盘速度、模式、急停和参数命令；
-- 读取左右轮编码器；
+- 读取左右轮 AB 霍尔或 MT6701 编码器；
 - 读取 IMU；
 - 读取前、左、右三路 ToF；
-- 执行差速底盘运动学、轮速 PID 和可选航向保持；
-- 管理故障、急停、命令超时和避障安全状态；
-- 驱动左右电机；
+- 执行差速底盘运动学和轮速 PID；
+- 可选执行 IMU 航向保持；
+- 管理命令超时、故障、急停和避障安全状态；
+- 驱动左右 RZ7889 电机；
 - 通过 USART1 回传底盘状态、轮速里程计、IMU 和 ToF 遥测。
 
-工程的主要软件分层如下：
+工程软件分层：
 
 ```text
-┌─────────────────────────────────────────────┐
-│ App                                         │
-│ 启动、总配置、固定周期安全/控制主循环       │
-├─────────────────────────────────────────────┤
-│ Services                                    │
-│ 通信、状态机、编码器、IMU、ToF、命令邮箱   │
-├───────────────────┬─────────────────────────┤
-│ Control           │ Protocol                │
-│ 运动学/PID/电机   │ UART V2 帧编解码        │
-├───────────────────┴─────────────────────────┤
-│ Devices / Platform                          │
-│ 电机/传感器驱动、HAL、I2C、UART DMA、CRC   │
-├─────────────────────────────────────────────┤
-│ STM32Cube HAL + FreeRTOS                     │
-└─────────────────────────────────────────────┘
+App
+  启动、总配置、固定周期主控制链
+
+Services
+  通信、状态机、编码器、IMU、ToF、命令邮箱
+
+Control
+  运动学、PID、轮速闭环、电机输出
+
+Protocol
+  UART V2 帧编解码
+
+Devices
+  电机、编码器、IMU、ToF 具体器件驱动
+
+Platform
+  STM32 HAL、I2C、UART DMA、CRC、系统时间
+
+Core / Drivers / Middlewares
+  STM32CubeMX、HAL、FreeRTOS 生成或第三方代码
 ```
 
-### 1.1 客户通常只需要改哪里
+普通客户通常只需要：
 
-大多数项目参数集中在：
-
-```text
-Firmware/App/Inc/app_config.h
-```
-
-如果只是做正常集成，优先只改这个文件和上位机 UART 协议代码，不要随意修改 `Core/`、`Drivers/` 或底层 DMA 实现。
+1. 编译；
+2. 烧录；
+3. 修改 `Firmware/App/Inc/app_config.h`；
+4. 在上位机实现 UART V2 协议。
 
 ---
 
-## 2. 最重要的安全说明
+## 2. 第一次使用前必须知道的安全限制
 
 ### 2.1 正式固件默认禁止真实运动输出
 
-当前 `Firmware/App/Inc/app_config.h` 中：
+当前：
 
 ```c
 #define APP_MOTION_OUTPUT_ENABLED 0U
 ```
 
-`0U` 表示正式应用的运动输出门禁关闭。此时即使上位机发送 `ACTIVE`、`MANUAL` 或 `DOCK_ASSIST`，通信服务也不会发布 `enabled=true` 的正式运动命令。
+文件：
 
-这个默认值是有意设计的。**客户第一次拿到板子时，不应直接让机器人带轮落地运动。**
+```text
+Firmware/App/Inc/app_config.h
+```
 
-### 2.2 推荐的首次上电顺序
+`0U` 表示：
 
-请严格按以下顺序做：
+- 可以启动系统；
+- 可以收发 UART；
+- 可以读取编码器、IMU、ToF；
+- 可以发送遥测；
+- **正式通信链不会允许电机真正进入运动状态。**
 
-1. 断开电机动力电源，先确认主控可以正常烧录；
-2. 编译并烧录默认正式固件；
-3. 只检查串口通信和遥测，不尝试运动；
-4. 分别运行编码器、IMU、ToF 硬件测试；
-5. 把车轮悬空，运行独立电机测试固件；
-6. 确认左右轮方向、编码器正负方向、急停和限速逻辑；
-7. 再由项目负责人把 `APP_MOTION_OUTPUT_ENABLED` 改为 `1U`；
-8. 重新编译、重新烧录；
-9. 首次落地只使用低速度，附近必须有人可以切断动力或触发急停。
+这是安全门禁，不是程序错误。
+
+只有完成以下验证后，项目负责人才能考虑改为：
+
+```c
+#define APP_MOTION_OUTPUT_ENABLED 1U
+```
+
+### 2.2 推荐首次调试顺序
+
+请按顺序执行：
+
+1. 电机动力电源先断开；
+2. 确认 STM32 可以正常连接和烧录；
+3. 编译正式 Debug 固件；
+4. 烧录后只验证 USART1 通信和遥测；
+5. 独立验证编码器；
+6. 独立验证 IMU；
+7. 独立验证 ToF；
+8. 车轮悬空后运行电机测试；
+9. 如使用升降杆，单独运行 `LiftTest`；
+10. 检查电机方向和编码器正负号；
+11. 验证急停和命令超时；
+12. 最后才允许开启正式运动门禁；
+13. 首次落地只允许低速测试。
 
 ### 2.3 不要绕过安全链
 
-正式工程的主控制链是：
+正式运动链：
 
 ```text
-UART 命令
-  ↓
+USART1 命令
+   ↓
 Communication
-  ↓
-ChassisCommandMailbox（只保留最新命令）
-  ↓
-RobotState 安全状态机
-  ↓
+   ↓
+ChassisCommandMailbox
+   ↓
+RobotState
+   ↓
 ChassisController
-  ↓
-MotorOutput 安全复核
-  ↓
-电机驱动
+   ↓
+MotorOutput
+   ↓
+RZ7889
 ```
 
-不要为了“让电机先动起来”而直接从业务代码调用底层 PWM 绕过状态机。这样会绕开命令超时、急停、故障和避障逻辑。
+不要为了“先让电机转起来”直接在业务代码里写 TIM/PWM。
 
 ---
 
-## 3. 第一次使用：需要安装什么软件
+## 3. 客户电脑需要安装的软件
 
-本工程使用 CMake + Ninja + Arm GNU Toolchain 编译。
+推荐 Windows 10/11。
 
-### 3.1 必装软件
+必装：
 
-| 软件 | 用途 | 是否必须 |
-| --- | --- | --- |
-| Git | 下载/更新源码 | 推荐 |
-| CMake 3.22 或更高 | 生成构建文件 | 必须 |
-| Ninja | CMakePresets 指定的构建器 | 必须 |
-| Arm GNU Toolchain | 编译 STM32H723 固件 | 必须 |
-| STM32CubeProgrammer | 通过 ST-LINK 烧录 | 必须 |
-| VS Code / CLion | 看代码、修改参数 | 可选 |
-| STM32CubeMX | 修改 `.ioc` 外设配置 | 仅高级开发需要 |
+| 软件 | 用途 |
+| --- | --- |
+| Git | 下载/更新源码 |
+| CMake 3.22+ | 配置工程 |
+| Ninja | 实际执行编译 |
+| Arm GNU Toolchain | STM32 交叉编译 |
+| STM32CubeProgrammer | ST-LINK 烧录 |
 
-> 对软件经验较少的客户，推荐 Windows 10/11 + VS Code + STM32CubeProgrammer。编译本身仍使用下面的命令行，不要求客户学习复杂 IDE 工程配置。
+可选：
 
-### 3.2 安装完成后先做环境检查
+| 软件 | 用途 |
+| --- | --- |
+| VS Code / CLion | 看代码、修改配置 |
+| STM32CubeMX | 修改 `.ioc`，仅高级开发使用 |
 
-打开 **PowerShell** 或终端，逐行执行：
+### 3.1 安装完成后先检查环境
+
+PowerShell 中执行：
 
 ```powershell
 git --version
@@ -133,173 +161,205 @@ arm-none-eabi-gcc --version
 arm-none-eabi-objcopy --version
 ```
 
-每条命令都应该能显示版本信息。
+每一条都应该显示版本号。
 
-如果出现类似：
-
-```text
-'arm-none-eabi-gcc' is not recognized...
-```
-
-说明 Arm 编译器的 `bin` 目录没有加入系统 `PATH`。把工具链目录下包含 `arm-none-eabi-gcc.exe` 的 `bin` 目录加入 `PATH`，关闭终端后重新打开，再执行检查命令。
-
-如果：
+如果出现：
 
 ```text
-ninja: command not found
+arm-none-eabi-gcc: command not found
 ```
 
-则需要安装 Ninja 并加入 `PATH`。
+或 Windows 提示“不是内部或外部命令”，说明 Arm Toolchain 的 `bin` 没有加入 `PATH`。
+
+找到包含：
+
+```text
+arm-none-eabi-gcc.exe
+arm-none-eabi-objcopy.exe
+```
+
+的目录，将该目录加入系统 PATH，关闭并重新打开 PowerShell。
+
+如果 CMake 报找不到 Ninja，则先确保：
+
+```powershell
+ninja --version
+```
+
+可以成功执行。
 
 ---
 
-## 4. 获取源码
+## 4. 获取 `old` 分支源码
 
-### 4.1 方式 A：Git 克隆（推荐）
-
-有仓库权限时：
+### 4.1 推荐方式：Git
 
 ```powershell
 git clone https://github.com/Elaina1911/JINGFANG_robot.git
 cd JINGFANG_robot
+git switch old
 ```
 
-如果公司使用 SSH，也可以：
+然后确认：
 
 ```powershell
-git clone git@github.com:Elaina1911/JINGFANG_robot.git
-cd JINGFANG_robot
+git branch --show-current
 ```
 
-### 4.2 方式 B：下载 ZIP
+应该输出：
 
-如果客户不需要提交代码，也可以在 GitHub 下载源码 ZIP，解压后进入 `JINGFANG_robot` 目录。
+```text
+old
+```
 
-注意：ZIP 方式不能直接使用 `git pull` 更新。收到新版本时，需要重新下载或人工覆盖。
+如果仓库已经克隆过：
 
-### 4.3 确认当前目录正确
+```powershell
+git fetch origin
+git switch old
+git pull origin old
+```
 
-正确的仓库根目录中应该看到：
+### 4.2 不会 Git 的客户
+
+可以直接从 GitHub 下载 `old` 分支 ZIP。
+
+ZIP 方式适合只使用、不提交代码的客户。
+
+收到新版本后重新下载即可，不需要学习 `git pull`。
+
+### 4.3 确认目录正确
+
+仓库根目录至少应该看到：
 
 ```text
 CMakeLists.txt
 CMakePresets.json
 JINGFANG_robot.ioc
-Firmware/
 Core/
-Drivers/
-Middlewares/
+Firmware/
 Tests/
 Docs/
 ```
 
-所有后续命令，除非特别说明，都在这个仓库根目录执行。
+后面的编译命令默认都在仓库根目录执行。
 
 ---
 
-## 5. 十分钟编译正式固件
+## 5. 最简单的正式固件编译方式
 
-### 5.1 第一步：生成 Debug 构建目录
+### 5.1 Debug 配置
+
+执行：
 
 ```powershell
 cmake --preset Debug
 ```
 
-成功时会生成：
+正常会创建：
 
 ```text
 build/Debug/
 ```
 
-### 5.2 第二步：开始编译
+### 5.2 编译
+
+执行：
 
 ```powershell
 cmake --build --preset Debug --parallel
 ```
 
-编译成功后，最重要的产物是：
+成功后正式固件：
 
 ```text
 build/Debug/JINGFANG_robot.elf
 ```
 
-同时会生成链接 map 文件：
+通常还会看到：
 
 ```text
 build/Debug/JINGFANG_robot.map
 ```
 
-### 5.3 需要 HEX 时转换
-
-正式目标当前主要产出 ELF。如果现场下载流程要求 HEX，执行：
+### 5.3 需要 HEX 时
 
 ```powershell
 arm-none-eabi-objcopy -O ihex build/Debug/JINGFANG_robot.elf build/Debug/JINGFANG_robot.hex
 ```
 
-生成：
+输出：
 
 ```text
 build/Debug/JINGFANG_robot.hex
 ```
 
-需要裸 BIN 时：
+### 5.4 需要 BIN 时
 
 ```powershell
 arm-none-eabi-objcopy -O binary build/Debug/JINGFANG_robot.elf build/Debug/JINGFANG_robot.bin
 ```
 
-### 5.4 如何判断“编译真的成功”
+### 5.5 如何判断编译成功
 
-满足以下三点即可：
+确认：
 
-- 命令最后没有 `FAILED` / `error:`；
-- `build/Debug/JINGFANG_robot.elf` 存在；
-- 编译结尾能看到 Flash/RAM 使用量或正常链接完成信息。
-
-警告 `warning:` 不一定导致编译失败，但客户不要自行忽略大量新警告；如果是项目交付版本，应把完整日志交给研发确认。
+- 终端最后没有 `FAILED`；
+- 没有 `error:`；
+- `build/Debug/JINGFANG_robot.elf` 存在。
 
 ---
 
-## 6. Debug、Release 应该用哪个
+## 6. Debug / Release 怎么选
 
-工程已经提供四个 CMake preset：
+工程预设：
 
-| Preset | 用途 | 客户建议 |
-| --- | --- | --- |
-| `Debug` | `-O0 -g3`，方便调试 | **首次使用推荐** |
-| `RelWithDebInfo` | 优化并保留部分调试信息 | 开发后期可用 |
-| `Release` | 体积/运行优化，无调试信息 | 产品发布 |
-| `MinSizeRel` | 优先减小体积 | 一般不需要 |
+```text
+Debug
+RelWithDebInfo
+Release
+MinSizeRel
+```
 
-编译 Release：
+第一次使用请用：
+
+```text
+Debug
+```
+
+发布固件可以使用：
 
 ```powershell
 cmake --preset Release
 cmake --build --preset Release --parallel
 ```
 
-产物：
+输出：
 
 ```text
 build/Release/JINGFANG_robot.elf
 ```
 
-不要把 Debug 和 Release 的文件混用。烧录前确认路径中的目录名。
+不要把 Debug 和 Release 输出目录里的文件混在一起。
 
 ---
 
-## 7. 清理并重新编译
+## 7. 修改代码后如何重新编译
 
-修改普通 `.c/.h` 后，通常直接再次执行：
+普通 `.c/.h` 修改后直接：
 
 ```powershell
 cmake --build --preset Debug --parallel
 ```
 
-即可增量编译。
+如果修改了 CMake 构建选项：
 
-如果修改了 CMake、切换了较大的构建选项，或出现缓存异常，可先清理：
+```powershell
+cmake --preset Debug
+cmake --build --preset Debug --parallel
+```
+
+如果缓存异常：
 
 ```powershell
 cmake --build --preset Debug --target clean
@@ -307,102 +367,110 @@ cmake --preset Debug
 cmake --build --preset Debug --parallel
 ```
 
-如果仍有奇怪问题，最直接的方法是删除整个：
+仍不正常时，可以直接删除：
 
 ```text
 build/Debug/
 ```
 
-然后重新执行：
-
-```powershell
-cmake --preset Debug
-cmake --build --preset Debug --parallel
-```
+再重新配置和编译。
 
 ---
 
 ## 8. 烧录固件
 
-### 8.1 硬件连接
+### 8.1 推荐硬件
 
-推荐使用 ST-LINK，至少确认：
+使用 ST-LINK / SWD。
 
-- SWDIO；
-- SWCLK；
-- GND；
-- VTref/目标板电压参考；
-- 如需自动复位，可连接 NRST。
+至少连接：
 
-烧录前确认目标板供电正确，电机动力部分最好先断开。
+```text
+SWDIO
+SWCLK
+GND
+VTref
+```
 
-### 8.2 用 STM32CubeProgrammer GUI 烧录
+必要时再连接：
 
-新手推荐图形界面：
+```text
+NRST
+```
+
+首次烧录时建议断开电机动力电源。
+
+### 8.2 STM32CubeProgrammer 图形界面
 
 1. 打开 STM32CubeProgrammer；
-2. 右侧连接方式选择 ST-LINK / SWD；
-3. 连接目标板；
-4. 选择编译得到的 `JINGFANG_robot.elf` 或转换后的 `JINGFANG_robot.hex`；
-5. 执行 Download / Program；
-6. 下载成功后 Reset；
-7. 断开并重新上电，观察上位机通信。
-
-如果连接失败，先不要反复改固件，优先检查供电、SWDIO/SWCLK、GND、ST-LINK 固件和目标板是否被复位脚持续拉低。
+2. 右侧选择 `ST-LINK`；
+3. 接口选择 SWD；
+4. Connect；
+5. 选择 `JINGFANG_robot.elf` 或 `.hex`；
+6. Download / Program；
+7. 等待 Verify 成功；
+8. Reset；
+9. 重新上电。
 
 ### 8.3 烧录哪个文件
 
 | 场景 | 文件 |
 | --- | --- |
-| 正式 Debug 固件 | `build/Debug/JINGFANG_robot.elf` |
-| 正式 Release 固件 | `build/Release/JINGFANG_robot.elf` |
-| 手工转换的 HEX | `build/Debug/JINGFANG_robot.hex` |
-| 独立硬件测试 | 对应测试目标的 `.hex` |
+| 正式 Debug | `build/Debug/JINGFANG_robot.elf` |
+| 正式 Release | `build/Release/JINGFANG_robot.elf` |
+| 手工转换 HEX | `build/Debug/JINGFANG_robot.hex` |
+| 独立测试 | 对应测试目标 `.hex` |
 
-**不要把 `Tests` 里的独立测试固件当正式产品固件长期运行。**
+**不要把 Tests 目录下的测试固件当正式产品固件长期运行。**
 
 ---
 
-## 9. 第一次上电后应该看到什么
+## 9. 正式固件启动后做什么
 
-正式固件的 FreeRTOS `systemTask` 会进入：
+FreeRTOS `systemTask` 进入：
 
 ```c
 App_Run(argument);
 ```
 
-`App_Run()` 依次初始化：
+主要初始化顺序：
 
 1. Platform；
 2. RobotState；
 3. MotorOutput；
 4. ChassisController；
-5. AB 霍尔编码器或 MT6701；
-6. USART1 通信服务；
-7. USART2 IMU 服务；
-8. 三路 ToF 服务。
+5. AB 霍尔或 MT6701；
+6. USART1 通信；
+7. USART2 IMU；
+8. 三路 ToF。
 
-任一关键初始化失败，程序不会“带故障继续运动”，而会进入故障/停止路径。
+初始化失败不会继续带故障运动，而会进入安全停止路径。
 
-初始化完成后，每 `APP_SYSTEM_PERIOD_MS`，当前默认 **10 ms**，执行一次：
+主控制周期：
+
+```c
+APP_SYSTEM_PERIOD_MS = 10 ms
+```
+
+主要循环：
 
 ```text
-更新 RobotState
+RobotState_Update
 → 更新轮速反馈
-→ 读取最新速度命令
+→ 读取最新命令
 → 读取 IMU 航向
-→ ChassisController 计算
-→ MotorOutput 设置左右轮
-→ MotorOutput 再次执行安全复核
+→ ChassisController_Update
+→ MotorOutput_SetDuty
+→ MotorOutput_EnforceSafety
 ```
 
 ---
 
-## 10. 上位机 UART 接口
+## 10. UART 上位机接口
 
 ### 10.1 串口参数
 
-正式底盘主通信口：
+底盘主通信：
 
 ```text
 USART1
@@ -410,145 +478,135 @@ USART1
 8 data bits
 No parity
 1 stop bit
-No hardware flow control
+No flow control
 ```
 
-即常写的：
+即：
 
 ```text
-921600, 8N1
+921600 8N1
 ```
 
-IMU 使用 USART2，当前也固定为 921600。上位机不要误把 IMU 串口当成底盘协议串口。
+IMU 使用 USART2，同样为 921600，不要接错。
 
-### 10.2 V2 帧结构
+### 10.2 V2 帧
 
 ```text
 AA 55 VER TYPE SEQ FLAGS LEN_L LEN_H PAYLOAD... CRC_L CRC_H
 ```
 
-主要规则：
+规则：
 
-- 帧头：`0xAA 0x55`；
-- 版本：`0x02`；
-- 多字节字段：小端；
-- 最大 payload：64 字节；
-- CRC：CRC16-Modbus；
-- CRC 覆盖 `VER` 到 `PAYLOAD`；
-- CRC 低字节先发；
-- `SEQ` 为 8 位序号并允许回绕。
+- `VER = 0x02`；
+- 多字节字段小端；
+- 最大 payload 64 字节；
+- CRC 为 CRC16-Modbus；
+- CRC 覆盖 `VER..PAYLOAD`；
+- CRC 低字节先发送。
 
-完整协议请以：
+完整字段定义见：
 
-**[uart_protocol_v2.md](uart_protocol_v2.md)**
+[Docs/uart_protocol_v2.md](uart_protocol_v2.md)
 
-为准。
-
-### 10.3 最常用消息
-
-上位机 → STM32：
+### 10.3 上位机常用命令
 
 | Type | 名称 | 用途 |
 | --- | --- | --- |
-| `0x10` | `CMD_CHASSIS_TWIST` | 连续速度命令 |
-| `0x11` | `CMD_MODE` | STANDBY/ACTIVE/MANUAL 等模式 |
-| `0x12` | `CMD_PARAM_SET` | 运行参数设置 |
-| `0x13` | `CMD_PARAM_GET` | 参数查询 |
+| `0x10` | `CMD_CHASSIS_TWIST` | 连续速度 |
+| `0x11` | `CMD_MODE` | 模式 |
+| `0x12` | `CMD_PARAM_SET` | 参数设置 |
+| `0x13` | `CMD_PARAM_GET` | 参数读取 |
 | `0x14` | `CMD_TIME_SYNC` | 时间同步 |
-| `0x1F` | `CMD_ESTOP` | 急停/释放急停 |
+| `0x1F` | `CMD_ESTOP` | 急停 |
 
-STM32 → 上位机：
+### 10.4 STM32 回传
 
-| Type | 名称 | 用途 |
-| --- | --- | --- |
-| `0x80` | `TELEM_BASE_STATE` | 状态、故障、命令年龄 |
-| `0x81` | `TELEM_WHEEL_ODOM` | 左右轮速度/计数/底盘速度 |
-| `0x82` | `TELEM_IMU` | IMU 数据 |
-| `0x83` | `TELEM_TOF` | 三路距离和阻挡状态 |
-| `0x85` | `EVENT_FAULT` | 故障事件 |
-| `0x86` | `ACK` | 成功应答 |
-| `0x87` | `NACK` | 拒绝/错误应答 |
-| `0x88` | `PARAM_VALUE` | 参数读取结果 |
+| Type | 名称 |
+| --- | --- |
+| `0x80` | `TELEM_BASE_STATE` |
+| `0x81` | `TELEM_WHEEL_ODOM` |
+| `0x82` | `TELEM_IMU` |
+| `0x83` | `TELEM_TOF` |
+| `0x85` | `EVENT_FAULT` |
+| `0x86` | `ACK` |
+| `0x87` | `NACK` |
+| `0x88` | `PARAM_VALUE` |
 
-`0x84 TELEM_BATTERY` 目前保留编号，但当前工程还没有真实电池采样，不会正常调度发送。
+`0x84 TELEM_BATTERY` 目前仅保留编号，没有真实电池采样，不应等待它作为链路健康判断。
 
 ---
 
-## 11. 上位机正确的“让车动起来”流程
+## 11. 正确让底盘进入运动的流程
 
-> 本节假设研发已经完成台架测试，并把 `APP_MOTION_OUTPUT_ENABLED` 改为 `1U`。如果仍为 `0U`，下面的运动使能请求会被安全门禁阻止。
-
-### 11.1 为什么不能只发 ACTIVE
-
-固件要求运动模式切换前已经存在**新鲜的速度命令**，避免一次孤立的 `ACTIVE` 恢复很久以前的旧速度。
+> 只有研发已经把 `APP_MOTION_OUTPUT_ENABLED` 改成 `1U` 后，本节才可能真正驱动电机。
 
 推荐顺序：
 
-1. 建立 USART1 921600 连接；
-2. 接收并解析基础遥测；
-3. 先发送一条低速 `CMD_CHASSIS_TWIST`；
-4. 紧接着发送 `CMD_MODE = ACTIVE` 或 `MANUAL`；
-5. 持续周期发送新的 `CMD_CHASSIS_TWIST`；
-6. 停车时把速度逐渐发到 0，或切 `STANDBY`；
+1. USART1 建立连接；
+2. 上位机开始解析基础遥测；
+3. 发送一条低速 `CMD_CHASSIS_TWIST`；
+4. 再发送 `CMD_MODE = ACTIVE` 或 `MANUAL`；
+5. 持续发送新的 `CMD_CHASSIS_TWIST`；
+6. 正常停车时发送零速或切回 `STANDBY`；
 7. 紧急情况使用 `CMD_ESTOP`。
 
-### 11.2 速度单位
+为什么不能只发一次 ACTIVE？
 
-`CMD_CHASSIS_TWIST` 使用：
+因为固件要求使能前已经存在新鲜速度命令，防止恢复旧速度。
+
+### 11.1 速度单位
 
 ```text
-线速度 vx       mm/s
-角速度 wz       mrad/s
-线加速度限制    mm/s²
-角加速度限制    mrad/s²
-TTL              ms
+vx                mm/s
+wz                mrad/s
+ax                mm/s²
+angular accel     mrad/s²
+ttl               ms
 ```
 
 例如：
 
-- `vx = 100` 表示前进 100 mm/s，也就是 0.1 m/s；
-- `wz = 500` 表示 500 mrad/s，也就是 0.5 rad/s。
-
-### 11.3 当前硬上限
-
-默认配置：
-
 ```text
-APP_MAX_LINEAR_MM_PER_S       = 250 mm/s
-APP_MAX_ANGULAR_MRAD_PER_S    = 1000 mrad/s
+vx = 100     → 0.1 m/s
+wz = 500     → 0.5 rad/s
 ```
 
-即上位机即使发送更大数值，控制层仍会执行系统限幅。
+### 11.2 当前速度硬上限
 
-### 11.4 命令超时
-
-默认：
-
-```text
-APP_COMMAND_TIMEOUT_MS = 250 ms
+```c
+#define APP_MAX_LINEAR_MM_PER_S       250
+#define APP_MAX_ANGULAR_MRAD_PER_S   1000
 ```
 
-速度命令必须持续刷新。超过有效时间后，系统不会继续保持旧命令。
+### 11.3 命令超时
 
-不要把“只发一帧速度，让车一直走”当作正常控制方式。
+```c
+#define APP_COMMAND_TIMEOUT_MS 250U
+```
 
-### 11.5 序号规则
+上位机必须周期发送控制命令。
 
-固件采用 latest-value 控制，不是 FIFO 命令队列。
+不要设计成“发一帧速度后一直走”。
 
-序号按模 256 比较：
+### 11.4 SEQ 规则
 
-- 差值 `1..127`：新命令；
-- 差值 `0`：重复帧；
-- 差值 `128..255`：旧命令。
+最新值控制，不是 FIFO。
 
-重复帧不会重复执行业务，也不会刷新运动 TTL。
+模 256 半范围比较：
+
+```text
+差值 1..127    新帧
+差值 0         重复帧
+差值 128..255  旧帧
+```
+
+重复帧不会刷新运动 TTL。
 
 ---
 
-## 12. `CMD_CHASSIS_TWIST` 最小字段说明
+## 12. CMD_CHASSIS_TWIST 快速说明
 
-payload 固定 12 字节：
+payload 12 字节：
 
 | 偏移 | 字段 | 类型 | 单位 |
 | --- | --- | --- | --- |
@@ -568,15 +626,13 @@ bit1 SOFT_STOP
 bit2 RESET_INTEGRATOR
 ```
 
-如果客户暂时不用特殊功能，可先全部设 0。
+客户如果暂时不用特殊功能，flags 全部写 0。
 
 ---
 
-## 13. 模式、急停和故障
+## 13. 状态、故障、急停
 
-### 13.1 RobotState 状态
-
-固件内部状态：
+RobotState：
 
 ```text
 BOOT
@@ -586,9 +642,7 @@ FAULT
 ESTOP
 ```
 
-### 13.2 常见模式
-
-通信模式包括：
+常用模式：
 
 ```text
 0 STANDBY
@@ -600,16 +654,11 @@ ESTOP
 6 ESTOP_RELEASE
 ```
 
-### 13.3 急停不是普通停车
+急停释放后不会自动重新 ACTIVE。
 
-急停被锁存后：
+上位机必须重新确认状态并重新申请运动。
 
-- 电机运动输出被禁止；
-- 系统进入 ESTOP；
-- 释放急停不会自动重新进入 ACTIVE；
-- 上位机必须重新建立安全状态和运动模式。
-
-### 13.4 主要故障位
+常见故障：
 
 ```text
 ROBOT_FAULT_COMMAND_TIMEOUT
@@ -623,19 +672,26 @@ ROBOT_FAULT_ESTOP
 ROBOT_FAULT_INTERNAL
 ```
 
-客户调试时应优先查看 `TELEM_BASE_STATE.active_faults`，不要只看“电机为什么不转”。
+调试“车为什么不动”时，请先看：
+
+```text
+TELEM_BASE_STATE.robot_state
+TELEM_BASE_STATE.active_faults
+TELEM_BASE_STATE.motion_inhibits
+TELEM_BASE_STATE.motion_allowed
+```
 
 ---
 
-## 14. 常用配置文件 `app_config.h`
+## 14. `old` 分支当前关键配置
 
-文件：
+配置文件：
 
 ```text
 Firmware/App/Inc/app_config.h
 ```
 
-### 14.1 机械尺寸
+### 14.1 底盘尺寸
 
 ```c
 #define APP_WHEEL_DIAMETER_MM       130U
@@ -643,9 +699,9 @@ Firmware/App/Inc/app_config.h
 #define APP_TRACK_WIDTH_MM          300
 ```
 
-控制计算实际使用轮周长和轮距。
+控制器实际使用轮周长和轮距。
 
-更换轮胎或机械结构后必须重新标定，否则里程计、轮速换算和转向都会有系统误差。
+换轮胎、改变轮距后必须重新标定。
 
 ### 14.2 轮速 PID
 
@@ -655,9 +711,9 @@ Firmware/App/Inc/app_config.h
 #define APP_WHEEL_SPEED_CONTROLLER_KD 0
 ```
 
-代码中 PID 参数采用缩放表示，注释说明实际值需要除以 10000。
+注释定义实际增益需要除以 10000。
 
-没有台架数据时，不要随意把 Kp 放大数十倍。
+没有台架数据时不要大幅修改。
 
 ### 14.3 航向保持
 
@@ -665,173 +721,291 @@ Firmware/App/Inc/app_config.h
 #define APP_HEADING_HOLD_ENABLED true
 ```
 
-当命令设置 `HOLD_YAW`，同时满足线速度阈值、角速度死区和有效 IMU 航向反馈时，控制器可启用 yaw hold。
+只有命令带 `HOLD_YAW` 且 IMU 航向有效时才会参与。
 
-### 14.4 速度上限
-
-```c
-#define APP_MAX_LINEAR_MM_PER_S      250
-#define APP_MAX_ANGULAR_MRAD_PER_S  1000
-```
-
-客户第一次落地测试建议从远低于上限的速度开始。
-
-### 14.5 编码器类型选择
+### 14.4 AB 霍尔 / MT6701 选择
 
 ```c
 #define APP_USE_MAGNETIC_ENCODER 0U
 ```
 
-- `0U`：使用 AB 霍尔编码器；
-- `1U`：使用 MT6701 磁编码器。
+```text
+0 = AB 霍尔
+1 = MT6701
+```
 
-改完必须重新编译烧录。
+### 14.5 `old` 分支 AB 霍尔当前标定
 
-### 14.6 电机/编码器方向反转
+当前源码：
 
 ```c
-#define APP_MOTOR_LEFT_DIRECTION_INVERTED    false
+#define APP_ENCODER_POLE_PAIRS 12U
+#define APP_ENCODER_GEAR_RATIO 30U
+#define APP_ENCODER_COUNTS_PER_REVOLUTION \
+  (APP_ENCODER_POLE_PAIRS * 4U * APP_ENCODER_GEAR_RATIO)
+```
+
+因此：
+
+```text
+12 × 4 × 30 = 1440 count / 车轮机械圈
+```
+
+注意：这里不是“电机轴一圈”的计数，而是当前 30:1 减速之后的**车轮机械圈**计数基线。
+
+### 14.6 `old` 分支当前方向配置
+
+已经经过首轮离地实测：
+
+```c
+#define APP_MOTOR_LEFT_DIRECTION_INVERTED    true
 #define APP_MOTOR_RIGHT_DIRECTION_INVERTED   false
 #define APP_ENCODER_LEFT_DIRECTION_INVERTED  false
 #define APP_ENCODER_RIGHT_DIRECTION_INVERTED false
 ```
 
-正确原则：
+含义：
 
-- 上位机发正线速度时，左右轮都应产生“前进”机械方向；
-- 轮子实际向前转时，对应编码器速度也应为正。
+- 左驱动电机逻辑方向已经反相；
+- 右驱动电机保持默认；
+- 左右编码器当前不反相。
 
-如果电机正方向错误，改 `APP_MOTOR_*_DIRECTION_INVERTED`。
+**不要从其他分支复制 `false/false` 覆盖这里。**
 
-如果轮子方向正确但编码器符号相反，改 `APP_ENCODER_*_DIRECTION_INVERTED`。
+正确判断方法：
 
-不要用 PID 符号或上位机乘负号来掩盖底层方向配置错误。
+1. 正线速度时左右轮机械方向都应对应整车前进；
+2. 轮子机械向前旋转时编码器速度应为正。
+
+如果电机机械方向错，改电机 inversion。
+
+如果电机方向对但反馈符号错，改编码器 inversion。
 
 ### 14.7 ToF 阈值
 
-默认：
-
 ```text
-前方停止 300 mm，释放 400 mm
-侧方停止 200 mm，释放 300 mm
+前方停止    300 mm
+前方释放    400 mm
+侧方停止    200 mm
+侧方释放    300 mm
 ```
 
-停止阈值和释放阈值之间有滞回，避免距离在边界附近来回抖动。
+释放距离大于停止距离是为了形成滞回，避免抖动。
 
 ### 14.8 遥测周期
 
-默认：
-
 ```text
-基础状态 100 ms
-轮速/里程计 20 ms
-IMU 20 ms
-ToF 50 ms
+基础状态      100 ms
+轮速/里程计    20 ms
+IMU             20 ms
+ToF             50 ms
 ```
 
-不要为了“数据越快越好”把所有遥测都设成 1 ms，这会增加串口和任务负担。
+### 14.9 正式运动门禁
+
+```c
+#define APP_MOTION_OUTPUT_ENABLED 0U
+```
+
+这是现场最容易误判的配置，请每次交付前明确记录当前值。
 
 ---
 
-## 15. 独立电机测试固件
+## 15. 左右驱动电机独立测试
 
-正式上车前必须建议做一次。
-
-### 15.1 打开测试目标
-
-在仓库根目录：
+### 15.1 开启目标
 
 ```powershell
 cmake --preset Debug -DBUILD_MOTOR_TEST_FIRMWARE=ON
 ```
 
-### 15.2 编译 RZ7889 电机测试
+### 15.2 编译
 
 ```powershell
 cmake --build --preset Debug --target JINGFANG_motor_test --parallel
 ```
 
-该目标构建后会自动生成 `.elf` 和 `.hex`。
+构建后会自动生成 `.elf` 和 `.hex`。
 
-通常可在 `build/Debug/Tests/MotorTest/` 附近找到对应目标文件；如果不确定，在 `build/Debug` 中搜索：
+通常在：
+
+```text
+build/Debug/Tests/MotorTest/
+```
+
+附近。
+
+如果找不到，直接在 `build/Debug` 搜索：
 
 ```text
 JINGFANG_motor_test.hex
 ```
 
-### 15.3 另一个测试目标
+### 15.3 测试注意事项
 
-工程还保留：
+必须悬空左右轮。
+
+检查：
+
+- 左右轮方向；
+- 零命令是否停止；
+- 正反切换；
+- 电机驱动温度；
+- 电源电流；
+- 是否有异常噪声或机械卡滞。
+
+### 15.4 TB6612 测试目标
+
+工程还有：
 
 ```text
 JINGFANG_tb6612_motor_test
 ```
 
-它只用于独立 TB6612 测试，不进入正式 `JINGFANG_robot` 固件。除非你的硬件明确是 TB6612，否则不要烧这个目标。
+它只用于 TB6612 独立验证，不是正式 RZ7889 产品固件。
 
-### 15.4 电机测试必须悬空轮
-
-检查：
-
-- 左轮是否按预期方向转；
-- 右轮是否按预期方向转；
-- 0 占空比是否停止；
-- 正负方向切换是否正确；
-- 电机驱动无异常发热；
-- 电源电流是否正常。
-
-如果方向不对，先改方向配置，不要直接落地测试。
+硬件不是 TB6612 时不要烧这个目标。
 
 ---
 
-## 16. 独立传感器硬件测试固件
+## 16. `old` 分支升降杆 DRV3 独立测试
 
-### 16.1 启用目标
+`old` 分支额外提供：
+
+```text
+Tests/LiftTest/
+```
+
+目标：
+
+```text
+JINGFANG_lift_test
+```
+
+这个测试：
+
+- 不链接正式 App；
+- 不运行底盘 PID；
+- 不运行编码器、IMU、ToF；
+- 不接收正式上位机控制；
+- **不会让左右轮动作。**
+
+### 16.1 当前 DRV3 引脚
+
+```text
+PA1 = DRV3_FI
+PA0 = DRV3_BI
+```
+
+LiftTest 中作为 GPIO 使用，不做 PWM 调速。
+
+### 16.2 已实测方向
+
+当前接线：
+
+```text
+FI = 高
+BI = 低
+```
+
+对应升降杆：
+
+```text
+上升
+```
+
+反向理论命令：
+
+```text
+FI = 低
+BI = 高
+```
+
+停止：
+
+```text
+FI = 低
+BI = 低
+```
+
+### 16.3 测试流程
+
+当前独立测试：
+
+1. 上电 coast 3 秒；
+2. FI 高 / BI 低运行 2 秒；
+3. FI/BI 双低；
+4. 永久 coast；
+5. 不自动重复。
+
+### 16.4 编译 LiftTest
+
+```powershell
+cmake --preset Debug -DBUILD_LIFT_TEST_FIRMWARE=ON
+cmake --build --preset Debug --target JINGFANG_lift_test --parallel
+```
+
+输出通常在：
+
+```text
+build/Debug/Tests/LiftTest/JINGFANG_lift_test.elf
+build/Debug/Tests/LiftTest/JINGFANG_lift_test.hex
+```
+
+详细实机说明：
+
+[Tests/LiftTest/README.md](../Tests/LiftTest/README.md)
+
+首次升降测试仍应准备快速断开电机电源。
+
+---
+
+## 17. 编码器 / IMU / ToF 独立硬件测试
+
+先开启：
 
 ```powershell
 cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
 ```
 
-### 16.2 可用目标
+可用目标：
 
 | 目标 | 用途 |
 | --- | --- |
-| `JINGFANG_encoder_hw_test` | AB 霍尔编码器 |
-| `JINGFANG_mt6701_hw_test` | MT6701 磁编码器 |
+| `JINGFANG_encoder_hw_test` | AB 霍尔 |
+| `JINGFANG_mt6701_hw_test` | MT6701 |
 | `JINGFANG_imu_hw_test` | IMU |
-| `JINGFANG_tof_hw_test` | 三路 ToF |
-| `JINGFANG_uart_stress_hw_test` | UART DMA 压力测试 |
-| `JINGFANG_uart_text_hw_test` | UART 文本测试 |
+| `JINGFANG_tof_hw_test` | ToF |
+| `JINGFANG_uart_stress_hw_test` | UART DMA 压测 |
+| `JINGFANG_uart_text_hw_test` | UART 文本诊断 |
 
-例如编译 IMU：
+例如：
 
 ```powershell
+cmake --build --preset Debug --target JINGFANG_encoder_hw_test --parallel
 cmake --build --preset Debug --target JINGFANG_imu_hw_test --parallel
-```
-
-编译 ToF：
-
-```powershell
 cmake --build --preset Debug --target JINGFANG_tof_hw_test --parallel
 ```
 
-独立硬件测试目标会在链接后自动生成 HEX，方便直接烧录。
+这些目标会自动生成同名 HEX。
 
-完成测试后，记得重新烧回正式：
+测试完后不要忘记重新烧回：
 
 ```text
-JINGFANG_robot.elf / JINGFANG_robot.hex
+JINGFANG_robot.elf
 ```
+
+或正式 HEX。
 
 ---
 
-## 17. 主机单元测试（开发人员可选）
+## 18. 主机单元测试
 
-这一节不是客户烧录必需步骤，主要用于修改源码后的软件回归。
+这部分主要给修改 STM32 源码的研发人员。
 
-主机测试不使用 Arm 编译器，而使用电脑上的本地 C 编译器。
+主机测试使用电脑本地 C 编译器，不使用 Arm GCC。
 
-如果电脑已经有 GCC/Clang/MSVC，可执行：
+如果已有 GCC / Clang / MSVC：
 
 ```powershell
 cmake -S Tests -B build/host-tests -G Ninja
@@ -839,17 +1013,28 @@ cmake --build build/host-tests --parallel
 ctest --test-dir build/host-tests --output-on-failure
 ```
 
-测试覆盖协议、CRC、命令序列、参数、状态机、运动学、控制器、编码器、IMU、避障等模块。
+覆盖：
 
-如果客户电脑没有桌面 C 编译器，可以跳过这一节，不影响 STM32 固件正常交叉编译。
+- RobotState；
+- CRC；
+- UART V2 parser；
+- 命令序列；
+- 参数处理；
+- 编码器；
+- IMU；
+- ToF；
+- 运动学；
+- 控制器。
+
+客户电脑没有桌面 C 编译器时可以跳过，不影响 STM32 正式固件编译。
 
 ---
 
-## 18. 软件 API：应该调用哪一层
+## 19. STM32 二次开发 API
 
-如果客户需要二次开发 STM32 端功能，请尽量使用 `Firmware/Services/Inc` 和 `Firmware/Control/Inc` 暴露的接口，而不是直接进入底层驱动内部。
+普通二次开发优先使用 `Services` 和 `Control` 的公共头文件。
 
-### 18.1 应用入口
+### 19.1 App
 
 ```c
 void App_Run(void *argument);
@@ -861,43 +1046,31 @@ void App_Run(void *argument);
 Firmware/App/Inc/app.h
 ```
 
-正常产品无需自己再次调用。FreeRTOS 的 `systemTask` 已经调用它。
+FreeRTOS 已经调用，不要自己重复启动。
 
-### 18.2 通信服务
-
-头文件：
-
-```text
-Firmware/Services/Inc/communication.h
-```
-
-主要接口：
+### 19.2 Communication
 
 ```c
 bool Communication_Start(uint16_t max_fragment_length);
 CommunicationStats Communication_GetStats(void);
 ```
 
-`Communication_Start()` 已由 `App_Run()` 调用。普通业务不要重复启动。
-
-`Communication_GetStats()` 可用于诊断：
-
-- 有效帧数；
-- 长度错误；
-- CRC 错误；
-- 协议版本错误；
-- UART 错误；
-- DMA 覆盖丢字节。
-
-### 18.3 RobotState
-
-头文件：
+文件：
 
 ```text
-Firmware/Services/Inc/robot_state.h
+Firmware/Services/Inc/communication.h
 ```
 
-常用：
+统计包含：
+
+- 有效协议帧；
+- 长度错误；
+- CRC 错误；
+- 版本错误；
+- UART 错误；
+- DMA overrun。
+
+### 19.3 RobotState
 
 ```c
 RobotStateSnapshot RobotState_GetSnapshot(uint32_t now_ms);
@@ -908,17 +1081,15 @@ void RobotState_AssertEstop(void);
 void RobotState_ReleaseEstop(void);
 ```
 
-新功能涉及运动安全时，应接入 RobotState，而不是自己增加一个与状态机无关的全局 bool。
-
-### 18.4 AB 编码器
-
-头文件：
+文件：
 
 ```text
-Firmware/Services/Inc/encoder.h
+Firmware/Services/Inc/robot_state.h
 ```
 
-主要接口：
+新增安全功能应接入 RobotState，不要自己做旁路全局开关。
+
+### 19.4 AB 编码器
 
 ```c
 bool Encoder_Start(const EncoderConfig *config);
@@ -927,34 +1098,30 @@ bool Encoder_GetSnapshot(EncoderSnapshot *snapshot);
 bool Encoder_GetWheelSpeedFeedback(WheelSpeedFeedbackSnapshot *feedback);
 ```
 
-正式应用已经周期调用 `Encoder_Update()`。如果只是读取结果，请调用快照接口，不要再次初始化硬件。
+文件：
 
-### 18.5 MT6701
+```text
+Firmware/Services/Inc/encoder.h
+```
 
-服务层文件：
+正式 App 已经维护更新周期，业务读取时只读快照。
+
+### 19.5 MT6701
+
+服务层：
 
 ```text
 Firmware/Services/Inc/magnetic_encoder.h
 ```
 
-底层设备文件：
+设备层：
 
 ```text
 Firmware/Devices/MT6701/Inc/mt6701.h
 Firmware/Devices/MT6701/Inc/mt6701_board.h
 ```
 
-正常 App 通过 `APP_USE_MAGNETIC_ENCODER` 在 AB 霍尔和 MT6701 之间二选一，上层控制器得到统一的 `WheelSpeedFeedbackSnapshot`。
-
-### 18.6 IMU
-
-头文件：
-
-```text
-Firmware/Services/Inc/imu.h
-```
-
-主要接口：
+### 19.6 IMU
 
 ```c
 bool Imu_Start(const ImuConfig *config);
@@ -962,58 +1129,54 @@ bool Imu_GetSnapshot(ImuSnapshot *snapshot);
 ImuStats Imu_GetStats(void);
 ```
 
-读取姿态时使用 `Imu_GetSnapshot()`，不要直接从 UART DMA buffer 取数据。
-
-### 18.7 ToF / 避障
-
-头文件：
+文件：
 
 ```text
-Firmware/Services/Inc/obstacle.h
+Firmware/Services/Inc/imu.h
 ```
 
-主要接口：
+不要直接读 UART DMA buffer。
+
+### 19.7 ToF
 
 ```c
 bool Obstacle_Start(const ObstacleConfig *config);
 bool Obstacle_GetSnapshot(ObstacleSnapshot *snapshot);
 ```
 
-快照包含：
-
-- front/left/right 距离；
-- valid mask；
-- blocked mask；
-- unavailable mask；
-- 厂商 range status；
-- 样本时间戳。
-
-### 18.8 底盘运动学
-
-头文件：
+文件：
 
 ```text
-Firmware/Control/Inc/chassis_kinematics.h
+Firmware/Services/Inc/obstacle.h
 ```
 
-接口：
+快照包括：
+
+```text
+front/left/right distance
+valid_mask
+blocked_mask
+unavailable_mask
+range status
+sample timestamp
+```
+
+### 19.8 底盘运动学
 
 ```c
 bool ChassisKinematics_TwistToWheelSetpoint(...);
 bool ChassisKinematics_WheelFeedbackToTwist(...);
 ```
 
-它是纯控制数学层。不要在这里读 UART、GPIO 或 FreeRTOS 对象。
-
-### 18.9 底盘控制器
-
-头文件：
+文件：
 
 ```text
-Firmware/Control/Inc/chassis_controller.h
+Firmware/Control/Inc/chassis_kinematics.h
 ```
 
-主要接口：
+保持纯数学逻辑，不要在这里访问 UART/GPIO/FreeRTOS。
+
+### 19.9 ChassisController
 
 ```c
 bool ChassisController_Init(...);
@@ -1021,32 +1184,15 @@ void ChassisController_Reset(...);
 bool ChassisController_Update(...);
 ```
 
-`Update()` 输入：
-
-- 最新 ChassisCommand；
-- 左右轮反馈；
-- IMU 航向反馈；
-- 当前毫秒时间。
-
-输出：
-
-- 限幅后的 twist；
-- 航向修正；
-- 左右轮目标；
-- 左右轮 PID 输出；
-- 命令/反馈有效性诊断。
-
-正式 App 已经维护唯一的主控制器实例。普通业务不要创建第二套同时驱动电机的控制环。
-
-### 18.10 协议编解码
-
-头文件：
+文件：
 
 ```text
-Firmware/Protocol/Inc/chassis_protocol.h
+Firmware/Control/Inc/chassis_controller.h
 ```
 
-主要接口：
+正式 App 只维护一个主控制器实例。
+
+### 19.10 协议编解码
 
 ```c
 bool ChassisProtocolParser_Init(...);
@@ -1054,78 +1200,62 @@ size_t ChassisProtocolParser_Process(...);
 bool ChassisProtocol_EncodeFrame(...);
 ```
 
-它支持 DMA 环形流上的零拷贝 payload view。解析回调中的 payload 指针只在回调期间有效，不要把指针保存到以后使用。
+文件：
+
+```text
+Firmware/Protocol/Inc/chassis_protocol.h
+```
+
+解析回调里的 payload view 只在回调期间有效，不要把内部 DMA 指针保存起来长期使用。
 
 ---
 
-## 19. 工程目录：哪些能改，哪些尽量别改
+## 20. 哪些目录可以改
 
-### 19.1 `Firmware/App`
+### `Firmware/App`
 
-**最常改。**
+最常改。
 
-- `app_config.h`：产品配置；
-- `app.c`：启动顺序和唯一主控制链。
+- `app_config.h`：参数；
+- `app.c`：总体装配。
 
-### 19.2 `Firmware/Services`
+### `Firmware/Services`
 
-业务服务层。
+适合业务服务、任务、状态快照和聚合。
 
-适合新增：
+### `Firmware/Control`
 
-- 新传感器服务；
-- 新安全状态；
-- 新遥测聚合；
-- 新业务状态机。
+适合运动学、PID、滤波、控制算法。
 
-### 19.3 `Firmware/Control`
+### `Firmware/Protocol`
 
-尽量保持硬件无关。
+适合线上二进制格式。
 
-适合新增：
+协议变化必须同时修改上位机。
 
-- 控制器；
-- 滤波；
-- 运动学；
-- 限幅和估计器。
+### `Firmware/Devices`
 
-### 19.4 `Firmware/Devices`
+具体芯片驱动。
 
-设备驱动。
+### `Firmware/Platform`
 
-适合放具体芯片：
+HAL / RTOS 平台适配。
 
-- RZ7889；
-- AB 编码器板级驱动；
-- Hiwonder IMU；
-- MT6701；
-- VL53L0X / VL53L1X。
+普通客户不要随意改。
 
-### 19.5 `Firmware/Platform`
+### `Core / Drivers / Middlewares`
 
-STM32 HAL 适配。
+大部分是 CubeMX / HAL / FreeRTOS 内容。
 
-普通客户尽量不要改。这里涉及：
+只是调轮径、PID、方向、ToF 阈值时不要先改这里。
 
-- I2C；
-- UART DMA；
-- DMA ring cursor；
-- CRC；
-- 系统时间和 panic。
-
-### 19.6 `Core/Drivers/Middlewares`
-
-大部分来自 STM32CubeMX / STM32 HAL / FreeRTOS。
-
-如果只是调速度、轮径、协议或传感器，不要先修改这里。
-
-修改 `.ioc` 并重新生成代码前，应先提交/备份当前工程，避免覆盖人工代码。
+修改 `.ioc` 并重新生成代码前必须先做 Git 提交或备份。
 
 ---
 
-## 20. 常见问题排查
+## 21. 常见问题排查
 
-### 20.1 `cmake --preset Debug` 找不到 Ninja
+### 21.1 CMake 找不到 Ninja
 
 现象：
 
@@ -1135,14 +1265,13 @@ CMake was unable to find a build program corresponding to "Ninja"
 
 处理：
 
-1. 安装 Ninja；
-2. 确认 `ninja --version` 正常；
-3. 关闭并重新打开 PowerShell；
-4. 删除 `build/Debug` 后重新执行 `cmake --preset Debug`。
+```powershell
+ninja --version
+```
 
-### 20.2 找不到 `arm-none-eabi-gcc`
+如果失败，安装 Ninja 并加入 PATH，然后删除 `build/Debug` 重新配置。
 
-现象：
+### 21.2 找不到 Arm GCC
 
 ```text
 arm-none-eabi-gcc: command not found
@@ -1150,12 +1279,13 @@ arm-none-eabi-gcc: command not found
 
 处理：
 
-1. 找到 Arm GNU Toolchain 的 `bin` 目录；
-2. 加入系统 PATH；
-3. 新终端执行 `arm-none-eabi-gcc --version`；
-4. 删除 `build/Debug` 再配置。
+1. 找到 Toolchain `bin`；
+2. 加 PATH；
+3. 新开 PowerShell；
+4. 执行 `arm-none-eabi-gcc --version`；
+5. 删除旧构建目录重新配置。
 
-### 20.3 编译成功但不知道文件在哪里
+### 21.3 编译成功但不知道固件在哪
 
 正式 Debug：
 
@@ -1169,91 +1299,101 @@ build/Debug/JINGFANG_robot.elf
 build/Release/JINGFANG_robot.elf
 ```
 
-测试固件可直接在 `build/Debug` 搜索对应目标名，例如：
+测试固件可在 `build/Debug` 搜索目标名。
 
-```text
-JINGFANG_imu_hw_test.hex
-```
+### 21.4 烧录成功但车不动
 
-### 20.4 烧录成功但电机不转
-
-首先检查：
+第一件事检查：
 
 ```c
 #define APP_MOTION_OUTPUT_ENABLED 0U
 ```
 
-如果仍为 0，这是**正常安全行为**，不是故障。
+如果是 0，正式应用不运动是预期行为。
 
-如果已经为 1，再依次检查：
+如果已经为 1，再检查：
 
-1. 是否持续收到新鲜 `CMD_CHASSIS_TWIST`；
-2. 是否正确切到 ACTIVE/MANUAL；
-3. `TELEM_BASE_STATE.robot_state`；
+1. Twist 是否持续发送；
+2. 是否 ACTIVE/MANUAL；
+3. `robot_state`；
 4. `active_faults`；
 5. `motion_inhibits`；
 6. `motion_allowed`；
-7. ESTOP 是否锁存；
-8. 编码器反馈是否有效；
-9. ToF 是否认为前方被阻挡；
-10. 电机动力电源和驱动是否正常。
+7. ESTOP；
+8. 编码器反馈；
+9. ToF blocked/unavailable；
+10. 电机电源。
 
-### 20.5 车一使能就马上停
+### 21.5 一使能就停
 
 常见原因：
 
-- 速度命令没有持续发送；
 - 250 ms 命令超时；
-- 编码器反馈过期；
-- ToF unavailable/blocked；
-- RobotState 进入 FAULT；
-- IMU/通信/调度相关故障。
+- 上位机只发了一帧速度；
+- 编码器反馈超时；
+- ToF 阻挡；
+- RobotState FAULT；
+- 传感器故障。
 
-不要第一时间把超时改成几秒来“解决”，先找上位机为什么没有按周期发命令。
+不要先把超时改成几秒掩盖问题。
 
-### 20.6 车前进时左右轮一个正一个负
+### 21.6 左右轮方向不对
 
-先悬空轮。
+`old` 当前：
+
+```c
+APP_MOTOR_LEFT_DIRECTION_INVERTED  = true
+APP_MOTOR_RIGHT_DIRECTION_INVERTED = false
+```
+
+这是已经实测过的当前基线。
+
+如果更换电机、驱动接线或机械方向，必须重新悬空验证。
+
+### 21.7 轮子方向正确但编码器符号错
+
+当前：
+
+```c
+APP_ENCODER_LEFT_DIRECTION_INVERTED  = false
+APP_ENCODER_RIGHT_DIRECTION_INVERTED = false
+```
+
+必要时只修改对应编码器方向，不要通过上位机乘负号掩盖。
+
+### 21.8 里程计比例明显不对
 
 检查：
 
-```c
-APP_MOTOR_LEFT_DIRECTION_INVERTED
-APP_MOTOR_RIGHT_DIRECTION_INVERTED
+```text
+APP_ENCODER_POLE_PAIRS = 12
+APP_ENCODER_GEAR_RATIO = 30
+APP_ENCODER_COUNTS_PER_REVOLUTION = 1440
 ```
 
-让逻辑正速度对应真实车辆前进。
+同时检查轮周长：
 
-### 20.7 电机方向对，但里程计方向反
+```text
+408 mm
+```
+
+### 21.9 UART 完全无数据
 
 检查：
 
-```c
-APP_ENCODER_LEFT_DIRECTION_INVERTED
-APP_ENCODER_RIGHT_DIRECTION_INVERTED
-```
+- 用的是 USART1；
+- 921600；
+- 8N1；
+- TX/RX 交叉；
+- 共地；
+- 上位机发的是二进制字节，不是 ASCII 十六进制字符串；
+- CRC16-Modbus；
+- 小端；
+- LEN 只统计 payload。
 
-电机方向配置和编码器方向配置是两件事。
+### 21.10 一直收到 NACK
 
-### 20.8 UART 完全收不到数据
-
-依次检查：
-
-- 是否连接 USART1，而不是 USART2；
-- 波特率是否 921600；
-- TX/RX 是否交叉；
-- GND 是否共地；
-- 8N1 是否正确；
-- 上位机是否发送二进制数据而不是十六进制字符串文本；
-- CRC 是否 CRC16-Modbus；
-- LEN 是否只表示 payload 长度；
-- 多字节字段是否小端。
-
-可读取 `Communication_GetStats()` 或基础遥测诊断 CRC/长度/UART/DMA 错误。
-
-### 20.9 能收到帧但总是 NACK
-
-检查 NACK 的 `status`：
+status：
 
 ```text
 0 OK
@@ -1266,155 +1406,173 @@ APP_ENCODER_RIGHT_DIRECTION_INVERTED
 7 INTERNAL
 ```
 
-再检查 `detail`。
+常见原因：
 
-常见情况：
+- reserved 没填 0；
+- payload 长度错；
+- 当前状态不允许；
+- 参数范围错；
+- 设置了当前不支持的 SAVE。
 
-- reserved 字段没有填 0；
-- payload 长度不对；
-- 当前状态不允许使能；
-- `SAVE` 参数标志被拒绝，因为当前没有非易失参数保存；
-- 参数类型或范围错误。
+### 21.11 PARAM_SET 为什么掉电失效
 
-### 20.10 PARAM_SET 为什么保存不了
+当前没有实现非易失参数存储。
 
-当前固件没有实现非易失参数存储。
+运行时参数重启后会回到编译配置。
 
-`SAVE` 会返回 `DENIED`，这是设计行为。
+`SAVE` 被拒绝是当前设计行为。
 
-目前可写的是部分运行时参数，掉电后会恢复编译配置。需要永久参数保存时，应另外实现 Flash/EEPROM 参数服务，不能假设现有 `PARAM_SET` 已经落盘。
+### 21.12 为什么没有电池遥测
 
-### 20.11 电池遥测为什么没有
+`TELEM_BATTERY` 只是协议保留号。
 
-协议保留 `TELEM_BATTERY (0x84)`，但当前工程尚未接入真实电压/电流/SOC 采样，因此不会正常调度电池帧。
+当前没有真实电压、电流、SOC 采样，所以不会正常发送 0x84。
 
-不要在上位机把“没收到 0x84”直接判成整机通信故障。
+### 21.13 LiftTest 烧进去左右轮为什么没反应
+
+这是正常的。
+
+`JINGFANG_lift_test` 故意不运行左右底盘电机控制，只验证 DRV3 升降杆。
+
+测试后请重新烧回正式固件。
 
 ---
 
-## 21. 修改代码后的最低验证要求
+## 22. 修改代码后的最低验证要求
 
-### 21.1 只改文档
+只改文档：
 
-不需要烧录。
+```text
+无需烧录
+```
 
-### 21.2 只改 `app_config.h`
+只改 `app_config.h`：
 
-至少：
-
-1. Debug 全量编译成功；
+1. Debug 编译；
 2. 烧录；
-3. 检查基础遥测；
-4. 如果涉及电机/编码器/速度/PID，做悬空轮测试。
+3. 看基础遥测；
+4. 涉及电机、编码器、PID、速度时悬空验证。
 
-### 21.3 改协议
+改协议：
 
-至少：
+至少跑：
 
-- `chassis_protocol_test`；
-- `communication_codec_test`；
-- `communication_command_sequence_test`；
-- 实机 UART 测试；
-- 与上位机同步升级协议实现。
+```text
+chassis_protocol_test
+communication_codec_test
+communication_command_sequence_test
+```
 
-协议字段一旦改变，应同步更新：
+并同步：
 
 ```text
 Docs/uart_protocol_v2.md
-Firmware/Protocol/Inc/chassis_protocol.h
+STM32 协议代码
 上位机协议代码
-相关测试
+测试
 ```
 
-### 21.4 改控制器/PID/运动学
+改控制器 / PID / 运动学：
 
-至少：
+至少验证：
 
 - 主机单元测试；
 - 悬空轮；
 - 低速直线；
-- 低速原地转向；
+- 低速转向；
 - 命令超时；
 - 急停；
-- 编码器断开/异常反馈安全测试。
+- 编码器异常安全行为。
 
 ---
 
-## 22. 给上位机开发人员的最小集成清单
+## 23. RK3576 / ROS2 最小集成清单
 
-如果客户只负责 RK3576/ROS2，不修改 STM32，至少要完成：
+上位机至少需要：
 
-- [ ] 打开 USART1，921600 8N1；
-- [ ] 实现 V2 帧打包；
-- [ ] 实现 CRC16-Modbus；
-- [ ] `SEQ` 每条新命令递增并允许 255→0 回绕；
-- [ ] 持续发送 `CMD_CHASSIS_TWIST`；
-- [ ] 实现 `CMD_MODE`；
-- [ ] 实现 `CMD_ESTOP`；
+- [ ] USART1 921600 8N1；
+- [ ] V2 帧打包；
+- [ ] CRC16-Modbus；
+- [ ] SEQ 递增和 255→0 回绕；
+- [ ] 周期发送 `CMD_CHASSIS_TWIST`；
+- [ ] `CMD_MODE`；
+- [ ] `CMD_ESTOP`；
 - [ ] 解析 `TELEM_BASE_STATE`；
 - [ ] 解析 `TELEM_WHEEL_ODOM`；
 - [ ] 解析 `TELEM_IMU`；
 - [ ] 解析 `TELEM_TOF`；
 - [ ] 解析 ACK/NACK；
-- [ ] 对 active_faults、motion_inhibits、estop_latched 做 UI 告警；
-- [ ] 通信断开后上位机自身也进入停车/不可使能状态；
-- [ ] 不依赖 `TELEM_BATTERY`，直到 MCU 真实电池采样实现。
+- [ ] 显示 faults/inhibits/estop；
+- [ ] 通信断开后上位机自己也禁止运动。
 
-ROS2 推荐映射：
+ROS2 推荐：
 
 ```text
-/cmd_vel            → CMD_CHASSIS_TWIST
-模式/人工控制        → CMD_MODE
-急停                 → CMD_ESTOP
-TELEM_WHEEL_ODOM     → odom / 融合输入
-TELEM_IMU            → imu / 融合输入
-TELEM_TOF            → 近距离避障/回仓输入
-TELEM_BASE_STATE     → 状态面板/故障管理
+/cmd_vel        → CMD_CHASSIS_TWIST
+模式             → CMD_MODE
+急停             → CMD_ESTOP
+WHEEL_ODOM       → odom / localization
+IMU              → imu / localization
+TOF              → 近距离避障
+BASE_STATE       → 状态面板
 ```
 
 ---
 
-## 23. 给 STM32 二次开发人员的最小规范
+## 24. STM32 二次开发规则
 
-新增模块时建议遵循：
+建议：
 
-1. 芯片寄存器/厂商 API 放 `Devices`；
+1. 具体芯片驱动放 `Devices`；
 2. HAL/RTOS 适配放 `Platform`；
-3. 设备状态聚合、线程、快照放 `Services`；
-4. 数学控制逻辑放 `Control`；
+3. 任务和快照放 `Services`；
+4. 数学控制放 `Control`；
 5. 线上格式放 `Protocol`；
-6. 总体装配和参数放 `App`；
-7. 对外头文件放各模块 `Inc`；
-8. 复杂实现和内部共享结构不要塞进公共头文件；
-9. ISR 只做必要采集/通知，不在中断里跑复杂协议业务；
-10. 共享实时数据尽量通过现有快照/mailbox 模式传递；
-11. 任何失败路径都要考虑“电机应该做什么”；
-12. 新协议、新状态、新参数必须同步文档和测试。
+6. 参数和装配放 `App`；
+7. 对外 API 放 `Inc`；
+8. ISR 不做复杂业务；
+9. 共享实时数据优先用快照/mailbox；
+10. 新功能必须考虑故障时电机行为；
+11. 协议/状态/参数变化同步文档和测试；
+12. 不要引入第二套绕过 RobotState 的运动控制链。
 
 ---
 
-## 24. 现场交付建议
+## 25. 客户交付建议
 
-给不熟悉软件的客户交付时，建议固定版本，不要让客户直接使用不断变化的 `main`。
+客户软件水平较低时，最好不要要求客户每次都自己编译。
 
-一次正式交付至少给出：
+正式交付建议提供：
 
 ```text
-1. 固件版本号 / Git commit
-2. JINGFANG_robot.hex 或 .elf
+1. 固定 Git commit
+2. 已验证的 JINGFANG_robot.hex 或 .elf
 3. 本使用手册
 4. uart_protocol_v2.md
 5. 当前 app_config.h 参数表
-6. 板卡接线图/接口定义
-7. 已验证的上位机程序版本
-8. 首次上电/急停/恢复操作说明
+6. 硬件接线图
+7. 已验证上位机版本
+8. 首次上电说明
+9. 急停/恢复说明
 ```
 
-如果客户只需要使用而不需要二次开发，最好直接给已验证的 HEX，并把“重新编译”作为高级操作，不要求现场人员每次自己构建源码。
+如果客户只负责使用，建议把：
+
+```text
+“烧录已验证 HEX”
+```
+
+作为标准流程，把：
+
+```text
+“自己改源码重新编译”
+```
+
+作为高级流程。
 
 ---
 
-## 25. 快速命令备忘
+## 26. 快速命令备忘
 
 ### 正式 Debug
 
@@ -1429,25 +1587,39 @@ cmake --build --preset Debug --parallel
 arm-none-eabi-objcopy -O ihex build/Debug/JINGFANG_robot.elf build/Debug/JINGFANG_robot.hex
 ```
 
-### 正式 Release
+### Release
 
 ```powershell
 cmake --preset Release
 cmake --build --preset Release --parallel
 ```
 
-### 电机测试
+### RZ7889 电机测试
 
 ```powershell
 cmake --preset Debug -DBUILD_MOTOR_TEST_FIRMWARE=ON
 cmake --build --preset Debug --target JINGFANG_motor_test --parallel
 ```
 
-### 编码器测试
+### 升降杆测试
+
+```powershell
+cmake --preset Debug -DBUILD_LIFT_TEST_FIRMWARE=ON
+cmake --build --preset Debug --target JINGFANG_lift_test --parallel
+```
+
+### AB 编码器测试
 
 ```powershell
 cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
 cmake --build --preset Debug --target JINGFANG_encoder_hw_test --parallel
+```
+
+### MT6701 测试
+
+```powershell
+cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
+cmake --build --preset Debug --target JINGFANG_mt6701_hw_test --parallel
 ```
 
 ### IMU 测试
@@ -1464,7 +1636,7 @@ cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
 cmake --build --preset Debug --target JINGFANG_tof_hw_test --parallel
 ```
 
-### 软件单元测试
+### 主机单元测试
 
 ```powershell
 cmake -S Tests -B build/host-tests -G Ninja
@@ -1474,29 +1646,50 @@ ctest --test-dir build/host-tests --output-on-failure
 
 ---
 
-## 26. 文档索引
+## 27. 文档索引
 
-- [仓库首页 / 快速开始](../README.md)
+- [仓库 README](../README.md)
 - [UART V2 协议](uart_protocol_v2.md)
 - [控制层说明](../Firmware/Control/README.md)
 - [设备层说明](../Firmware/Devices/README.md)
 - [AB 编码器说明](../Firmware/Devices/Encoder/README.md)
 - [MT6701 说明](../Firmware/Devices/MT6701/README.md)
 - [ToF 说明](../Firmware/Devices/ToF/README.md)
+- [升降杆 LiftTest](../Tests/LiftTest/README.md)
 
 ---
 
-## 27. 出现问题时，先收集这 8 项信息
+## 28. 出问题时请先收集这些信息
 
-为了避免“车不动”“串口不行”这种无法定位的问题，反馈给研发时至少提供：
+反馈给研发时不要只说“车不动”或“串口不行”。
 
-1. 使用的 Git commit / 交付版本；
-2. `app_config.h` 是否修改过；
-3. `APP_MOTION_OUTPUT_ENABLED` 当前值；
-4. 烧录的是哪个文件名；
-5. 完整编译错误日志或截图；
-6. `TELEM_BASE_STATE` 中 state / faults / inhibits / motion_allowed；
-7. 串口参数和接线；
-8. 问题发生前上位机最后发送的命令类型、SEQ 和 payload。
+至少提供：
 
-有这些信息，绝大多数问题都可以快速区分为：编译环境、烧录、接线、协议、状态机、传感器或电机控制问题。
+1. 当前 Git commit；
+2. 当前分支是否为 `old`；
+3. `app_config.h` 是否修改；
+4. `APP_MOTION_OUTPUT_ENABLED` 当前值；
+5. 烧录文件完整文件名；
+6. 完整编译日志；
+7. USART1 参数和接线；
+8. `TELEM_BASE_STATE` 的 state/faults/inhibits/motion_allowed；
+9. 上位机最后发送的 TYPE/SEQ/payload；
+10. 如果是运动问题，说明是否已经做悬空轮测试；
+11. 如果是里程计问题，确认是否仍为 12 极对、30:1、1440 count/轮圈；
+12. 如果是升降杆问题，说明烧录的是正式固件还是 `JINGFANG_lift_test`。
+
+这些信息通常足以快速判断问题属于：
+
+```text
+编译环境
+烧录
+硬件接线
+UART 协议
+状态机
+编码器
+IMU
+ToF
+电机方向
+升降杆
+上位机控制周期
+```
