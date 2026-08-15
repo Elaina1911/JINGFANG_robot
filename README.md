@@ -140,10 +140,8 @@ Firmware/App/Inc/app_config.h
 
 正式上车前，建议至少做一次独立硬件测试。启用测试目标：
 
-```bash
-cmake --preset Debug \
-  -DBUILD_MOTOR_TEST_FIRMWARE=ON \
-  -DBUILD_HARDWARE_TEST_FIRMWARES=ON
+```powershell
+cmake --preset Debug -DBUILD_MOTOR_TEST_FIRMWARE=ON -DBUILD_HARDWARE_TEST_FIRMWARES=ON
 ```
 
 常用目标：
