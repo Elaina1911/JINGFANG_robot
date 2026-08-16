@@ -1,22 +1,36 @@
 /**
  * @file app_config.h
- * @brief 应用任务周期、串口速率和底盘硬件标定常量。
+ * @brief JINGFANG Robot 正式产品的唯一编译期配置入口。
  *
- * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
+ * 本文件只保存跨模块的产品策略、标定值和功能选择。GPIO、复用功能、DMA、
+ * 中断和时钟等板级资源必须在 JINGFANG_robot.ioc 及各设备 *_board.c/h 中维护，
+ * 不能只修改本文件来换引脚。Tests 目录的实机测试使用各自的 *_test_config.h，
+ * 不得把测试参数混入正式产品配置。
  */
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
 
 #include <stdbool.h>
 
+/** @name 配置身份
+ * @{ */
+#define APP_CONFIG_VERSION                       1U /**< 产品配置结构版本，修改配置语义时递增。 */
+#define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
+/** @} */
+
+/** @name 系统周期与协议容量
+ * @{ */
 #define APP_SYSTEM_PERIOD_MS                    10U /**< 应用安全/控制维护周期，单位 ms。 */
 #define APP_COMMAND_TIMEOUT_MS                 250U /**< 运动命令超过该年龄后失效，单位 ms。 */
 
 /* 新底盘协议最大有效载荷，旧名字保留作兼容别名。 */
 #define APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH 64U /**< 底盘协议单帧最大 payload，单位 byte。 */
 #define APP_PROTOCOL_MAX_FRAGMENT_SIZE          APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH /**< 兼容旧名称的最大 payload 别名。 */
+/** @} */
 
-/* 控制/运动学默认参数，按当前实车尺寸落地：轮径 130mm，轮距 300mm。 */
+/** @name 底盘运动学与控制器
+ * @brief 当前实车尺寸为轮径 130 mm、轮距 300 mm。
+ * @{ */
 #define APP_WHEEL_DIAMETER_MM                  130U /**< 轮胎名义直径，单位 mm，仅用于标定记录。 */
 #define APP_WHEEL_CIRCUMFERENCE_MM             408 /**< 控制运动学使用的实测轮周长，单位 mm。 */
 #define APP_TRACK_WIDTH_MM                     300 /**< 左右动力轮接触点间距，单位 mm。 */
@@ -38,6 +52,7 @@
 #define APP_MAX_ANGULAR_MRAD_PER_S           1000 /**< 底盘角速度硬上限，单位 mrad/s。 */
 #define APP_MAX_LINEAR_ACCEL_MM_PER_S2      25000U /**< 线速度变化率硬上限，单位 mm/s²。 */
 #define APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2   50000U /**< 角速度变化率硬上限，单位 mrad/s²。 */
+/** @} */
 
 /**
  * @brief 正式应用自动运动输出门禁。
@@ -48,10 +63,20 @@
  */
 #define APP_MOTION_OUTPUT_ENABLED             0U
 
+/** @name 反馈源与方向
+ * @{ */
 /* 霍尔和磁编码器二选一。0 = AB 霍尔，1 = MT6701 磁编码。 */
 #define APP_USE_MAGNETIC_ENCODER                1U /**< 新板正式轮速反馈：两路 MT6701。 */
 
-/* 串口 IMU 与避障。 */
+/* 首轮离地实测确认 DRV1 安装方向与逻辑正方向相反，DRV2 保持默认方向。 */
+#define APP_MOTOR_LEFT_DIRECTION_INVERTED true /**< 左电机逻辑正方向反相。 */
+#define APP_MOTOR_RIGHT_DIRECTION_INVERTED false /**< 右电机逻辑正方向是否反相。 */
+#define APP_ENCODER_LEFT_DIRECTION_INVERTED false /**< 左编码器计数方向是否反相。 */
+#define APP_ENCODER_RIGHT_DIRECTION_INVERTED false /**< 右编码器计数方向是否反相。 */
+/** @} */
+
+/** @name 串口 IMU
+ * @{ */
 #define APP_IMU_TARGET_BAUDRATE             921600U /**< USART2 IMU 固定运行波特率。 */
 #define APP_IMU_BOOT_PROBE_MS                 300U /**< 启动后等待首帧的探测窗口，单位 ms。 */
 #define APP_IMU_RETRY_DELAY_MS              1000U /**< DMA/串口恢复失败后的重试间隔，单位 ms。 */
@@ -59,7 +84,10 @@
 #define APP_IMU_COMMAND_TIMEOUT_MS            20U /**< 配置命令发送超时，单位 ms。 */
 #define APP_IMU_REPORT_FLAGS                  0x1FU /**< IMU 主动上报字段位图，当前开启全量基础数据。 */
 #define APP_IMU_RETURN_RATE_CODE              0x00U /**< IMU 上报频率编码，0x00 对应 250 Hz。 */
+/** @} */
 
+/** @name ToF 避障
+ * @{ */
 #define APP_OBSTACLE_POLL_PERIOD_MS            10U /**< ToF 轮询任务周期，单位 ms。 */
 #define APP_OBSTACLE_SAMPLE_TIMEOUT_MS        150U /**< 单路样本最大允许年龄，单位 ms。 */
 #define APP_OBSTACLE_RECOVERY_INITIAL_DELAY_MS 500U /**< ToF 启动/读错后的初始退避，单位 ms。 */
@@ -68,26 +96,87 @@
 #define APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM 400U /**< 前方解除阻挡的滞回阈值，单位 mm。 */
 #define APP_OBSTACLE_SIDE_STOP_DISTANCE_MM     200U /**< 侧向阻挡阈值，单位 mm。 */
 #define APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM  300U /**< 侧向解除阻挡的滞回阈值，单位 mm。 */
+/** @} */
 
-/* 串口协议与遥测节拍。 */
+/** @name 通信轮询与遥测节拍
+ * @{ */
 #define APP_COMMUNICATION_POLL_MS              10U /**< 通信任务无事件时的最长期限，单位 ms。 */
 #define APP_TELEMETRY_BASE_STATE_PERIOD_MS    100U /**< 基础状态遥测周期，单位 ms。 */
 #define APP_TELEMETRY_WHEEL_ODOM_PERIOD_MS     20U /**< 轮速/里程计遥测周期，单位 ms。 */
 #define APP_TELEMETRY_IMU_PERIOD_MS            20U /**< IMU 遥测周期，单位 ms。 */
 #define APP_TELEMETRY_TOF_PERIOD_MS            50U /**< ToF 遥测周期，单位 ms。 */
+/** @} */
 
-/* AB 霍尔编码器基线。 */
+/** @name AB 霍尔备用反馈标定
+ * @brief 仅在 APP_USE_MAGNETIC_ENCODER 为 0 时参与正式反馈。
+ * @{ */
 #define APP_ENCODER_POLE_PAIRS                12U /**< AB 霍尔电机极对数。 */
 #define APP_ENCODER_GEAR_RATIO                30U /**< 电机轴到车轮轴的减速比，按 30:1 计算。 */
 #define APP_ENCODER_COUNTS_PER_REVOLUTION \
   (APP_ENCODER_POLE_PAIRS * 4U * APP_ENCODER_GEAR_RATIO) /**< 每车轮机械圈计数。 */
 #define APP_ENCODER_STOP_TIMEOUT_MS          1000U /**< 无新边沿判定停止的超时，单位 ms。 */
 #define APP_ENCODER_SPEED_WINDOW_MIN_COUNTS     2U /**< 窗口测速采用的最小计数差。 */
+/** @} */
 
-/* 首轮离地实测确认 DRV1 安装方向与逻辑正方向相反，DRV2 保持默认方向。 */
-#define APP_MOTOR_LEFT_DIRECTION_INVERTED true /**< 左电机逻辑正方向反相。 */
-#define APP_MOTOR_RIGHT_DIRECTION_INVERTED false /**< 右电机逻辑正方向是否反相。 */
-#define APP_ENCODER_LEFT_DIRECTION_INVERTED false /**< 左编码器计数方向是否反相。 */
-#define APP_ENCODER_RIGHT_DIRECTION_INVERTED false /**< 右编码器计数方向是否反相。 */
+/* 下列检查在预处理阶段阻止明显危险或自相矛盾的产品配置进入固件。 */
+#if (APP_CONFIG_VERSION == 0U) || (APP_HARDWARE_REVISION == 0U)
+#error "APP config identity must be non-zero"
+#endif
+
+#if (APP_SYSTEM_PERIOD_MS == 0U) || (APP_COMMAND_TIMEOUT_MS < APP_SYSTEM_PERIOD_MS)
+#error "APP command timeout must cover at least one system period"
+#endif
+
+#if (APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH == 0U) || \
+    (APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH > 64U)
+#error "APP chassis protocol payload length must be in 1..64"
+#endif
+
+#if (APP_WHEEL_DIAMETER_MM == 0U) || (APP_WHEEL_CIRCUMFERENCE_MM <= 0) || \
+    (APP_TRACK_WIDTH_MM <= 0)
+#error "APP chassis geometry must be positive"
+#endif
+
+#if (APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MIN >= APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MAX) || \
+    (APP_HEADING_PID_OUTPUT_MIN >= APP_HEADING_PID_OUTPUT_MAX)
+#error "APP PID output limits are invalid"
+#endif
+
+#if (APP_MAX_LINEAR_MM_PER_S <= 0) || (APP_MAX_ANGULAR_MRAD_PER_S <= 0) || \
+    (APP_MAX_LINEAR_ACCEL_MM_PER_S2 == 0U) || \
+    (APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2 == 0U)
+#error "APP speed and acceleration limits must be positive"
+#endif
+
+#if (APP_MOTION_OUTPUT_ENABLED > 1U) || (APP_USE_MAGNETIC_ENCODER > 1U)
+#error "APP feature selections must be 0 or 1"
+#endif
+
+#if (APP_IMU_TARGET_BAUDRATE == 0U) || (APP_IMU_SAMPLE_TIMEOUT_MS == 0U) || \
+    ((APP_IMU_REPORT_FLAGS & ~0x1FU) != 0U)
+#error "APP IMU configuration is invalid"
+#endif
+
+#if (APP_OBSTACLE_POLL_PERIOD_MS == 0U) || \
+    (APP_OBSTACLE_SAMPLE_TIMEOUT_MS < APP_OBSTACLE_POLL_PERIOD_MS) || \
+    (APP_OBSTACLE_RECOVERY_MAX_DELAY_MS < APP_OBSTACLE_RECOVERY_INITIAL_DELAY_MS) || \
+    (APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM <= APP_OBSTACLE_FRONT_STOP_DISTANCE_MM) || \
+    (APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM <= APP_OBSTACLE_SIDE_STOP_DISTANCE_MM)
+#error "APP obstacle timing or hysteresis configuration is invalid"
+#endif
+
+#if (APP_COMMUNICATION_POLL_MS == 0U) || \
+    (APP_TELEMETRY_BASE_STATE_PERIOD_MS == 0U) || \
+    (APP_TELEMETRY_WHEEL_ODOM_PERIOD_MS == 0U) || \
+    (APP_TELEMETRY_IMU_PERIOD_MS == 0U) || \
+    (APP_TELEMETRY_TOF_PERIOD_MS == 0U)
+#error "APP communication periods must be non-zero"
+#endif
+
+#if (APP_ENCODER_POLE_PAIRS == 0U) || (APP_ENCODER_GEAR_RATIO == 0U) || \
+    (APP_ENCODER_SPEED_WINDOW_MIN_COUNTS == 0U) || \
+    (APP_ENCODER_SPEED_WINDOW_MIN_COUNTS > APP_ENCODER_COUNTS_PER_REVOLUTION)
+#error "APP AB encoder calibration is invalid"
+#endif
 
 #endif /* APP_CONFIG_H */

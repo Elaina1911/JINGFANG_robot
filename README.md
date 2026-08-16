@@ -691,6 +691,15 @@ TELEM_BASE_STATE.motion_allowed
 Firmware/App/Inc/app_config.h
 ```
 
+这是正式产品唯一的编译期配置入口。当前配置身份为：
+
+```c
+#define APP_CONFIG_VERSION       1U
+#define APP_HARDWARE_REVISION    20260801U
+```
+
+`APP_CONFIG_VERSION` 在配置字段含义发生变化时递增，`APP_HARDWARE_REVISION` 用于防止把旧板参数误用于新板。该文件只放产品策略、标定值和功能选择；引脚、复用功能、DMA、中断及时钟必须同步修改 `JINGFANG_robot.ioc` 和相应 `*_board.c/h`。文件末尾带有编译期检查，非法的超时、PID 限幅、反馈源选择或 ToF 滞回配置会直接导致编译失败。
+
 ### 14.1 新板资源分配
 
 当前 `main` 使用 2026-08-01 新板资源：
@@ -1241,7 +1250,7 @@ Firmware/Protocol/Inc/chassis_protocol.h
 
 最常改。
 
-- `app_config.h`：参数；
+- `app_config.h`：正式产品唯一编译期配置入口，包含版本、标定、功能选择和合法性检查；
 - `app.c`：总体装配。
 
 ### `Firmware/Services`
