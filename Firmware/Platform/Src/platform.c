@@ -18,13 +18,14 @@ __attribute__((weak)) void Platform_PanicStopOutputs(void)
 }
 
 /**
- * @brief 初始化 I2C 总线和 CRC 自检。
+ * @brief 初始化三路 ToF I2C 总线和 CRC 自检。
  * @note 必须在任何依赖 I2C mutex 或协议 CRC 的服务启动前调用。
  */
 void Platform_Init(void)
 {
   if (!PlatformI2c_RegisterBus(&hi2c1) ||
-      !PlatformI2c_RegisterBus(&hi2c2))
+      !PlatformI2c_RegisterBus(&hi2c2) ||
+      !PlatformI2c_RegisterBus(&hi2c4))
   {
     Platform_Panic();
   }

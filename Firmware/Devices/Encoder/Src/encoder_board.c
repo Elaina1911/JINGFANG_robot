@@ -4,7 +4,7 @@
  *
  * 左轮使用 DRV1_A/DRV1_B，右轮使用 DRV2_A/DRV2_B；引脚绑定集中在
  * EncoderGpioBinding，解码核心不依赖具体 GPIO。TIM7 中断周期调用 ISR 采样，
- * 任务通过临界区复制一致快照；13 极对及四倍频每圈换算在服务层配置。
+ * 任务通过临界区复制一致快照；12 极对、四倍频和减速比换算在服务层配置。
  */
 #include "encoder_board.h"
 

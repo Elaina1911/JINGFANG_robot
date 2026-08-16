@@ -1,6 +1,6 @@
 # JINGFANG 轮式机器人固件推进记录
 
-最后更新：2026-08-01
+最后更新：2026-08-17
 
 ## 使用方式
 
@@ -12,26 +12,25 @@
 - MCU：STM32H723ZGTx，CubeMX + HAL + CMake/Ninja。
 - RTOS：FreeRTOS，使用 CMSIS-RTOS2 接口。
 - HAL 时基：TIM6；SysTick 留给 FreeRTOS。
-- 主机通信：USART1，921600、8N1、无硬件流控，DMA RX/TX。
+- 主机通信：USART3（PB10/PB11），921600、8N1、无硬件流控，DMA1
+  Stream3 RX circular + Stream4 TX；USART1 仅保留为无 DMA 扩展串口。
 - 串口 IMU：USART2（PD5/PD6），固定 921600，250 Hz 主动上报，`RETURNSET=0x1F`，
   DMA circular + idle/HT/TC + ring cursor 零拷贝解析。
-- 测距总线：两个 VL53L0X 共用 I2C1（PB6/PB7），一个 VL53L1X 独占 I2C2
-  （PF1/PF0），两路均配置为 400 kHz Fast-mode。
-- ToF 拓扑：前向 L1X 为 I2C2 `0x29`/PC2；左 L0X 为 I2C1 `0x30`/PC0；
-  右 L0X 为 I2C1 `0x31`/PC1。XSHUT 均为开漏、上电低。
+- 测距总线：前方 VL53L1X 使用 I2C4（PF14/PF15）/PD10，左侧 VL53L0X
+  使用 I2C2（PF1/PF0）/PG4，右侧 VL53L0X 使用 I2C1（PB6/PB7）/PG2；
+  三路均为 400 kHz、独占总线、默认地址 `0x29`，XSHUT 上电低。
 - CAN：当前项目不使用。
 - I/D-cache：已启用；`RAM_D2` 由 MPU 配置为共享不可缓存 DMA 区，普通数据仍使用
   D-cache，DMA 缓冲不做逐帧 cache 维护。
 - 控制安全：命令 250 ms 超时，超时后禁止运动并进入故障状态。
 - 任务优先级：系统安全任务 High；通信、避障和 IMU 任务 AboveNormal。
 - 底盘几何：两动力轮差速转向，轮径 130 mm，轮距 300 mm，控制和里程计按该基线换算。
-- 两轮电机：RZ7889，DRV1 暂定左轮、DRV2 暂定右轮，20 kHz 双输入 PWM。
-- 两路 AB 霍尔：DRV1 `A=PC5/B=PC4` 暂定左轮，DRV2 `A=PA5/B=PA4`
-  暂定右轮；TIM7 20 kHz GPIO 采样，按用户给定 13 极对、x4 解码，即
-  52 count/rev。
-- 两路 MT6701：左轮暂定 SPI4 `SCK=PE2/DO=PE5/CSN=PF5`，右轮暂定
-  SPI1 `SCK=PB3/DO=PG9/CSN=PE4`；SSI 24 bit 读角度，驱动和服务适配已
-  编译进入固件，但应用默认仍使用 AB 霍尔反馈。
+- 两轮电机：RZ7889，DRV1 左轮 PA7/PA6、DRV2 右轮 PA3/PA2，5 kHz 双输入 PWM；
+  DRV3 升降杆使用 PA1/PA0 GPIO，默认双低。
+- 两路 AB 霍尔仅保留旧板测试映射：DRV1 `A=PC5/B=PC4`、DRV2
+  `A=PC7/B=PC6`，不作为新板正式轮反馈。
+- 两路 MT6701 为新板正式反馈：左轮 SPI1 `SCK=PA5/DO=PB4/CSN=PA4`，
+  右轮 SPI2 `SCK=PA12/DO=PB14/CSN=PA11`；应用默认启用磁编码服务。
 
 ## 已完成
 
@@ -65,19 +64,19 @@
 | 2026-07-31 | 删除历史图片/文件分片解析器，保留 `ProtocolByteSpan`/`ProtocolStreamSource` 双 span 基础接口；停止发送无采样依据的电池占位遥测 | 协议回归测试、正式固件编译 |
 | 2026-07-31 | 完成 H7 DMA 内存与缓存策略：RAM_D2 32 KB 配置为 MPU 共享不可缓存区，启用 I/D-cache；USART1/2 RX DMA 提升为 HIGH，TX 保持 LOW，避免逐帧 cache 维护和控制面饥饿 | 正式固件、四个实机测试目标编译通过 |
 | 2026-08-01 | 将独立外接电机测试收敛为 TB6612：PWMA/PWMB 使用 PA7/PA3，AIN/BIN 使用 PA6/PA0/PA2/PA1，STBY 外部固定 5 V；驱动核心和板级绑定不进入正式固件 | `tb6612_test` 主机测试、TB6612/RZ7889 两个实机目标编译通过 |
-| 2026-08-01 | 将 TB6612 独立电机测试扩展为带 AB 编码器诊断：保留 PC4/PC5/PA4/PA5 编码器输入，方向脚调整为 PA6/PA0/PA2/PA1；启动 TIM7 20 kHz 采样并通过 USART1 输出 count、milli-rpm 和非法跳变统计；动作序列改为前进、后退、左转、右转 | 两路独立实机目标重新编译；待实板核对 52 count/rev、方向符号和转速 |
+| 2026-08-01 | 将 TB6612 独立电机测试扩展为带 AB 编码器诊断：保留 PC4/PC5/PA4/PA5 编码器输入，方向脚调整为 PA6/PA0/PA2/PA1；启动 TIM7 20 kHz 采样并通过 USART1 输出 count、milli-rpm 和非法跳变统计；动作序列改为前进、后退、左转、右转 | 两路独立实机目标重新编译；待实板核对 1440 wheel count/rev、方向符号和转速 |
 | 2026-07-31 | 完成首轮传感器实板联调：1 路 VL53L1X、1 路 VL53L0X 测距通过；IMU 手动配置 921600 后可稳定收数 | 确认 IMU 接插件丝印按模块信号命名，外部 TX-TX/RX-RX 对应板内 PD6_RX/PD5_TX |
 | 2026-08-01 | 修复重复 Twist 刷新运动 TTL、控制失败输出残留和 `INT32_MIN` 绝对值溢出；序号窗口明确 NEW/DUPLICATE/STALE 三态，并收敛电机、限速、ToF 与 PID 配置重复校验 | 24/24 主机测试、正式固件编译通过 |
 | 2026-08-01 | 修复 ACTIVE 被健康 IMU/ToF 回调误改为 STANDBY、8 字节 PARAM_SET 越界读取、非法 MODE 清故障副作用、IMU DMA overrun 解析顺序和 UART DMA 注册失败假初始化；IMU 固定 921600，不再切换波特率 | 25/25 主机测试、正式固件和硬件测试固件编译通过 |
 | 2026-08-01 | 协议 TYPE 改为 256 项只读直接索引表；IMU 报告长度/字段掩码和量程换算改为查表，保留具体物理量解码分支 | 25/25 主机测试、正式固件和硬件测试固件编译通过；Flash 增加约 900 B |
-| 2026-08-01 | 新增 USART1 PB14/PB15 独立收发压力测试：512 字节 DMA TX、USART1 RX circular ring 双 span 零拷贝 CRC/序号/payload 校验、overrun/UART 错误恢复、ring 峰值和任务栈水位统计；不接入正式通信和底盘主线 | `JINGFANG_uart_stress_hw_test.elf/.hex` 编译通过，25/25 主机测试通过；随后完成板内物理回环实测 |
-| 2026-08-01 | 使用 J-Link 对 PB14/PB15 板内物理回环进行 USART1 压力实测；连续运行期间 TX/RX 帧持续增长，CRC、格式、payload、序号、overrun、UART 错误和恢复失败均保持 0 | 约 15438 帧 TX、15391 帧 RX、512 字节峰值积压；差值来自每 2 s 报告窗口主动清场，不是链路错误；无 HardFault/BusFault |
+| 2026-08-01（新版图临时验证） | 新增 USART1 PB14/PB15 独立收发压力测试：512 字节 DMA TX、USART1 RX circular ring 双 span 零拷贝 CRC/序号/payload 校验、overrun/UART 错误恢复、ring 峰值和任务栈水位统计；不接入正式通信和底盘主线 | `JINGFANG_uart_stress_hw_test.elf/.hex` 编译通过，25/25 主机测试通过；随后完成板内物理回环实测 |
+| 2026-08-01（新版图临时验证） | 使用 J-Link 对 PB14/PB15 板内物理回环进行 USART1 压力实测；连续运行期间 TX/RX 帧持续增长，CRC、格式、payload、序号、overrun、UART 错误和恢复失败均保持 0 | 约 15438 帧 TX、15391 帧 RX、512 字节峰值积压；差值来自每 2 s 报告窗口主动清场，不是链路错误；无 HardFault/BusFault |
 | 2026-08-01 | 接入 CH343（COM29）完成两轮 5 分钟原始字节回显；首轮发现 FE 会让 HAL 终止 DMA RX，平台层补齐 PE/NE/FE/ORE/DMA/RTO 统一恢复；修复版复测期间 RX DMA 未停止 | 修复版无 UART 错误、DMA dropped 和恢复失败，但 PC 回显平均约 84.7 kB/s，低于 921600 理论 92.16 kB/s，导致 CH343/Windows 侧丢字节并出现 CRC/重同步错误；问题在主机回显吞吐，不是 MCU DMA ring 溢出 |
 | 2026-08-02 | 串行化 RobotState 故障位图与状态转换，补齐双 span 数量上限、通信读取空指针防护；Platform_Panic 增加板级 PWM 停机钩子，并将 Flash 初始化数组标记为只读以消除 RWE LOAD 告警 | 25/25 主机测试、正式固件和全部硬件测试固件编译通过；正式 ELF LOAD 段为 `RE/ RW`，无 `RWE` |
 
 ## 已废弃：串口图片协议
 
-用户已确认现有《上位机串口通讯协议》内容错误。USART1 DMA 环形接收、CRC
+用户已确认现有《上位机串口通讯协议》内容错误。USART3 DMA 环形接收、CRC
 封装、`ProtocolByteSpan`/`ProtocolStreamSource` 双 span 流接口作为可复用传输
 框架保留；历史图片帧、ACK/NACK 约定、分片存储解析器和状态机均已删除，不能
 作为后续接口依据。
@@ -90,8 +89,8 @@
 - 仅使用两个轮子：DRV1 暂定左轮，`FI=PA7/TIM3_CH2`、
   `BI=PA6/TIM3_CH1`；DRV2 暂定右轮，`FI=PA3/TIM2_CH4`、
   `BI=PA2/TIM2_CH3`。
-- TIM2/TIM3 输入时钟均为 275 MHz，预分频 0、ARR 13749，PWM 精确为
-  20 kHz；四路初始比较值均为 0。
+- TIM2/TIM3 输入时钟均为 275 MHz，预分频 4、ARR 10999，PWM 精确为
+  5 kHz；四路初始比较值均为 0。
 - `rz7889` 只负责真值表、方向反转和归一化占空比，不依赖 HAL；
   `motor_board` 集中维护定时器/通道映射，换引脚不需要改驱动核心。
 - `MotorOutput` 是非零 PWM 的唯一软件入口，每次写入前后均检查
@@ -120,7 +119,7 @@
   非法双位跳变。
 - `encoder_board` 集中维护当前引脚和 TIM7 绑定；换引脚只改 CubeMX 和
   `encoder_board.c`。
-- `WheelSpeedEstimator` 按 13 极对、x4 解码换算 `52 count/rev`，高速时使用
+  - `WheelSpeedEstimator` 按 12 极对、x4 解码和 30:1 减速比换算 `1440 wheel count/rev`，高速时使用
   窗口计数平均，低速单边沿时使用边沿周期，超过 1000 ms 无边沿报 0 rpm。
 - `Encoder` service 不创建新 RTOS 任务，由现有 systemTask 每 10 ms 发布
   快照：累计 count、milli-rpm、edge count、最近边沿时间/周期、AB 状态和
@@ -128,16 +127,16 @@
 - 控制层新增增量式 PID 与 `WheelSpeedController`：它吃统一的
   `WheelSpeedFeedbackSnapshot`，AB 霍尔和磁编码都可以通过同一 source
   contract 喂给它；目前还没接到自动非零 PWM 输出。
-- 功率板图上出现过 12 PPR 字样，和用户给定 13 极对冲突；当前实现按 13，
-  但实板必须用一圈机械转动验证 52 count/rev 是否正确。
+  - 当前按用户确认的 12 对极、四倍频和 30:1 减速比配置 1440 wheel count/rev；
+  实板仍需用一圈车轮机械转动验证计数，若霍尔在减速器后则应去掉减速比因子。
 
 ## 已完成待实板：两路 MT6701 磁编码基线
 
-- 当前按主控原理图的两路 SPI 外接座接入：左轮暂定 SPI4，
-  `SCK=PE2`、`DO/MISO=PE5`、`CSN=PF5`；右轮暂定 SPI1，
-  `SCK=PB3`、`DO/MISO=PG9`、`CSN=PE4`。
-- MT6701 SSI 只需要 `CSN/CLK/DO` 三根线；`PE6/PD7` 作为 MOSI 配置，
-  仅用于 STM32 HAL 全双工 dummy transmit 产生时钟，传感器侧可不接。
+- 2026-08-01 新板两路 SPI 外接座：左轮 SPI1，`SCK=PA5`、
+  `DO/MISO=PB4`、`CSN=PA4`；右轮 SPI2，`SCK=PA12`、
+  `DO/MISO=PB14`、`CSN=PA11`。
+- MT6701 SSI 只需要 `CSN/CLK/DO` 三根线；MOSI 不引出。STM32 HAL 仍用
+  全双工 dummy transmit 产生时钟。
 - SPI 使用 CPOL=0、CPHA=2EDGE：MT6701 在上升沿改变 DO，MCU 在下降沿
   采样。两路均使用手动 CS 和 3 字节阻塞短帧读取，暂不上 DMA。
 - `mt6701` core 不依赖 HAL，负责 24 bit 帧解析、CRC6 校验、磁场/按压/
@@ -172,17 +171,18 @@
 - 前向采用 300/400 mm 停止/释放迟滞并全局禁止运动；左右采用 200/300 mm，
   当前只发布方向状态，等待运动控制层实现按方向限速。
 
-保留的串口 RX 框架事实如下：
+当前底盘串口协议与 RX 框架事实如下：
 
-- USART1 RX 使用 1024 字节循环 DMA，DMA 区位于 `RAM_D2`，ISR 不复制数据。
+- USART3 RX 使用 1024 字节循环 DMA，DMA 区位于 `RAM_D2`，ISR 不复制数据。
 - HT、TC、IDLE 回调只推进生产游标并唤醒通信任务；RX DMA HT 中断不能关闭。
 - 解析器可直接读取 DMA 环形区，跨尾部时使用两个只读 span；span 只在同步
   回调期间有效。
-- 当前硬件 CRC 后端配置为 CRC16-Modbus，并通过 `"123456789" = 0x4B37`
-  自检。这只证明该后端实现正确，不代表新协议必须继续使用此 CRC。
-- 代码中 `AA 55`、128 字节长度和旧 CRC 帧格式仅用于保留半包、粘包、错头、
-  超长、CRC 错误和 DMA 回绕的回归测试，不是有效业务协议。
-- 不实现旧协议的图片分片、ACK/NACK、存储和 TX 状态机。
+- 底盘协议 V2 使用 `AA 55 VER TYPE SEQ FLAGS LEN PAYLOAD CRC16-Modbus`，
+  最大 payload 64 字节；硬件 CRC 通过 `"123456789" = 0x4B37` 自检。
+- 解析器覆盖半包、粘包、错头、超长、CRC 错误、DMA 回绕、重复和旧序号命令；
+  payload 通过一到两个只读 span 解码，不复制完整帧。
+- 已实现速度、模式、急停、参数、时间同步、ACK/NACK、基础状态、轮式里程计、
+  IMU 和三路 ToF；协议不包含图片分片、图片存储或图传状态机。
 
 ## 验证清单
 
@@ -190,19 +190,19 @@
 | --- | --- | --- |
 | CubeMX CRC16-Modbus 后端及再生成 | 完成 | 当前后端参数正确；新协议仍需重新确认 CRC 规格 |
 | CRC 标准检查值 `0x4B37` | 完成 | 主机测试 + MCU 每次启动自检，仅验证后端 |
-| 旧帧解析器回归向量 | 完成 | 只覆盖流处理机制，不作为有效协议验收 |
-| 主机单元测试 | 完成 | 24/24 通过，覆盖 UART DMA、通信编解码/序列号、RZ7889、MotorOutput、AB 解码、增量 PID、磁编码、MT6701、IMU 和 ToF 服务 |
-| STM32H723 Debug 目标干净编译 | 完成 | Flash 126,380 B，DTCM 41,768 B，RAM_D2 2 KB |
-| USART1 RX DMA 模式 | 完成 | `DMA_CIRCULAR` + ReceiveToIdle + HT/TC/IDLE |
+| 底盘协议 V2 回归向量 | 完成 | 覆盖流解析、字段长度、序号、ACK/NACK 与错误路径 |
+| 主机单元测试 | 完成 | 25/25 通过，覆盖 UART DMA、通信编解码/序列号、RZ7889、MotorOutput、AB 解码、增量 PID、磁编码、MT6701、IMU 和 ToF 服务 |
+| STM32H723 Debug 目标干净编译 | 完成 | 2026-08-17 新板配置编译通过；Flash 148,696 B，DTCM 42,576 B，RAM_D2 2,144 B |
+| USART3 RX DMA 模式 | 完成 | `DMA_CIRCULAR` + ReceiveToIdle + HT/TC/IDLE |
 | 实板 CRC 与串口联调 | 未开始 | 需要硬件连接 |
 | VL53L0X/VL53L1X API、板级管理与避障服务编译 | 完成 | 驱动、板级生命周期和任务均已进入最终 ELF |
 | ToF 实板识别、初始化和连续测距 | 部分完成 | 1 路 L1X 和 1 路 L0X 已通过；第二路 L0X 及三路同时运行仍待验证 |
-| TIM2/TIM3 四路 PWM 与 RZ7889 驱动编译 | 完成 | 20 kHz，DRV1/DRV2，启动比较值为 0 |
+| TIM2/TIM3 四路 PWM 与 RZ7889 驱动编译 | 完成 | 5 kHz，DRV1/DRV2，启动比较值为 0 |
 | 两轮方向、PWM 波形和空载转动 | 未开始 | RZ7889/TB6612 均必须先架空轮子并限占空比验证 |
-| TB6612 独立实机测试固件 | 已实现待实板 | PWMA=PA7、AIN1/2=PA6/PA0，PWMB=PA3、BIN1/2=PA2/PA1；STBY 外部 5 V；PC4/PC5/PA4/PA5 保留给两路 AB 编码器 |
-| AB 霍尔解码与测速算法主机测试 | 完成 | 正反转、无变化、错跳、方向反转、计数回绕、13 极对换算、低速周期、高速窗口、停转超时 |
-| TIM7 20 kHz AB 采样目标编译 | 完成 | PA4/PA5/PC4/PC5 GPIO 上拉输入，TIM7 IRQ priority 5 |
-| AB 霍尔实板脉冲、方向和 PPR 验证 | 未开始 | 需要架空轮子/手转一圈，核对 52 count/rev 与左右符号 |
+| TB6612 独立实机测试固件 | 旧板兼容 | PWMA=PA7、AIN1/2=PA6/PA0，PWMB=PA3、BIN1/2=PA2/PA1；AB=PC5/PC4/PC7/PC6 |
+| AB 霍尔解码与测速算法主机测试 | 完成 | 正反转、无变化、错跳、方向反转、计数回绕、12 极对换算、低速周期、高速窗口、停转超时 |
+| TIM7 20 kHz AB 采样目标编译 | 旧板兼容 | PC4/PC5/PC6/PC7 GPIO 上拉输入，TIM7 IRQ priority 5 |
+| AB 霍尔实板脉冲、方向和 PPR 验证 | 未开始 | 需要架空轮子/手转一圈，核对 1440 wheel count/rev 与左右符号 |
 | WheelSpeedController / IncrementalPid 主机测试 | 完成 | 增量式 PID、磁编码源兼容、stale / missing feedback |
 | MT6701 SSI core 主机测试 | 完成 | CRC6、帧解析、CRC 错误、跨零解圈、方向反转、状态异常和传输失败 |
 | 传感器/串口实机测试固件编译 | 完成 | `JINGFANG_encoder_hw_test`、`JINGFANG_mt6701_hw_test`、`JINGFANG_imu_hw_test`、`JINGFANG_tof_hw_test`、`JINGFANG_uart_stress_hw_test`、`JINGFANG_uart_text_hw_test`；烧录和接线步骤见 `Docs/hardware_test.md` |
@@ -213,7 +213,7 @@
 - D-cache 开启前必须将 `RAM_D2` 设为非缓存区，或实现严格的 cache 维护。
 - 两轮驱动接口已确认，但左右电机正方向、接插件实际左右对应、低占空比死区、
   刹车机械冲击和急停电气路径仍未实板确认。
-- PC0/PC1/PC2 XSHUT 为开漏且无内部上拉，必须在实板确认外部上拉接到正确的
+- PD10/PG4/PG2 XSHUT 为开漏且无内部上拉，必须在实板确认外部上拉接到正确的
   传感器 I/O 电压；不能直接假设 MCU 3.3 V 与模块 XSHUT 电平兼容。
 - 400 kHz I2C 时序已配置，但仍需用实板上拉、电容和示波器确认上升时间。
 - VL53L1X 平台层当前绑定一路 I2C 总线；若未来有多颗 VL53L1X 分布在不同
@@ -225,9 +225,9 @@
   独立于 MCU，电源板需要切断驱动电源或增加外部逻辑门控。
 - 系统任务的 10 ms 安全清零只是控制任务接入前的兜底，不替代未来 500-1000 Hz
   控制周期和硬件保护路径。
-- AB 霍尔当前使用内部上拉稳定输入；若 Hall 输出已外部推挽，通常无害，但若
+- 旧板 AB 霍尔测试输入使用内部上拉；若 Hall 输出已外部推挽，通常无害，但若
   模块电平或上拉电压不符合 MCU 规格，必须先用示波器确认。
-- TIM7 20 kHz 采样对 52 count/rev 有较大余量，但最终最高轮速、线缆噪声和
+- 旧板 TIM7 20 kHz 采样对 1440 wheel count/rev 有较大余量，但最终最高轮速、线缆噪声和
   边沿抖动仍需实测；`invalid_transition_count` 应作为线束/采样裕量诊断指标。
 - 编码器方向反转配置暂为 false，必须和电机正方向一起实测；不要靠图纸直接
   认定左右符号。
@@ -240,7 +240,9 @@
 - ST VL53L0X 原厂代码存在若干未使用参数等编译告警，不修改 Vendor core；
   工程自身代码当前无新增编译错误。
 
-## 无外设 J-Link 实板调试（2026-08-01）
+## 旧板历史：无外设 J-Link 实板调试（2026-08-01）
+
+本节记录切换新板前的旧引脚实测，不作为 2026-08-01 新板资源配置依据。
 
 - 使用 J-Link V8.24、`STM32H723ZG`、SWD 4 MHz、目标电压约 3.26-3.29 V，依次烧录四个独立硬件测试 ELF；未烧录正式运动固件，也未连接电机/传感器。
 - AB 霍尔：PA4/PA5、PC4/PC5 保持输入上拉；TIM7 `PSC=274`、`ARR=49`、`CR1=1`、`DIER=1`，20 kHz 采样运行；无输入时计数和转速保持 0，任务数 3，systemTask 栈最低剩余约 1192 B。
@@ -264,7 +266,7 @@
 - 使用 J-Link V8.24、J-Link V9 硬件、`STM32H723ZG`、SWD 4 MHz，目标电压
   约 3.27-3.28 V；只烧录独立 `JINGFANG_uart_stress_hw_test`，未触碰正式
   底盘固件。
-- PB14（USART1_TX）与 PB15（USART1_RX）建立板内物理回环，USART1 保持
+- PA9（USART1_TX）与 PA10（USART1_RX）建立板内物理回环，USART1 保持
   921600/8N1；RX DMA1 Stream0 circular 的 1024 字节 ring 位于
   `0x30000000`，TX DMA1 Stream1 使用 `0x30000400` 的 512 字节缓冲。
 - 按 TX 字节量和 921600/8N1 线速折算约 86 s 的累计运行窗口内读取统计：TX `15438` 帧、`789C00` 字节，发送失败
@@ -301,8 +303,8 @@
   600 字节，内容均为正常可读文本，例如：
   `UART_TEXT seq=29 hello=JINGFANG_ROBOT baud=921600`；统计行显示
   `tx=35 fail=0`、`err=0`，确认 MCU TX、波特率和 CH343 接收链路正常。
-- 当前未短接 PB14/PB15，因此 `UART_TEXT_REPORT` 中 `rx=0` 是预期结果；若要
-  验证 DMA circular RX 和行解析，再用跳线短接 PB14(TX) 与 PB15(RX)。
+- 当前未短接 PA9/PA10，因此 `UART_TEXT_REPORT` 中 `rx=0` 是预期结果；若要
+  验证 DMA circular RX 和行解析，再用跳线短接 PA9(TX) 与 PA10(RX)。
 
 ## 通信参数服务收敛（2026-07-31）
 
@@ -315,20 +317,32 @@
   `communication_parameters.c`、`communication_telemetry.c` 和保留公共入口的
   `communication.c`；任务、邮箱和协议帧语义保持不变。
 
-## 新原理图资源重映射（2026-08-02）
+## 2026-08-01 新板资源基线与分支合并（2026-08-17）
 
-- 以 `SCH_Schematic2_2026-08-01.pdf` 为当前资源基线：上位机 USART3 使用 PB10/PB11，IMU USART2 使用 PD5/PD6，UART8 使用 PE1/PE0。
-- 两路 MT6701 改为三线 SPI：左轮 SPI1（SCK PA5、MISO PB4、CS PA4），右轮 SPI2（SCK PA12、MISO PB14、CS PA11）；MOSI 不接出，已移除 SPI4 旧绑定并启用 HAL SPI。
-- ToF 当前三路逻辑绑定为：前方 VL53L1X 使用 I2C4/PF14-PF15/PD10，左侧 VL53L0X 使用 I2C2/PF1-PF0/PG4，右侧 VL53L0X 使用 I2C1/PB6-PB7/PG2。三路独占总线，保持默认地址 `0x29`；I2C3/I2C5 与 TOF4/TOF5 作为扩展资源保留。
-- ADC1 改为 PB0、PF11、PF12 三路单端扫描，ADC2 使用 PF13；TIM2/TIM3 PWM、DMA1 USART1/2/3 以及 USART1 PA9/PA10 均已同步到 `.ioc` 和生成层。
-- 原理图中“3 路 AB 相脉冲输入”按硬件确认视为遗留文字，PC4-PC7 仅保留兼容输入定义，不作为当前实际传感器资源；雷达和 CH340 不纳入主控连接。
+- `old` 分支继续保留 2026-07-27 旧板引脚用于历史实测；`main` 合并其升降杆、
+  5 kHz 轮 PWM、方向标定和组合测试功能，但不继承旧板 SPI/UART 引脚。
+- 上位机协议改用板载 CH340 对应 USART3 PB10/PB11：RX DMA1_Stream3 circular，
+  TX DMA1_Stream4 normal；USART2 PD5/PD6 继续服务固定 921600 IMU。USART1
+  PA9/PA10 与 UART8 PE1/PE0 仅保留扩展初始化，不占 DMA/IRQ。
+- 两路 MT6701 按新图恢复为左轮 SPI1（PA5/PB4/PA4）和右轮 SPI2
+  （PA12/PB14/PA11），正式 App 选择 `APP_USE_MAGNETIC_ENCODER=1`。
+- 轮驱动为 DRV1 PA7/PA6、DRV2 PA3/PA2，TIM3/TIM2 均为 5 kHz；实测左轮
+  安装方向反相继续保留。DRV3 PA1/PA0 为 GPIO，默认双低；FI 高/BI 低上升。
+- 三路 ToF 固定为 I2C4 前 L1X、I2C2 左 L0X、I2C1 右 L0X，平台层注册表扩为
+  三条总线；不启用 I2C3/I2C5、TOF4/TOF5。雷达过渡线路不连接 MCU。
+- 独立 `JINGFANG_motor_test` 已适配为两路 MT6701 反馈：升降杆上升 32 s 后，
+  双轮 40 rpm 弱参数 PID 直行 7 s；独立升降杆、传感器、USART3 文本/压力
+  测试目标均完成编译。
+- `.ioc`、CubeMX 生成层、平台层、正式服务、测试固件和文档使用同一资源表；
+  2026-08-17 主机测试 25/25，正式固件及全部相关实机测试目标编译通过。
 
 ## 下一步
 
-1. 按 [Docs/motor_test.md](motor_test.md) 构建并下载独立 `JINGFANG_motor_test`，架空两轮执行四方向点动，确认 PA2/PA3/PA6/PA7 上电均为低、PWM 为 20 kHz、
-   0%/10%/50%/100% 占空比正确，且 FI/BI 不同时出现非预期高电平。
-2. 测试完成后再构建正式 `JINGFANG_robot`；然后架空两轮、限流供电并从 5%-10% 占空比开始，确认 DRV1/DRV2 左右对应和
-   正方向；只通过 `APP_MOTOR_*_DIRECTION_INVERTED` 修正逻辑方向。
+1. 先烧录 `JINGFANG_mt6701_hw_test`，手转两轮确认 SPI1/SPI2 两路 CRC、角度连续性
+   和正方向；只通过 `APP_ENCODER_*_DIRECTION_INVERTED` 或测试目标对应配置修正符号。
+2. 单独验证 `JINGFANG_lift_test` 的上升方向、32 s 超时和双低停止，再架空两轮、
+   限流供电运行 `JINGFANG_motor_test` 组合序列；确认四路轮 PWM 为 5 kHz、PID
+   反馈有效且任一错误会立即停止。
 3. 测量起转死区、空载电流、堵转趋势和刹车冲击，再决定零速使用滑行还是刹车；
    未完成这些测试前保持 `APP_MOTION_OUTPUT_ENABLED=0`，不得打开正式固件 ACTIVE。
 4. 实板确认 TOF1/2/3 XSHUT 外部上拉、电压兼容和 I2C1/2/4 Fast-mode 波形。
@@ -338,20 +352,20 @@
    150 ms 超时，不凭桌面数据定最终参数。
 7. 验证拔线、单颗复位、总线错误和恢复退避，确认故障恢复后只回 STANDBY，
    不会自动恢复 ACTIVE。
-8. 手转或低速驱动每个轮子，读取 encoder 快照：确认 A/B 状态变化、每圈
-   count 是否为 52、左右方向符号是否和电机正方向一致，必要时只改
-   `APP_ENCODER_*_DIRECTION_INVERTED`。
-9. MT6701 三线 SPI 磁编码器驱动核心和两路板级绑定已完成；先做实板联调，
-   再确定它是诊断冗余、绝对角度源，还是未来替代 AB 霍尔的主反馈。
+8. MT6701 主反馈实板通过后，用已知距离推动底盘校验 `position_count` 到 130 mm
+   轮径里程的换算误差，并记录左右轮有效滚动半径。
+9. 旧板若继续维护 AB 霍尔，再单独核对 1440 wheel count/rev；该结果不改变新板
+   `APP_USE_MAGNETIC_ENCODER=1` 的正式选择。
 10. 编码器实板验证通过后，将现有 10 ms `App_RunControlCycle()` 整体迁移到
     500-1000 Hz 定时器通知控制任务，再将 systemTask 收敛为状态、安全和看门狗；
     迁移期间不得保留两条控制主链。确认电机、急停和闭环测试通过后，才显式打开
     `APP_MOTION_OUTPUT_ENABLED=1`。
 11. 增加 IWDG、任务心跳、栈高水位与控制周期超时监测；链接脚本的 Flash
     段权限收紧已完成，后续只需在工具链升级后回归检查 ELF program headers。
-12. 等修正版串口协议到位后重新设计通信业务层；图片 ACK/存储继续冻结。
+12. 使用 USART3 实测现有底盘协议命令、ACK、里程计/IMU/多路 ToF 遥测；协议
+    不包含图片字段，ROS 侧按轮速/速度闭环接口联调。
 13. 串口 IMU 已确认 921600 基本收包和接插件线序；继续验证
     250 Hz 长时间无 DMA 溢出和 `0x1F` 全字段。
 14. 单独烧录正式 `JINGFANG_robot` 做无外设系统级检查：确认运动输出编译门禁、
-    TIM2/TIM3 PWM 初始 0、FreeRTOS 任务调度/栈水位、USART1/USART2 DMA、I2C/SPI
+    TIM2/TIM3 PWM 初始 0、FreeRTOS 任务调度/栈水位、USART3/USART2 DMA、I2C/SPI
     初始化和传感器故障汇聚；未完成架空轮和急停验证前不得发送运动命令。

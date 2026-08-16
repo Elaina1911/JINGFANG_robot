@@ -4,6 +4,7 @@
 /build-host-*/
 /build-motor-test*/
 /build-hardware-test*/
+/build-lift-test/
 /build-*-verify/
 /cmake-build-*/
 /CMakeFiles/

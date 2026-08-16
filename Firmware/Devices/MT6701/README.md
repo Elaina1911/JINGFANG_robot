@@ -6,16 +6,16 @@ datasheet.
 
 ## Current board binding
 
-The temporary schematic exposes two SPI connectors. They are mapped as:
+The 2026-08-01 production schematic exposes two three-wire SPI connectors:
 
 | Wheel | Connector/bus | SCK | DO/MISO | CSN | MOSI |
 | --- | --- | --- | --- | --- | --- |
-| Left | SPI1 | PA5 | PB4 | PA4 | NC |
-| Right | SPI2 | PA12 | PB14 | PA11 | NC |
+| Left | SPI1 | PA5 | PB4 | PA4 | 不接 |
+| Right | SPI2 | PA12 | PB14 | PA11 | 不接 |
 
 MT6701 SSI only needs `CSN`, `CLK` and `DO`. The MOSI pins are configured
 because STM32 HAL full-duplex SPI uses dummy transmit bytes to generate clocks;
-the MT6701 side can leave MOSI unconnected.
+the MT6701 side leaves MOSI unconnected.
 
 SPI mode is CPOL=0, CPHA=2EDGE: the chip changes DO on CLK rising edges and
 the MCU samples on falling edges. Both buses use blocking 3-byte transfers and
@@ -27,12 +27,11 @@ task and avoids DMA/cache complexity.
 - `mt6701.c`: HAL-independent SSI frame parser, CRC6 check, status parsing,
   angle unwrapping and speed estimation.
 - `mt6701_board.c`: concrete SPI1/SPI2 + CS pin binding.
-- `magnetic_encoder.c`: optional service adapter that publishes the same
+- `magnetic_encoder.c`: production service adapter that publishes the same
   `WheelSpeedFeedbackSnapshot` contract used by the wheel-speed controller.
 
-The magnetic encoder service is not enabled by `App_Run()` yet. AB Hall remains
-the active feedback path until bench validation decides whether MT6701 is the
-primary wheel feedback, diagnostic redundancy or a later replacement.
+The magnetic encoder service is enabled by `App_Run()` and is the new-board
+primary wheel feedback. AB Hall remains an old-board test option only.
 
 ## Frame format
 

@@ -15,7 +15,7 @@
 
 typedef struct
 {
-  /** 每机械圈四倍频计数，13 极对通常配置为 52。 */
+  /** 每车轮机械圈四倍频计数；电机轴霍尔需包含减速比。 */
   uint16_t counts_per_revolution;
   /** 无新边沿后输出零速的超时，单位 ms。 */
   uint32_t stop_timeout_ms;

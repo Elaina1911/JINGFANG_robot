@@ -15,7 +15,7 @@ the application state machine owns the final permission to move.
 - `Firmware/Devices/`: motor, AB Hall encoder, MT6701, IMU and
   power-device drivers. The HAL-independent RZ7889 and quadrature decoder cores
   plus concrete two-wheel timer/GPIO bindings live here. The MT6701 SSI parser
-  and angle tracker stay HAL-independent, while its SPI1/SPI4 board binding is
+  and angle tracker stay HAL-independent, while its SPI1/SPI2 board binding is
   isolated in the device layer. The Hiwonder 10-axis UART parser and its USART2
   service adapter stay HAL-independent at the protocol boundary; the service
   owns fixed-baud runtime configuration and latest snapshot publication. VL53L0X/VL53L1X ST API
@@ -140,28 +140,44 @@ bridging until the hardware changes.
 
 The current motor hardware uses two RZ7889 bridges. DRV1 is assigned to the
 left wheel and DRV2 to the right wheel until the harness is checked on the
-bench. CubeMX owns the pin mux and 20 kHz PWM configuration:
+bench. CubeMX owns the pin mux and current 5 kHz wheel PWM configuration:
 
 | Wheel/driver | FI input | BI input | Timer |
 | --- | --- | --- | --- |
 | Left / DRV1 | PA7 | PA6 | TIM3 CH2 / CH1 |
 | Right / DRV2 | PA3 | PA2 | TIM2 CH4 / CH3 |
 
+DRV3 is reserved for the lift-rod actuator, not a third chassis wheel. Its
+current FI/BI mapping is FI=PA1 and BI=PA0, both configured as low-speed GPIO
+outputs with a safe low boot state. Bench testing confirmed that FI=1/BI=0
+raises the lift. The actuator provides its own end-of-travel protection, so the
+MCU does not need external limit-switch or endpoint-position handling. The
+formal lift service must still provide command validation, FI/BI mutual
+exclusion, a command timeout and an explicit FI=BI=0 stop state;
+it is intentionally excluded from chassis kinematics, wheel PID and odometry.
+Before that formal service is connected, `Tests/LiftTest/` provides a separate
+one-shot bring-up firmware. It drives DRV3 with mutually-exclusive GPIO high/
+low levels. The standalone target applies one 32-second FI-direction raising run
+and then coasts forever. The RZ7889 motor-test target reuses the same bounded
+lift step and only after it finishes runs the two-wheel PID for 7 seconds. Both
+targets stay outside the formal chassis App. Because no
+endpoint feedback is exposed to the MCU, the test reports direction but does
+not infer whether the mechanism is currently at an endpoint.
+
 The RZ7889 device core converts a signed normalized duty command into FI/BI
 according to the vendor truth table and has no HAL dependency. `motor_board.c`
-is the only concrete timer/channel mapping. `MotorOutput` is the only intended
+is the only concrete timer/channel mapping for DRV1/DRV2. `MotorOutput` is the only intended
 non-zero PWM gateway and checks `RobotState_IsMotionAllowed()` both before and
 after a write. A board write failure coasts both motors and raises
 `ROBOT_FAULT_HARDWARE`.
 
 For bench bring-up there is a separate `JINGFANG_motor_test` firmware target
-under `Tests/MotorTest/`. It reuses only the generated HAL/FreeRTOS layer,
-platform registration, `RobotState` and `MotorOutput`; the formal application,
-encoder, IMU, ToF and communication services are not linked. The target runs a
-bounded no-encoder sequence: left forward, left reverse, right forward and
-right reverse. Each segment is limited to a small duty and duration, refreshes
-the command timestamp every 10 ms, and ends with coast. The wheels must be
-lifted off the ground before downloading this test firmware.
+under `Tests/MotorTest/`. It reuses the generated HAL/FreeRTOS layer, platform
+registration, `RobotState`, `MotorOutput` and the production MT6701 feedback,
+but does not start the formal application, IMU, ToF or upper-computer service.
+The current bounded sequence raises DRV3 for 32 seconds, then runs the two wheel
+speed loops at 40 rpm for 7 seconds and coasts all outputs. The wheels must be
+lifted off the ground and both MT6701 sensors connected before downloading it.
 
 FI=BI=0 (bridge outputs open) is the boot, standby, fault and inhibit default.
 FI=BI=1 braking is available explicitly but is not used automatically until
@@ -177,18 +193,18 @@ IMU rate frame, sign convention and tuning plan are recorded; it must be added
 to the high-rate chain as a documented interface change rather than reintroduced
 as an unused field.
 
-## AB Hall encoder path
+## Legacy AB Hall encoder path
 
-Two wheel Hall channels are wired as quadrature inputs:
+The old-board test mapping retains two Hall channels as quadrature inputs. The
+2026-08-01 production board does not use them for the formal control path:
 
 | Wheel/driver | Phase A | Phase B | Decode |
 | --- | --- | --- | --- |
 | Left / DRV1 | PC5 | PC4 | TIM7-sampled GPIO |
-| Right / DRV2 | PA5 | PA4 | TIM7-sampled GPIO |
+| Right / DRV2 | PC7 | PC6 | TIM7-sampled GPIO |
 
-Hardware timer encoder mode is not assumed for this pinout, and EXTI is avoided
-because PA4 conflicts with PC4 on EXTI4 and PA5 conflicts with PC5 on EXTI5.
-TIM7 samples all four pins at 20 kHz using a 275 MHz timer clock, prescaler 274
+Hardware timer encoder mode is not assumed for this legacy mapping. TIM7 samples
+all four pins at 20 kHz using a 275 MHz timer clock, prescaler 274
 and period 49. The ISR reads GPIO `IDR` directly, updates two four-state
 quadrature decoders, records signed edge deltas and edge periods, and never
 calls RTOS APIs.
@@ -199,12 +215,14 @@ service publishes a 10 ms snapshot with raw count, rpm in milli-rpm, last edge
 time, last edge period, phase state and invalid-transition counters.
 It also exports a source-agnostic wheel-speed snapshot so the control layer can
 accept AB Hall or magnetic encoder feedback through the same contract.
-`WheelSpeedEstimator` uses the user-specified 13 pole pairs with x4 decode,
-therefore 52 counts per mechanical revolution. It uses window averaging when
+`WheelSpeedEstimator` uses the user-specified 12 pole pairs with x4 decode and
+the 30:1 motor-to-wheel reduction, therefore 1440 counts per wheel mechanical
+revolution. It uses window averaging when
 multiple counts arrive in one service interval, latest-edge period estimation
 for single-count low-speed updates, and a configurable timeout before reporting
-zero speed. The 13-pole-pair assumption conflicts with the temporary schematic
-note mentioning 12 PPR and must be validated with one measured wheel turn.
+zero speed. The current hardware input is 12 pole pairs; the temporary
+schematic's 12 PPR wording still needs one measured wheel turn to confirm
+whether it describes pole pairs or an already-geared pulse count.
 
 The control layer uses `WheelSpeedFeedbackSnapshot`, `IncrementalPid` and
 `WheelSpeedController` to keep PID math source-agnostic. The controller cares
@@ -213,7 +231,8 @@ came from AB Hall or MT6701.
 
 ## MT6701 magnetic encoder path
 
-The current schematic exposes two SPI connectors for two MT6701 SSI sensors:
+The 2026-08-01 production schematic exposes two SPI connectors for two MT6701
+SSI sensors:
 
 | Wheel | Bus | SCK | DO/MISO | CSN | MOSI |
 | --- | --- | --- | --- | --- | --- |
@@ -231,16 +250,15 @@ period.
 6-bit CRC. It validates CRC6 (`x^6 + x + 1`), rejects magnetic field too
 strong/weak and overspeed samples from feedback, unwraps the absolute angle
 across zero and reports position count plus milli-rpm. `mt6701_board.c` owns
-the two concrete SPI/CS bindings. `MagneticEncoder` is an optional service
-adapter that can publish the same `WheelSpeedFeedbackSnapshot` used by the
-wheel-speed controller. It is not started by the app yet; AB Hall remains the
-active feedback source until bench tests decide whether MT6701 is primary,
-redundant diagnostic feedback or a future replacement.
+the two concrete SPI/CS bindings. `MagneticEncoder` publishes the same
+`WheelSpeedFeedbackSnapshot` used by the wheel-speed controller and is the
+production App feedback selected by `APP_USE_MAGNETIC_ENCODER=1`. Direction
+signs still require wheel-off-ground calibration before motion output is enabled.
 
 ## IMU receive path
 
 The current IMU wiring uses USART2 on PD5/PD6. `PlatformUartDmaRx` is the shared
-transport helper used by USART1 and USART2; it owns the DMA circular buffer, the
+transport helper used by USART2 and USART3; it owns the DMA circular buffer, the
 producer/consumer cursors and the IRQ-to-task wakeup path, while the protocol
 layer stays HAL-independent.
 
@@ -251,9 +269,23 @@ report settings at that fixed rate, and owns report parsing and latest snapshot
 publication. The app currently requests 250 Hz active reporting with
 `RETURNSET=0x1F`.
 
+## Serial resource map
+
+| Function | Peripheral | MCU pins | DMA/role |
+| --- | --- | --- | --- |
+| Upper-computer protocol / onboard CH340 | USART3 | PB10 TX / PB11 RX | DMA1 Stream3 RX circular + Stream4 TX |
+| IMU | USART2 | PD5 TX / PD6 RX | DMA1 Stream2 RX circular; TX only for configuration |
+| Reserved extension | USART1 | PA9 TX / PA10 RX | Initialized without DMA or IRQ |
+| Reserved extension | UART8 | PE1 TX / PE0 RX | No formal service yet |
+
+The radar and CH340 first channel shown on the schematic are pass-through wiring
+and are intentionally not assigned to the MCU. The formal communication service
+uses USART3. USART1 and UART8 remain initialized as explicit extension pins but
+do not consume DMA streams or participate in the robot control path.
+
 ## STM32H7 constraints
 
-- DMA1/2 cannot access DTCM. The USART1 and USART2 RX DMA rings are explicitly
+- DMA1/2 cannot access DTCM. The USART2 and USART3 RX DMA rings are explicitly
   placed in the `RAM_D2` `.dma_buffer` section.
 - I-cache/D-cache 在 `MPU_Config()` 后启用；`RAM_D2` 的 32 KB 区域被单独配置为
   共享、不可缓存、禁止执行的 DMA 区，所有 `.dma_buffer*` 缓冲必须放在这里，
@@ -265,17 +297,17 @@ publication. The app currently requests 250 Hz active reporting with
   the ISR must remain free of RTOS calls and blocking HAL operations.
 - CRC is configured for CRC16-Modbus and owned by the communication task.
   Other tasks must not access the hardware CRC concurrently.
-- I2C1 and I2C2 run at 400 kHz Fast-mode and use a recursive per-bus mutex with
+- I2C1, I2C2 and I2C4 run at 400 kHz Fast-mode and use a recursive per-bus mutex with
   finite HAL timeouts. Blocking I2C access is task-context only. VL53L0X uses
   8-bit register addresses; VL53L1X uses 16-bit register addresses.
 
 ## Data path and DMA policy
 
-- USART1 and USART2 use 1024-byte circular RX DMA rings. The rings are aligned
+- USART2 and USART3 use 1024-byte circular RX DMA rings. The rings are aligned
   and placed in the MPU-marked, non-cacheable `RAM_D2` section, which is reachable
   by DMA1; DTCM is never used for DMA buffers. HT/TC/IDLE only advance producer
   cursors and wake the owner task. RX streams use HIGH DMA priority; the bounded
-  USART1 TX stream remains LOW so command ingress wins arbitration.
+  USART3 TX stream remains LOW so command ingress wins arbitration.
 - Protocol and IMU parsers consume one or two `ProtocolByteSpan`/IMU spans
   directly from the rings. They do not copy a complete frame; a consumer cursor
   advances only after checksum and callback processing succeed. Overrun recovery
@@ -286,7 +318,7 @@ publication. The app currently requests 250 Hz active reporting with
   and the four ACC/GYRO range conversions use small read-only lookup tables as
   well; field-specific physical decoding remains a switch for clarity and bounds
   checking. The quadrature decoder already uses a 16-entry transition table.
-- USART1 TX uses the CubeMX DMA stream for bounded frame transmission. IMU TX is
+- USART3 TX uses the CubeMX DMA stream for bounded frame transmission. IMU TX is
   configuration-only and remains a short task-context transfer, because it is not
   on the 250 Hz receive path.
 - MT6701 reads are fixed three-byte SPI transactions and ToF accesses are short
@@ -341,9 +373,9 @@ The same ToF snapshot can also be forwarded to ROS for costmaps or health
 monitoring, but that is an additional publication path only; it never replaces
 the MCU-side safety gate.
 
-## USART1 receive framework (business protocol frozen)
+## USART3 receive framework
 
-USART1 uses `HAL_UARTEx_ReceiveToIdle_DMA()` with a 1024-byte circular DMA
+USART3 uses `HAL_UARTEx_ReceiveToIdle_DMA()` with a 1024-byte circular DMA
 buffer. The DMA buffer is the ring buffer; interrupt callbacks do not copy
 payload bytes. HT, TC and IDLE events only advance a monotonic producer cursor
 and set a communication-task flag. The RX DMA half-transfer interrupt must stay
@@ -359,7 +391,7 @@ reception recovery.
 The communication service is split into concrete responsibilities while keeping
 one task and one latest-value command mailbox:
 
-- `communication_rx.c` owns the USART1 DMA-ring source adapter, parser wake-up,
+- `communication_rx.c` owns the USART3 DMA-ring source adapter, parser wake-up,
   overrun handling and UART recovery;
 - `communication_command.c` owns sequence freshness, ACK/NACK, mode/estop/time
   sync and twist dispatch;
@@ -391,10 +423,9 @@ state is added.
 - measured RZ7889 start duty, zero-speed coast/brake policy and an
   MCU-independent emergency-stop implementation;
 - physical encoder count validation, left/right sign inversion and whether the
-  drive-board 12 PPR note or user-provided 13 pole pairs matches the real motor;
-- MT6701 bench validation and whether it is a diagnostic source, commutation
-  source or future replacement for AB Hall feedback;
-- IMU USART2 baud switching and save/reboot behavior on the actual module;
+  drive-board 12 PPR note means motor pole pairs or an already-geared pulse count;
+- MT6701 left/right sign calibration and CRC/status stability on the new board;
+- IMU USART2 fixed-921600 stability on the final harness;
 - physical validation of XSHUT pull-up voltage, I2C rise time and the selected
   obstacle thresholds under the final sensor mounting;
 - directional velocity limiting policy for left/right obstacle detections;

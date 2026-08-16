@@ -118,9 +118,7 @@ int main(void)
   MX_ADC2_Init();
   MX_I2C1_Init();
   MX_I2C2_Init();
-  MX_I2C3_Init();
   MX_I2C4_Init();
-  MX_I2C5_Init();
   MX_CRC_Init();
   MX_SPI1_Init();
   MX_SPI2_Init();

@@ -9,8 +9,8 @@
  * - STBY：外部固定接 5 V，不占用 MCU 引脚。
  *
  * PA6/PA2 原本是 CubeMX 的 PWM 复用脚，测试初始化时会重新配置为推挽
- * GPIO；PA0/PA1 是未被正式底盘占用的 GPIO。PC4/PC5 必须保留给左轮
- * AB 编码器，因此不能再拿来复用为 TB6612 方向脚。
+ * GPIO；PA0/PA1 在新板正式固件属于 DRV3，因此 TB6612 目标只能作为独立
+ * 旧板测试烧录，不能与升降杆测试同时运行。PC4/PC5 保留给左轮 AB 编码器。
  */
 #include "motor_board.h"
 

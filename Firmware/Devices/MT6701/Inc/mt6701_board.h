@@ -43,9 +43,9 @@ typedef struct
 } Mt6701BoardSnapshot;
 
 /*
- * Current schematic binding:
- *   left  MT6701: SPI1, SCK=PA5, DO/MISO=PB4, CSN=PA4
- *   right MT6701: SPI2, SCK=PA12, DO/MISO=PB14, CSN=PA11
+ * 2026-08-01 新板原理图绑定：
+ *   左轮 MT6701：SPI1，SCK=PA5，DO/MISO=PB4，CSN=PA4
+ *   右轮 MT6701：SPI2，SCK=PA12，DO/MISO=PB14，CSN=PA11
  * CubeMX/HAL 使用标准双线主机模式产生时钟；MOSI 不接出，MT6701 只使用 MISO。
  */
 /** @brief 初始化 SPI1/SPI2、片选 GPIO 和两颗 MT6701 状态。 */

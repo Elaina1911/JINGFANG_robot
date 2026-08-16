@@ -25,7 +25,7 @@
 #define COMMUNICATION_TX_TIMEOUT_MS            10U
 
 #if defined(__GNUC__)
-__attribute__((section(".dma_buffer.usart1_tx"), aligned(32)))
+__attribute__((section(".dma_buffer.usart3_tx"), aligned(32)))
 #endif
 static uint8_t communication_tx_buffer[CHASSIS_PROTOCOL_MAX_FRAME_LENGTH];
 static osSemaphoreId_t communication_tx_done;
@@ -110,7 +110,7 @@ int32_t Communication_RoundFloatToI32(float value, float scale)
 
 
 /**
- * @brief 分配一个遥测序号、编码完整协议帧并经 USART1 发送。
+ * @brief 分配一个遥测序号、编码完整协议帧并经 USART3 发送。
  *
  * 发送使用任务上下文 10 ms 有限超时，避免链路异常永久阻塞通信任务。序号在
  * 每次编码尝试前递增，发送失败可能造成序号空洞，但不会复用旧遥测序号。
@@ -137,7 +137,7 @@ bool Communication_SendFrame(uint8_t type,
   while (osSemaphoreAcquire(communication_tx_done, 0U) == osOK)
   {
   }
-  if (HAL_UART_Transmit_DMA(&huart1, communication_tx_buffer,
+  if (HAL_UART_Transmit_DMA(&huart3, communication_tx_buffer,
                             (uint16_t)frame_length) != HAL_OK)
   {
     return false;
@@ -147,16 +147,16 @@ bool Communication_SendFrame(uint8_t type,
                          Platform_MillisecondsToKernelTicks(
                            COMMUNICATION_TX_TIMEOUT_MS)) != osOK)
   {
-    (void)HAL_UART_AbortTransmit(&huart1);
+    (void)HAL_UART_AbortTransmit(&huart3);
     return false;
   }
   return true;
 }
 
-/** @brief USART1 TX DMA 完成回调；ISR 只释放发送完成信号量。 */
+/** @brief USART3 TX DMA 完成回调；ISR 只释放发送完成信号量。 */
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
-  if ((huart == &huart1) && (communication_tx_done != NULL))
+  if ((huart == &huart3) && (communication_tx_done != NULL))
   {
     (void)osSemaphoreRelease(communication_tx_done);
   }
@@ -398,7 +398,7 @@ static void Communication_InitializeState(uint32_t now_ms)
 
 
 /**
- * @brief 初始化解析器、统计和共享状态，并创建 USART1 通信任务。
+ * @brief 初始化解析器、统计和共享状态，并创建 USART3 通信任务。
  * @param max_fragment_length 可接受的最大 payload，必须在协议上限内。
  * @return 已运行或成功创建任务时返回 true。
  */

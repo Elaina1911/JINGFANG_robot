@@ -1,6 +1,6 @@
 /**
  * @file uart_text_test.c
- * @brief USART1 921600 8N1 ASCII 文本发送和回环接收测试。
+ * @brief USART3 921600 8N1 ASCII 文本发送和回环接收测试。
  */
 #include "uart_text_test.h"
 
@@ -53,7 +53,7 @@ static bool UartText_Send(const char *text)
     return false;
   }
 
-  if (HAL_UART_Transmit(&huart1,
+  if (HAL_UART_Transmit(&huart3,
                         (uint8_t *)(uintptr_t)text,
                         (uint16_t)length,
                         HARDWARE_TEST_UART_TEXT_TX_TIMEOUT_MS) != HAL_OK)
@@ -175,9 +175,9 @@ static void UartText_Report(uint32_t now_ms)
 }
 
 /**
- * @brief 启动 USART1 文本测试。
+ * @brief 启动 USART3 文本测试。
  *
- * 只连接 CH343 时，串口助手应直接看到 UART_TEXT 行；PB14 与 PB15 短接时，
+ * 只连接 CH343 时，串口助手应直接看到 UART_TEXT 行；PB10 与 PB11 短接时，
  * UART_TEXT_REPORT 中的 rx/valid 会随发送行增长。没有回环时 rx=0 是正常的。
  */
 void HardwareTest_RunUartText(void)
@@ -199,7 +199,7 @@ void HardwareTest_RunUartText(void)
   }
 
   (void)UartText_Send(
-    "UART_TEXT_READY PA9_TX/PA10_RX 921600 8N1 loopback_optional\r\n");
+    "UART_TEXT_READY PB10_TX/PB11_RX 921600 8N1 loopback_optional\r\n");
   next_send_ms = Platform_TimeMilliseconds();
   next_report_ms = next_send_ms + HARDWARE_TEST_UART_TEXT_REPORT_PERIOD_MS;
 

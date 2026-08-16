@@ -1,8 +1,8 @@
 /**
  * @file uart_stress_test.c
- * @brief USART1 921600 baud DMA 收发压力测试实现。
+ * @brief USART3 921600 baud DMA 收发压力测试实现。
  *
- * 测试使用一个 512 字节固定帧持续发送，并通过现有 USART1 DMA circular
+ * 测试使用一个 512 字节固定帧持续发送，并通过现有 USART3 DMA circular
  * 环形缓冲接收回环数据。接收解析只拿取两个 DMA span 计算 CRC，不把帧复制
  * 到临时数组；因此可以同时观察 DMA 吞吐、环形缓冲积压、覆盖丢字节、UART
  * 错误恢复和任务栈余量。
@@ -41,7 +41,7 @@ _Static_assert((HARDWARE_TEST_UART_STRESS_FRAME_SIZE <=
                "UART stress frame must fit in the RX DMA ring");
 
 #if defined(__GNUC__)
-__attribute__((section(".dma_buffer.usart1_tx"), aligned(32)))
+__attribute__((section(".dma_buffer.usart3_tx"), aligned(32)))
 #endif
 static uint8_t uart_stress_tx_frame[HARDWARE_TEST_UART_STRESS_FRAME_SIZE];
 
@@ -93,7 +93,7 @@ static void UartStress_Log(const char *format, ...)
   {
     length = (int)sizeof(buffer) - 1;
   }
-  (void)HAL_UART_Transmit(&huart1, (uint8_t *)buffer, (uint16_t)length,
+  (void)HAL_UART_Transmit(&huart3, (uint8_t *)buffer, (uint16_t)length,
                           HARDWARE_TEST_UART_STRESS_TX_TIMEOUT_MS);
 }
 
@@ -154,7 +154,7 @@ static void UartStress_StartTxIfIdle(void)
 
   /* 先发布 busy 状态，避免极短 DMA 完成回调与任务产生竞态。 */
   uart_stress_tx_in_flight = true;
-  if (HAL_UART_Transmit_DMA(&huart1, uart_stress_tx_frame,
+  if (HAL_UART_Transmit_DMA(&huart3, uart_stress_tx_frame,
                             (uint16_t)HARDWARE_TEST_UART_STRESS_FRAME_SIZE) !=
       HAL_OK)
   {
@@ -359,7 +359,7 @@ static void UartStress_Report(uint32_t now_ms)
 /** @brief HAL DMA TX 完成回调；ISR 只清 busy 标志并累计完成帧数。 */
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
-  if (huart == &huart1)
+  if (huart == &huart3)
   {
     uart_stress_tx_in_flight = false;
     ++uart_stress_tx_completed;
@@ -367,9 +367,9 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 }
 
 /**
- * @brief 启动 USART1 压力测试并持续输出统计。
+ * @brief 启动 USART3 压力测试并持续输出统计。
  *
- * 要求 PA9/PA10 做物理回环，或由外部串口工具原样回显测试帧。若只接入
+ * 要求 PB10/PB11 做物理回环，或由外部串口工具原样回显测试帧。若只接入
  * TX/RX 但没有回显路径，发送统计仍会增长，而接收帧统计应保持为零，这是
  * 接线状态的可诊断结果，并不应被固件伪装成成功。
  */
@@ -379,7 +379,7 @@ void HardwareTest_RunUartStress(void)
 
   if (!PlatformUartRx_Start(osThreadGetId()))
   {
-    UartStress_Log("[ERR] USART1 DMA RX start failed\r\n");
+    UartStress_Log("[ERR] USART3 DMA RX start failed\r\n");
     for (;;)
     {
       (void)osDelay(Platform_MillisecondsToKernelTicks(1000U));
@@ -387,7 +387,7 @@ void HardwareTest_RunUartStress(void)
   }
 
   UartStress_DrainRx();
-  UartStress_Log("[OK] USART1 PA9(TX)/PA10(RX) stress 921600 8N1, "
+  UartStress_Log("[OK] USART3 PB10(TX)/PB11(RX) stress 921600 8N1, "
                  "512B DMA frame; use loopback or PC echo\r\n");
   (void)osDelay(Platform_MillisecondsToKernelTicks(10U));
   UartStress_DrainRx();

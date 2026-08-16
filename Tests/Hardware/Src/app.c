@@ -4,7 +4,7 @@
  *
  * 该文件通过 HARDWARE_TEST_CASE 编译为多个独立 ELF 目标。每个目标只启动
  * 对应的传感器服务，不启动正式底盘控制、电机输出或上位机协议业务；诊断
- * 文本统一从 USART1 921600 发送，便于串口助手直接观察。
+ * 文本统一从 USART3 PB10/PB11 以 921600 发送，便于串口助手直接观察。
  */
 #include "app.h"
 
@@ -43,7 +43,7 @@
 #error "HARDWARE_TEST_CASE must be supplied by the target CMake definition"
 #endif
 
-/** @brief 将诊断文本以有限超时发送到 USART1，避免日志阻塞任务。 */
+/** @brief 将诊断文本以有限超时发送到 USART3，避免日志阻塞任务。 */
 static void HardwareTest_Log(const char *format, ...)
 {
   char buffer[256];
@@ -61,7 +61,7 @@ static void HardwareTest_Log(const char *format, ...)
   {
     length = (int)sizeof(buffer) - 1;
   }
-  (void)HAL_UART_Transmit(&huart1, (uint8_t *)buffer,
+  (void)HAL_UART_Transmit(&huart3, (uint8_t *)buffer,
                           (uint16_t)length, 20U);
 }
 
@@ -121,7 +121,8 @@ static void HardwareTest_RunEncoder(void)
   }
   else
   {
-    HardwareTest_Log("[OK] AB encoder started, 52 counts/rev\r\n");
+    HardwareTest_Log("[OK] AB encoder started, %u wheel counts/rev\r\n",
+                     (unsigned)HARDWARE_TEST_ENCODER_COUNTS_PER_REVOLUTION);
   }
 
   for (;;)
@@ -167,7 +168,7 @@ static void HardwareTest_RunMt6701(void)
   }
   else
   {
-    HardwareTest_Log("[OK] MT6701 SPI1(right)+SPI4(left) started\r\n");
+    HardwareTest_Log("[OK] MT6701 SPI1(left)+SPI2(right) started\r\n");
   }
 
   for (;;)
@@ -306,7 +307,8 @@ static void HardwareTest_RunTof(void)
   }
   else
   {
-    HardwareTest_Log("[OK] ToF front=L1X(I2C2), left/right=L0X(I2C1)\r\n");
+    HardwareTest_Log("[OK] ToF front=L1X(I2C4), left=L0X(I2C2), "
+                     "right=L0X(I2C1)\r\n");
   }
 
   for (;;)

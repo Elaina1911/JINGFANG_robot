@@ -12,13 +12,13 @@
 
 /**
  * @file communication_rx.c
- * @brief USART1 DMA 环形接收、协议流驱动和错误恢复任务。
+ * @brief USART3 DMA 环形接收、协议流驱动和错误恢复任务。
  *
  * DMA 中断只推进生产游标并唤醒任务，协议解析继续以双 span 只读方式
  * 消费环形缓冲区，避免在接收路径复制完整帧。
  */
 
-/** @brief 将 USART1 专用接收包装成协议解析器的 available 回调。 */
+/** @brief 将 USART3 专用接收包装成协议解析器的 available 回调。 */
 static size_t Communication_SourceAvailable(void *context)
 {
   (void)context;
@@ -73,7 +73,7 @@ static bool Communication_SourceGetSpans(void *context, size_t offset,
   return true;
 }
 
-/** @brief 将协议解析器确认处理完的长度提交给 USART1 消费游标。 */
+/** @brief 将协议解析器确认处理完的长度提交给 USART3 消费游标。 */
 static bool Communication_SourceConsume(void *context, size_t length)
 {
   (void)context;
@@ -81,7 +81,7 @@ static bool Communication_SourceConsume(void *context, size_t length)
 }
 
 /**
- * @brief 在通信任务中持续尝试恢复 USART1 DMA 接收。
+ * @brief 在通信任务中持续尝试恢复 USART3 DMA 接收。
  *
  * 首次进入即记录通信故障；每次失败间隔 100 ms，避免忙循环。恢复期间不清除
  * RobotState 故障，由上位机在链路恢复并满足安全条件后显式复位。

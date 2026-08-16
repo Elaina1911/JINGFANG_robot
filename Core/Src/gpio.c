@@ -58,11 +58,18 @@ void MX_GPIO_Init(void)
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(LEDPWR_EN_GPIO_Port, LEDPWR_EN_Pin, GPIO_PIN_RESET);
 
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, MT6701_LEFT_CSN_Pin|MT6701_RIGHT_CSN_Pin, GPIO_PIN_SET);
+  /*Configure GPIO pins Output Level */
+  HAL_GPIO_WritePin(GPIOA, DRV3_BI_Pin|DRV3_FI_Pin, GPIO_PIN_RESET);
+
+  /*Configure GPIO pins Output Level */
+  HAL_GPIO_WritePin(GPIOA,
+                    MT6701_LEFT_CSN_Pin|MT6701_RIGHT_CSN_Pin,
+                    GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOD, TOF1_XSHUT_Pin|TOF4_XSHUT_Pin|TOF5_XSHUT_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(TOF1_XSHUT_GPIO_Port,
+                    TOF1_XSHUT_Pin,
+                    GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOG, TOF2_XSHUT_Pin|TOF3_XSHUT_Pin, GPIO_PIN_RESET);
@@ -74,25 +81,32 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(LEDPWR_EN_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : PAPin PAPin */
+  /*Configure GPIO pins : PA0 PA1 */
+  GPIO_InitStruct.Pin = DRV3_BI_Pin|DRV3_FI_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : PA4 PA11 */
   GPIO_InitStruct.Pin = MT6701_LEFT_CSN_Pin|MT6701_RIGHT_CSN_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : PCPin PCPin PCPin PCPin */
+  /*Configure legacy AB test inputs : PC4 PC5 PC6 PC7 */
   GPIO_InitStruct.Pin = DRV1_B_Pin|DRV1_A_Pin|DRV2_B_Pin|DRV2_A_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : PDPin PDPin PDPin */
-  GPIO_InitStruct.Pin = TOF1_XSHUT_Pin|TOF4_XSHUT_Pin|TOF5_XSHUT_Pin;
+  /*Configure GPIO pin : PtPin */
+  GPIO_InitStruct.Pin = TOF1_XSHUT_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_OD;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
+  HAL_GPIO_Init(TOF1_XSHUT_GPIO_Port, &GPIO_InitStruct);
 
   /*Configure GPIO pins : PG2 PG4 */
   GPIO_InitStruct.Pin = TOF2_XSHUT_Pin|TOF3_XSHUT_Pin;

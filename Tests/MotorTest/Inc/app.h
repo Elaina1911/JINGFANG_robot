@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-/** @brief 初始化平台、AB 编码器和 PWM 后运行底盘动作点动测试。 */
+/** @brief 初始化平台并运行当前目标选择的独立电机实机测试。 */
 void App_Run(void *argument);
 
 #ifdef __cplusplus

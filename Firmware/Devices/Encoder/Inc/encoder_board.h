@@ -59,9 +59,9 @@ typedef struct
 } EncoderBoardSnapshot;
 
 /*
- * Board mapping from the current schematic:
+ * Legacy old-board/test mapping; the production board uses MT6701:
  *   left / DRV1:  A=PC5, B=PC4
- *   right/ DRV2:  A=PA5, B=PA4
+ *   right/ DRV2:  A=PC7, B=PC6
  * The pins stay concentrated in encoder_board.c and CubeMX. The quadrature
  * decoder has no HAL dependency, so changing pins does not touch it.
  */

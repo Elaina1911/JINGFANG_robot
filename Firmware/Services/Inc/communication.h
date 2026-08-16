@@ -1,6 +1,6 @@
 /**
  * @file communication.h
- * @brief USART1 上位机通信服务入口和诊断统计。
+ * @brief USART3 上位机通信服务入口和诊断统计。
  *
  * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
  */

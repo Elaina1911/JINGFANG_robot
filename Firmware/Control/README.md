@@ -10,7 +10,8 @@ truth-table logic remain below this layer.
 
 AB Hall encoder feedback now exists as a 10 ms service snapshot. The
 HAL-independent `WheelSpeedEstimator` converts TIM7-sampled quadrature counts
-using 13 pole pairs and x4 decode, or 52 counts per mechanical revolution.
+using 12 pole pairs, x4 decode and the 30:1 reduction, or 1440 counts per
+wheel mechanical revolution.
 The control side also has a source-agnostic `WheelSpeedFeedbackSnapshot`, an
 incremental PID core and a two-wheel `WheelSpeedController`. Those pieces can
 consume either AB Hall or magnetic encoder feedback without knowing which

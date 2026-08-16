@@ -3,7 +3,7 @@
  * @brief 编码器计数到 milli-rpm 的混合窗口/周期测速实现。
  *
  * 高速时一个控制窗口内计数足够，使用计数差提高抗抖；低速时计数稀疏，改用
- * 最近相邻边沿周期提高分辨率。counts_per_revolution 由上层根据 13 极对、
+ * 最近相邻边沿周期提高分辨率。counts_per_revolution 由上层根据 12 极对、
  * AB 四倍频或 MT6701 每圈刻度配置，本模块不绑定具体引脚或传感器类型。
  */
 #include "wheel_speed_estimator.h"

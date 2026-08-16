@@ -1,6 +1,6 @@
 # 传感器实机测试固件
 
-本目录提供可直接烧录到 STM32H7 的独立硬件测试固件。它们复用 CubeMX/HAL、FreeRTOS 和正式驱动，但不链接正式 `Firmware/App/Src/app.c`，不会启动上位机协议、底盘控制闭环或电机 PWM。每个固件只运行一种传感器或串口测试，并通过 USART1 输出诊断文本。
+本目录提供可直接烧录到 STM32H7 的独立硬件测试固件。它们复用 CubeMX/HAL、FreeRTOS 和正式驱动，但不链接正式 `Firmware/App/Src/app.c`，不会启动上位机协议、底盘控制闭环或电机 PWM。每个固件只运行一种传感器或串口测试，并通过 USART3 输出诊断文本。
 
 ## 构建
 
@@ -30,19 +30,19 @@ cmake --build build-hardware-test `
 | `JINGFANG_mt6701_hw_test.elf` | 两路 MT6701 原始角度、CRC、位置和转速 |
 | `JINGFANG_imu_hw_test.elf` | USART2 高速 IMU 接收和姿态输出 |
 | `JINGFANG_tof_hw_test.elf` | 一路 VL53L1X 加两路 VL53L0X 的初始化、测距和安全状态 |
-| `JINGFANG_uart_stress_hw_test.elf` | USART1 PA9/PA10 DMA 收发回环和压力统计 |
-| `JINGFANG_uart_text_hw_test.elf` | USART1 可读 ASCII 文本发送和可选回环接收 |
+| `JINGFANG_uart_stress_hw_test.elf` | USART3 PB10/PB11 DMA 收发回环和压力统计 |
+| `JINGFANG_uart_text_hw_test.elf` | USART3 可读 ASCII 文本发送和可选回环接收 |
 
 使用 STM32CubeProgrammer、J-Link、ST-LINK 或项目现有下载工具烧录对应 ELF/HEX。测试目标与正式固件使用同一链接地址；下载前确认目标板型号和供电电压正确。每个硬件测试目标在链接后都会同时生成同名 `.hex`，位于 `build-hardware-test/Tests/Hardware/`。
 
 ## 统一日志串口
 
-- 观察串口：USART1，PA9 = TX、PA10 = RX。
+- 观察串口：USART3，PB10 = TX、PB11 = RX。
 - 参数：921600 baud，8 数据位、无校验、1 停止位（8N1）。
 - 日志周期：100 ms；任务轮询周期：20 ms。
 - 测试固件不会主动输出电机 PWM；仅 `Tests/MotorTest/JINGFANG_motor_test` 用于电机实机测试。
 
-USART1 压力测试是独立例外：它以 512 字节二进制 DMA 帧持续发送，每 2 s
+USART3 压力测试是独立例外：它以 512 字节二进制 DMA 帧持续发送，每 2 s
 暂停在安全窗口输出一行统计，因此不要用普通串口助手的文本回显功能替代原始
 字节回显。
 
@@ -59,12 +59,12 @@ USART1 压力测试是独立例外：它以 512 字节二进制 DMA 帧持续发
 
 目标：`JINGFANG_encoder_hw_test.elf`。
 
-正式板级绑定为：
+旧板兼容测试绑定为（新板正式反馈使用 MT6701）：
 
 - 左轮：`DRV1_A = PC5`、`DRV1_B = PC4`。
-- 右轮：`DRV2_A = PA5`、`DRV2_B = PA4`。
+- 右轮：`DRV2_A = PC7`、`DRV2_B = PC6`。
 - TIM7 周期采样两路 GPIO。
-- 配置为 13 极对、四倍频，即 52 counts/rev。
+- 霍尔位于电机轴时按 12 极对、四倍频和 30:1 减速比配置，即 1440 wheel counts/rev。
 
 操作：断开电机动力或确保轮子悬空，手动缓慢转动左右轮，观察 `AB` 日志中的 `c`（累计计数）、`rpm`（milli-rpm）和 `e`（合法边沿数）。正负方向以当前 `app_config.h` 的方向反相配置为准；若方向与机械定义相反，只调整板级方向配置，不改解码器。
 
@@ -131,22 +131,22 @@ IMU t=1200 seq=301 mask=0x0000001f rpy=1.25,-0.40,87.13 parse(ok=301 crc=0 len=0
 如果没有有效样本，先确认模块已经独立配置为 921600，再检查共地和 TX/RX
 接线；固件不会替模块修改波特率。
 
-## USART1 收发压力测试
+## USART3 收发压力测试
 
 目标：`JINGFANG_uart_stress_hw_test.elf`（也可使用同名 `.hex`）。
 
-USART1 的板级引脚为：
+USART3 的板级引脚为：
 
-- PA9：USART1_TX
-- PA10：USART1_RX
+- PB10：USART3_TX
+- PB11：USART3_RX
 - 921600 baud、8N1、无硬件流控
-- RX：DMA1_Stream0 circular，1024 字节 ring，位于 RAM_D2 非缓存区
-- TX：DMA1_Stream1 normal，512 字节测试帧缓冲位于 RAM_D2 非缓存区
+- RX：DMA1_Stream3 circular，1024 字节 ring，位于 RAM_D2 非缓存区
+- TX：DMA1_Stream4 normal，512 字节测试帧缓冲位于 RAM_D2 非缓存区
 
 必须建立回显路径，二选一：
 
-1. 板内物理回环：用跳线短接 `PA9(TX)` 与 `PA10(RX)`，并保持共地。
-2. CH343/USB 串口回显：`CH343_TX -> PA10`、`CH343_RX <- PA9`、
+1. 板内物理回环：用跳线短接 `PB10(TX)` 与 `PB11(RX)`，并保持共地。
+2. CH343/USB 串口回显：`CH343_TX -> PB11`、`CH343_RX <- PB10`、
    `GND -> GND`，PC 端程序收到任意字节后必须原样写回。CH343 只接收而不
    回显时，固件的 TX 统计会增加，但 RX 有效帧应保持为 0，这属于正常诊断结果。
 
@@ -154,7 +154,7 @@ USART1 的板级引脚为：
 不能用文本窗口判断压力帧是否正确。921600 的理论有效吞吐约为 92.16 kB/s，
 如果 PC 回显程序只能达到约 85 kB/s，主机 USB 缓冲会丢字节，固件会统计
 CRC/重同步/序号错误，但这不等于 MCU DMA ring 溢出。无损验证优先使用板内
-PA9-PA10 短接；使用 CH343 时应换原生高吞吐回显程序，或降低发送压力。
+PB10-PB11 短接；使用 CH343 时应换原生高吞吐回显程序，或降低发送压力。
 
 固件发送固定 512 字节帧，帧内包含 magic、版本、16 位序号、确定性 payload
 和 CRC16-Modbus。接收侧直接从 DMA ring 的一个或两个 span 计算 CRC、检查
@@ -172,35 +172,35 @@ UART t=2000 tx=350/179200B done=350 txfail=0 rx=350/179200B crc=0 fmt=0 resync=0
 - `ring` 峰值是否长期接近 1024，`stack` 是否持续有余量。
 
 该测试不启动正式 `Communication_Start()`，不会解析上位机协议，也不会输出
-电机 PWM。压力测试报告通过同一 USART1 发送，报告后会清理回环进来的文本，
+电机 PWM。压力测试报告通过同一 USART3 发送，报告后会清理回环进来的文本，
 所以报告间隙出现少量统计暂停是设计行为。
 
-## USART1 ASCII 文本测试
+## USART3 ASCII 文本测试
 
 目标：`JINGFANG_uart_text_hw_test.elf`。
 
 该目标专门验证“串口助手能否看到正常文本”，不发送二进制压力帧，也不依赖
-PC 端回显程序。USART1 当前为 PA9/TX、PA10/RX、921600 baud、8N1。
+PC 端回显程序。USART3 当前为 PB10/TX、PB11/RX、921600 baud、8N1。
 
 接 CH343 观察发送文本时，按 UART 信号方向交叉连接并共地：
 
 ```text
-STM32 PA9 / USART1_TX  ->  CH343 RX
-STM32 PA10 / USART1_RX  <-  CH343 TX（只观察发送时可以不接）
-STM32 GND               --- CH343 GND
+STM32 PB10 / USART3_TX  ->  CH343 RX
+STM32 PB11 / USART3_RX  <-  CH343 TX（只观察发送时可以不接）
+STM32 GND                --- CH343 GND
 ```
 
 串口助手应设置为 `921600, 8, N, 1`，并选择 ASCII/文本显示。上电后每秒会看到
 类似下面的完整行，行尾是 `CRLF`：
 
 ```text
-UART_TEXT_READY PA9_TX/PA10_RX 921600 8N1 loopback_optional
+UART_TEXT_READY PB10_TX/PB11_RX 921600 8N1 loopback_optional
 UART_TEXT seq=0 hello=JINGFANG_ROBOT baud=921600
 UART_TEXT seq=1 hello=JINGFANG_ROBOT baud=921600
 UART_TEXT_REPORT t=2000 tx=2 fail=0 rx=0 valid=0 invalid=0 bytes=0 drop=0 err=0 rec=0/0 ring=0
 ```
 
-如果将 PA9 与 PA10 直接短接，还可以同时验证 DMA circular RX 和文本行解析；
+如果将 PB10 与 PB11 直接短接，还可以同时验证 DMA circular RX 和文本行解析；
 此时报告中的 `rx`、`valid` 应随发送行增加。只接 CH343 接收端而没有物理回环时，
 `tx` 持续增长且 `rx=0` 是正常现象，不代表发送失败。`fail`、`err`、`drop` 或
 `rec` 持续增加才表示发送超时、UART 错误、DMA 覆盖或恢复异常。
@@ -218,7 +218,7 @@ UART_TEXT_REPORT t=2000 tx=2 fail=0 rx=0 valid=0 invalid=0 bytes=0 drop=0 err=0 
 - 前方 VL53L1X：I2C4，SDA `PF15`、SCL `PF14`，XSHUT `PD10`。
 - 左侧 VL53L0X：I2C2，SDA `PF0`、SCL `PF1`，XSHUT `PG4`，默认地址 `0x29`（7-bit）。
 - 右侧 VL53L0X：I2C1，SDA `PB7`、SCL `PB6`，XSHUT `PG2`，默认地址 `0x29`（7-bit）。
-- 三路 I2C 均配置为 400 kHz；每颗传感器独占总线，因此不再做 L0 地址重分配。I2C3/5 与 TOF4/5 作为扩展资源保留。
+- 三路 I2C 均配置为 400 kHz；每颗传感器独占总线，因此不再做 L0 地址重分配。新板正式配置不启用 I2C3/I2C5 与 TOF4/TOF5。
 
 启动时驱动先拉低三路 XSHUT，再逐路上电初始化；三路使用独立总线，都保持默认地址。操作时确认三路 XSHUT 均可控、I2C 有上拉、传感器共地。日志字段：`init` 为成功初始化位，`valid` 为最近有效测距位，`blocked` 为距离低于停止阈值，`unavailable` 为超时/恢复中的设备。
 

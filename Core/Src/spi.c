@@ -19,7 +19,7 @@ SPI_HandleTypeDef hspi2;
 static void SPI_CommonInit(SPI_HandleTypeDef *hspi)
 {
   hspi->Init.Mode = SPI_MODE_MASTER;
-  /* MT6701 是三线接口，只接出 SCK 和 MISO/SDO，MOSI 保持未连接。 */
+  /* MT6701 只消费 SCK/CS 并输出 MISO；MOSI 仅为 HAL 双线主机模式配置，传感器侧可不接。 */
   hspi->Init.Direction = SPI_DIRECTION_2LINES;
   hspi->Init.DataSize = SPI_DATASIZE_8BIT;
   hspi->Init.CLKPolarity = SPI_POLARITY_LOW;
@@ -80,7 +80,7 @@ void HAL_SPI_MspInit(SPI_HandleTypeDef *spiHandle)
     __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_GPIOB_CLK_ENABLE();
 
-    /* PA5=SCK，PB4=MISO；PA4 片选由 gpio.c 作为普通 GPIO 控制。 */
+    /* 新板左轮：PA5=SCK，PB4=MISO；PA4 片选由 gpio.c 控制。 */
     GPIO_InitStruct.Pin = GPIO_PIN_5;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
@@ -103,7 +103,7 @@ void HAL_SPI_MspInit(SPI_HandleTypeDef *spiHandle)
     __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_GPIOB_CLK_ENABLE();
 
-    /* PA12=SCK，PB14=MISO；PA11 片选由 gpio.c 作为普通 GPIO 控制。 */
+    /* 新板右轮：PA12=SCK，PB14=MISO；PA11 片选由 gpio.c 控制。 */
     GPIO_InitStruct.Pin = GPIO_PIN_12;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;

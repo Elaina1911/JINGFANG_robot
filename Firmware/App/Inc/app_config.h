@@ -49,7 +49,7 @@
 #define APP_MOTION_OUTPUT_ENABLED             0U
 
 /* 霍尔和磁编码器二选一。0 = AB 霍尔，1 = MT6701 磁编码。 */
-#define APP_USE_MAGNETIC_ENCODER                0U /**< 轮速反馈选择：0=AB 霍尔，1=MT6701。 */
+#define APP_USE_MAGNETIC_ENCODER                1U /**< 新板正式轮速反馈：两路 MT6701。 */
 
 /* 串口 IMU 与避障。 */
 #define APP_IMU_TARGET_BAUDRATE             921600U /**< USART2 IMU 固定运行波特率。 */
@@ -77,13 +77,15 @@
 #define APP_TELEMETRY_TOF_PERIOD_MS            50U /**< ToF 遥测周期，单位 ms。 */
 
 /* AB 霍尔编码器基线。 */
-#define APP_ENCODER_POLE_PAIRS                13U /**< AB 霍尔电机极对数。 */
-#define APP_ENCODER_COUNTS_PER_REVOLUTION (APP_ENCODER_POLE_PAIRS * 4U) /**< 四倍频后每机械圈计数。 */
+#define APP_ENCODER_POLE_PAIRS                12U /**< AB 霍尔电机极对数。 */
+#define APP_ENCODER_GEAR_RATIO                30U /**< 电机轴到车轮轴的减速比，按 30:1 计算。 */
+#define APP_ENCODER_COUNTS_PER_REVOLUTION \
+  (APP_ENCODER_POLE_PAIRS * 4U * APP_ENCODER_GEAR_RATIO) /**< 每车轮机械圈计数。 */
 #define APP_ENCODER_STOP_TIMEOUT_MS          1000U /**< 无新边沿判定停止的超时，单位 ms。 */
 #define APP_ENCODER_SPEED_WINDOW_MIN_COUNTS     2U /**< 窗口测速采用的最小计数差。 */
 
-/* Confirm both signs during the first wheel-off-ground board test. */
-#define APP_MOTOR_LEFT_DIRECTION_INVERTED false /**< 左电机逻辑正方向是否反相。 */
+/* 首轮离地实测确认 DRV1 安装方向与逻辑正方向相反，DRV2 保持默认方向。 */
+#define APP_MOTOR_LEFT_DIRECTION_INVERTED true /**< 左电机逻辑正方向反相。 */
 #define APP_MOTOR_RIGHT_DIRECTION_INVERTED false /**< 右电机逻辑正方向是否反相。 */
 #define APP_ENCODER_LEFT_DIRECTION_INVERTED false /**< 左编码器计数方向是否反相。 */
 #define APP_ENCODER_RIGHT_DIRECTION_INVERTED false /**< 右编码器计数方向是否反相。 */

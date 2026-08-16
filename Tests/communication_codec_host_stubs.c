@@ -15,6 +15,7 @@
 #include "robot_state.h"
 
 UART_HandleTypeDef huart1;
+UART_HandleTypeDef huart3;
 UART_HandleTypeDef huart2;
 static int tx_semaphore_token;
 
