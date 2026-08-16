@@ -27,24 +27,27 @@
 /**
  * @brief 是否启用“高占空比且无轮速反馈”堵转保护。
  *
- * 该独立测试固件当前用于示波器/J-Link 空载确认 PWM，未接电机和霍尔时
- * 反馈必然为 0，因此关闭这条测试专用保护，让输出完整运行一个测试段。
- * 正式固件的安全闸门不受此开关影响；连接实际电机前应重新打开。
+ * 当前组合实测要求连接两路电机和 AB 霍尔反馈。任一路在较高输出下持续无
+ * 转速都会中止测试，避免编码器脱落或机械堵转时维持大占空比。
  */
-#define MOTOR_TEST_PID_STALL_PROTECTION_ENABLED 0
+#define MOTOR_TEST_PID_STALL_PROTECTION_ENABLED 1
 /** @brief 输出较高但编码器无转速时判定堵转的超时，单位 ms。 */
 #define MOTOR_TEST_PID_STALL_TIMEOUT_MS     1000U
 /** @brief 堵转检测的最小 PID 输出绝对值。 */
 #define MOTOR_TEST_PID_STALL_DUTY_THRESHOLD 6000U
+/** @brief 升降杆完成后，底盘轮速 PID 直行 7 秒。 */
+#define MOTOR_TEST_SEGMENT_MS              7000U
+/** @brief 升降杆已提供启动准备时间，底盘 PID 前不再额外等待。 */
+#define MOTOR_TEST_SETTLE_MS                  0U
 #else
 /** @brief 其他独立电机测试目标使用 50% 占空比。 */
 #define MOTOR_TEST_DUTY                    5000U
 #define MOTOR_TEST_TARGET_RPM_MILLI           0
-#endif
-/** @brief RZ7889 直行以及 TB6612 各动作的持续时间，单位 ms。 */
+/** @brief TB6612 各开环动作持续 6 秒。 */
 #define MOTOR_TEST_SEGMENT_MS              6000U
-/** @brief 上电后及动作切换前的 coast 静止时间，单位 ms。 */
+/** @brief TB6612 各动作切换前保持 coast 1 秒。 */
 #define MOTOR_TEST_SETTLE_MS               1000U
+#endif
 /** @brief DRV1 实际安装方向相反，仅在 RZ7889 动作测试中交换 FI/BI。 */
 #if defined(MOTOR_TEST_RZ7889)
 #define MOTOR_TEST_LEFT_DIRECTION_INVERTED  true

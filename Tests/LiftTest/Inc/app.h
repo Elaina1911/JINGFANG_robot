@@ -10,7 +10,7 @@ extern "C" {
 #endif
 
 /**
- * @brief 初始化 DRV3 并执行一次受限的 FI 单向运行测试。
+ * @brief 初始化 DRV3 并执行一次 32 秒 FI 上升运行测试。
  * @param argument CMSIS-RTOS2 任务参数，本测试不使用。
  */
 void App_Run(void *argument);

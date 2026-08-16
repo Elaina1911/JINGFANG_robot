@@ -3,8 +3,9 @@
  * @brief 独立电机测试固件的启动编排。
  *
  * 该应用只启动 Platform、RobotState、AB 编码器和 MotorOutput，不启动正式底盘
- * 的通信、IMU 或 ToF 服务；测试过程中通过 USART1 输出编码器计数和转速。
- * RZ7889 目标正常完成直行时长后自动停止；故障或复位后也保持安全停止。
+ * 的通信、IMU 或 ToF 服务；测试过程中通过 USART1 输出阶段、编码器和 PID
+ * 诊断。RZ7889 目标先让 DRV3 升降杆上升 32 秒，再执行 7 秒底盘轮速 PID
+ * 直行；正常完成、故障或复位后均保持执行器安全停止。
  */
 #include "app.h"
 
@@ -15,6 +16,9 @@
 #include "motor_test_config.h"
 #include "platform.h"
 #include "robot_state.h"
+#if defined(MOTOR_TEST_RZ7889)
+#include "lift_test.h"
+#endif
 
 /** @brief 初始化平台并执行当前构建目标选择的电机实机测试。 */
 void App_Run(void *argument)
@@ -43,6 +47,15 @@ void App_Run(void *argument)
     Platform_Panic();
   }
 
+#if defined(MOTOR_TEST_RZ7889)
+  /* DRV3 完成上升并恢复双低后，才允许进入底盘 PID 测试。 */
+  if (!LiftTest_RunBlocking())
+  {
+    MotorOutput_Coast();
+    Platform_Panic();
+  }
+#endif
+
   if (!MotorTest_RunBlocking(&config))
   {
     Platform_Panic();
@@ -50,6 +63,10 @@ void App_Run(void *argument)
 
   for (;;)
   {
+#if defined(MOTOR_TEST_RZ7889)
+    /* 组合测试结束后持续执行 DRV3 双低安全兜底。 */
+    LiftTest_EmergencyCoast();
+#endif
     MotorOutput_EnforceSafety(Platform_TimeMilliseconds());
     (void)osDelay(Platform_MillisecondsToKernelTicks(100U));
   }

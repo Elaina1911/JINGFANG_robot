@@ -152,8 +152,10 @@ exclusion, a command timeout and an explicit FI=BI=0 stop state;
 it is intentionally excluded from chassis kinematics, wheel PID and odometry.
 Before that formal service is connected, `Tests/LiftTest/` provides a separate
 one-shot bring-up firmware. It drives DRV3 with mutually-exclusive GPIO high/
-low levels, applies one bounded FI-direction run and then
-coasts forever; it does not link the chassis App or drive DRV1/DRV2. Because no
+low levels. The standalone target applies one 32-second FI-direction raising run
+and then coasts forever. The RZ7889 motor-test target reuses the same bounded
+lift step and only after it finishes runs the two-wheel PID for 7 seconds. Both
+targets stay outside the formal chassis App. Because no
 endpoint feedback is exposed to the MCU, the test reports direction but does
 not infer whether the mechanism is currently at an endpoint.
 

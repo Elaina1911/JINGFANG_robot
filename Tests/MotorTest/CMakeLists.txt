@@ -58,10 +58,14 @@ target_compile_definitions(JINGFANG_motor_test PRIVATE
     MOTOR_TEST_RZ7889=1
 )
 target_sources(JINGFANG_motor_test PRIVATE
+    ../LiftTest/Src/lift_test.c
     ../../Firmware/Control/Src/incremental_pid.c
     ../../Firmware/Control/Src/wheel_speed_controller.c
     ../../Firmware/Devices/Motor/Src/rz7889.c
     ../../Firmware/Devices/Motor/Src/motor_board.c
+)
+target_include_directories(JINGFANG_motor_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../LiftTest/Inc
 )
 
 # TB6612 仅存在于独立测试目标，不进入正式 JINGFANG_robot。

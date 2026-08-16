@@ -123,7 +123,7 @@ static bool LiftTest_Pulse(bool fi_high, bool bi_high, uint32_t duration_ms)
   return delay_ok;
 }
 
-/** @brief 执行“准备、FI 单向运行、永久停止”测试序列。 */
+/** @brief 执行“准备、FI 上升运行 32 秒、永久停止”测试序列。 */
 bool LiftTest_RunBlocking(void)
 {
   bool ok;
@@ -140,7 +140,7 @@ bool LiftTest_RunBlocking(void)
   ok = LiftTest_CoastDelay(LIFT_TEST_STARTUP_DELAY_MS);
   if (ok)
   {
-    LiftTest_Log("LIFT FI: PA1=HIGH PA0=LOW for 2s\r\n");
+    LiftTest_Log("LIFT UP: PA1=HIGH PA0=LOW for 32s\r\n");
     ok = LiftTest_Pulse(true, false, LIFT_TEST_RUN_MS);
   }
 

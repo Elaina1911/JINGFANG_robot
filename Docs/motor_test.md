@@ -6,12 +6,29 @@ IMU、ToF 或上位机协议业务。编码器诊断文本通过 USART1 输出�
 和板级适配仅由 `JINGFANG_tb6612_motor_test`
 链接，正式 `JINGFANG_robot` 不包含测试代码。
 
+## RZ7889 升降杆与底盘组合测试
+
+`JINGFANG_motor_test` 当前用于完整机械动作验证，序列固定为：
+
+```text
+上电双低等待 3 s
+-> DRV3 上升 32 s（PA1/FI=1，PA0/BI=0）
+-> DRV3 双低停止
+-> 两轮以 40 rpm 目标进入 AB 编码器轮速 PID
+-> 直行 7 s
+-> 双轮和 DRV3 全部停止且不重复
+```
+
+升降杆自带行程端点保护，但软件仍保证 FI/BI 不会同时为高。底盘 PID 输出
+限制为 70%，启用编码器反馈超时、方向、100 rpm 超速和堵转保护；任一检查
+失败都会立即停止两轮，且不会继续测试序列。该组合目标不会进入正式固件。
+
 ## 使用前安全条件
 
 1. 拆下轮子负载，或把底盘可靠抬高，使两个驱动轮完全离地。
 2. 准备可以立即断开电机电源的开关，并确认急停链路有效。
-3. 当前联调配置为 `MOTOR_TEST_DUTY = 5000`（50%）；烧录前必须架空车轮，
-   并准备随时切断 TB6612 电机电源。
+3. RZ7889 组合目标的 PID 输出上限为 70%，TB6612 目标为 50%；烧录前必须
+   架空车轮，并准备随时切断电机电源。
 4. TB6612 的 `STBY` 默认外部接 5 V。必须与 STM32 共地，并确认模块的逻辑
    输入高电平阈值能够识别 STM32 的 3.3 V；若模块 VCC=5 V 且 VIH 不兼容，
    需要电平转换，不能直接强行连接。
@@ -93,9 +110,10 @@ cmake --build build-motor-test `
 测试参数位于 `Tests/MotorTest/Inc/motor_test_config.h`：
 
 ```c
-#define MOTOR_TEST_DUTY                    5000U
-#define MOTOR_TEST_SEGMENT_MS              1000U
-#define MOTOR_TEST_SETTLE_MS               2500U
+#define MOTOR_TEST_DUTY                    7000U
+#define MOTOR_TEST_TARGET_RPM_MILLI       40000
+#define MOTOR_TEST_SEGMENT_MS              7000U
+#define MOTOR_TEST_SETTLE_MS                  0U
 ```
 
 生成的固件位于：

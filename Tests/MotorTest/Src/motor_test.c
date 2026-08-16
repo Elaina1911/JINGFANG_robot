@@ -330,15 +330,32 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
     }
 
 #if MOTOR_TEST_PID_STALL_PROTECTION_ENABLED
-    /* 直行测试中，防止编码器断线或机械堵转时长期保持大 PWM。 */
-    if ((output.duty[WHEEL_ID_LEFT] >=
-         (int16_t)MOTOR_TEST_PID_STALL_DUTY_THRESHOLD) &&
-        (output.duty[WHEEL_ID_RIGHT] >=
-         (int16_t)MOTOR_TEST_PID_STALL_DUTY_THRESHOLD) &&
-        (output.measured_rpm_milli[WHEEL_ID_LEFT] <
-         MOTOR_TEST_PID_DIRECTION_CHECK_RPM_MILLI) &&
-        (output.measured_rpm_milli[WHEEL_ID_RIGHT] <
-         MOTOR_TEST_PID_DIRECTION_CHECK_RPM_MILLI))
+    bool stall_detected = false;
+
+    /* 任一路高输出且持续无转速都应停机，不能等到两路同时堵转。 */
+    for (uint32_t index = 0U; index < (uint32_t)WHEEL_ID_COUNT; ++index)
+    {
+      int32_t absolute_duty = output.duty[index];
+      int64_t absolute_speed = output.measured_rpm_milli[index];
+
+      if (absolute_duty < 0)
+      {
+        absolute_duty = -absolute_duty;
+      }
+      if (absolute_speed < 0)
+      {
+        absolute_speed = -absolute_speed;
+      }
+      if ((absolute_duty >=
+           (int32_t)MOTOR_TEST_PID_STALL_DUTY_THRESHOLD) &&
+          (absolute_speed < MOTOR_TEST_PID_DIRECTION_CHECK_RPM_MILLI))
+      {
+        stall_detected = true;
+        break;
+      }
+    }
+
+    if (stall_detected)
     {
       if (stall_since_ms == 0U)
       {
