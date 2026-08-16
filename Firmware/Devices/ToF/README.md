@@ -31,8 +31,8 @@ and propagates I2C errors so a missing or failed sensor cannot hang an RTOS task
   8/16-bit register transactions, and no I2C access from interrupt context.
 - `ToF/Inc` and `ToF/Src`: model-specific initialization, continuous ranging,
   non-blocking sample reads, raw range status, and stop operations.
-- `tof_board`: board wiring, XSHUT sequencing, dual-VL53L0X address assignment
-  and per-sensor lifecycle.
+- `tof_board`: five-sensor board wiring, XSHUT sequencing, spatial binding and
+  per-sensor lifecycle.
 - `Firmware/Services/obstacle`: freshness, hysteresis, recovery, snapshot
   publication and robot motion-inhibit integration.
 
@@ -44,13 +44,15 @@ failures instead of treating every failure as an obstacle.
 
 ## Hardware topology
 
-- I2C4 (PF14/PF15), 400 kHz: front VL53L1X at `0x29`, XSHUT PD10.
-- I2C2 (PF1/PF0), 400 kHz: left VL53L0X at `0x29`, XSHUT PG4.
-- I2C1 (PB6/PB7), 400 kHz: right VL53L0X at `0x29`, XSHUT PG2.
+- I2C5 (PC11/PC10), 400 kHz: left-side VL53L0X at `0x29`, XSHUT PD14.
+- I2C2 (PF1/PF0), 400 kHz: left-front VL53L0X at `0x29`, XSHUT PG4.
+- I2C4 (PF14/PF15), 400 kHz: front-center VL53L1X at `0x29`, XSHUT PD10.
+- I2C1 (PB6/PB7), 400 kHz: right-front VL53L0X at `0x29`, XSHUT PG2.
+- I2C3 (PA8/PC9), 400 kHz: right-side VL53L0X at `0x29`, XSHUT PD13.
 - XSHUT is configured open-drain, no internal pull-up and initial output low.
   Each line requires an external pull-up to the sensor I/O voltage.
 
-Each sensor is on an independent I2C bus, so all three remain at the default
+Each sensor is on an independent I2C bus, so all five remain at the default
 7-bit address `0x29`; no runtime address assignment is required.
 
 ## Runtime policy
@@ -58,7 +60,8 @@ Each sensor is on an independent I2C bus, so all three remain at the default
 - VL53L0X timing budget: 33 ms.
 - VL53L1X: Long mode, 33 ms timing budget, 40 ms inter-measurement.
 - Obstacle task poll period: 10 ms; sample timeout: 150 ms.
-- Front stop/release: 300/400 mm; left/right: 200/300 mm.
+- Left-front/front-center/right-front stop/release: 300/400 mm; the two
+  side-facing sensors use 200/300 mm.
 - Three consecutive bus/API read failures trigger XSHUT recovery.
 - Recovery delay starts at 500 ms and exponentially backs off to 5 s.
 - A completed invalid optical measurement is immediately unavailable. Its raw
@@ -68,7 +71,7 @@ Each sensor is on an independent I2C bus, so all three remain at the default
 ## Hardware validation still required
 
 - Pull-up resistance and sensor I/O voltage compatibility.
-- I2C Fast-mode rise time and stable acknowledgement at `0x29/0x30/0x31`.
+- I2C Fast-mode rise time and stable acknowledgement at `0x29` on all five buses.
 - Model ID, initialization, continuous ranging and raw range-status behavior.
 - Threshold performance after final mechanical installation.
 - Recovery after unplugging a sensor, bus errors, strong light and obstruction.
@@ -77,4 +80,4 @@ Each sensor is on an independent I2C bus, so all three remain at the default
 
 `App_Run()` starts the obstacle service. Missing sensors do not panic the MCU:
 the communication and system tasks keep running, while the obstacle service
-raises a sensor fault and inhibits motion until all three sensors recover.
+raises a sensor fault and inhibits motion until all five sensors recover.

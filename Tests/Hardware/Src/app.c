@@ -280,7 +280,7 @@ static void HardwareTest_RunImu(void)
 }
 #endif
 
-/** @brief 输出 front/left/right 三路 ToF 距离、有效位和安全禁止位。 */
+/** @brief 输出从左侧到右侧五路 ToF 距离、有效位和安全禁止位。 */
 #if HARDWARE_TEST_CASE == HARDWARE_TEST_CASE_TOF
 static void HardwareTest_RunTof(void)
 {
@@ -290,25 +290,29 @@ static void HardwareTest_RunTof(void)
     .recovery_initial_delay_ms = HARDWARE_TEST_TOF_RECOVERY_INITIAL_DELAY_MS,
     .recovery_max_delay_ms = HARDWARE_TEST_TOF_RECOVERY_MAX_DELAY_MS,
     .stop_distance_mm = {
-      HARDWARE_TEST_TOF_FRONT_STOP_MM,
-      HARDWARE_TEST_TOF_SIDE_STOP_MM,
-      HARDWARE_TEST_TOF_SIDE_STOP_MM},
+      [TOF_BOARD_SENSOR_LEFT_SIDE] = HARDWARE_TEST_TOF_SIDE_STOP_MM,
+      [TOF_BOARD_SENSOR_LEFT_FRONT] = HARDWARE_TEST_TOF_FRONT_STOP_MM,
+      [TOF_BOARD_SENSOR_FRONT_CENTER] = HARDWARE_TEST_TOF_FRONT_STOP_MM,
+      [TOF_BOARD_SENSOR_RIGHT_FRONT] = HARDWARE_TEST_TOF_FRONT_STOP_MM,
+      [TOF_BOARD_SENSOR_RIGHT_SIDE] = HARDWARE_TEST_TOF_SIDE_STOP_MM},
     .release_distance_mm = {
-      HARDWARE_TEST_TOF_FRONT_RELEASE_MM,
-      HARDWARE_TEST_TOF_SIDE_RELEASE_MM,
-      HARDWARE_TEST_TOF_SIDE_RELEASE_MM}
+      [TOF_BOARD_SENSOR_LEFT_SIDE] = HARDWARE_TEST_TOF_SIDE_RELEASE_MM,
+      [TOF_BOARD_SENSOR_LEFT_FRONT] = HARDWARE_TEST_TOF_FRONT_RELEASE_MM,
+      [TOF_BOARD_SENSOR_FRONT_CENTER] = HARDWARE_TEST_TOF_FRONT_RELEASE_MM,
+      [TOF_BOARD_SENSOR_RIGHT_FRONT] = HARDWARE_TEST_TOF_FRONT_RELEASE_MM,
+      [TOF_BOARD_SENSOR_RIGHT_SIDE] = HARDWARE_TEST_TOF_SIDE_RELEASE_MM}
   };
   ObstacleSnapshot snapshot;
   uint32_t next_log_ms = 0U;
 
   if (!Obstacle_Start(&config))
   {
-    HardwareTest_ReportStartFailure("three ToF");
+    HardwareTest_ReportStartFailure("five ToF");
   }
   else
   {
-    HardwareTest_Log("[OK] ToF front=L1X(I2C4), left=L0X(I2C2), "
-                     "right=L0X(I2C1)\r\n");
+    HardwareTest_Log("[OK] ToF LS=L0(I2C5) LF=L0(I2C2) "
+                     "FC=L1(I2C4) RF=L0(I2C1) RS=L0(I2C3)\r\n");
   }
 
   for (;;)
@@ -322,18 +326,23 @@ static void HardwareTest_RunTof(void)
         HardwareTest_Log(
           "ToF t=%lu seq=%lu init=0x%02lx valid=0x%02lx "
           "blocked=0x%02lx unavailable=0x%02lx "
-          "F=%umm L=%umm R=%umm status=%u/%u/%u\r\n",
+          "LS=%u LF=%u FC=%u RF=%u RS=%u "
+          "status=%u/%u/%u/%u/%u\r\n",
           (unsigned long)now_ms, (unsigned long)snapshot.sequence,
           (unsigned long)snapshot.initialized_mask,
           (unsigned long)snapshot.valid_mask,
           (unsigned long)snapshot.blocked_mask,
           (unsigned long)snapshot.unavailable_mask,
-          snapshot.distance_mm[TOF_BOARD_SENSOR_FRONT],
-          snapshot.distance_mm[TOF_BOARD_SENSOR_LEFT],
-          snapshot.distance_mm[TOF_BOARD_SENSOR_RIGHT],
-          snapshot.status[TOF_BOARD_SENSOR_FRONT],
-          snapshot.status[TOF_BOARD_SENSOR_LEFT],
-          snapshot.status[TOF_BOARD_SENSOR_RIGHT]);
+          (unsigned int)snapshot.distance_mm[TOF_BOARD_SENSOR_LEFT_SIDE],
+          (unsigned int)snapshot.distance_mm[TOF_BOARD_SENSOR_LEFT_FRONT],
+          (unsigned int)snapshot.distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER],
+          (unsigned int)snapshot.distance_mm[TOF_BOARD_SENSOR_RIGHT_FRONT],
+          (unsigned int)snapshot.distance_mm[TOF_BOARD_SENSOR_RIGHT_SIDE],
+          (unsigned int)snapshot.status[TOF_BOARD_SENSOR_LEFT_SIDE],
+          (unsigned int)snapshot.status[TOF_BOARD_SENSOR_LEFT_FRONT],
+          (unsigned int)snapshot.status[TOF_BOARD_SENSOR_FRONT_CENTER],
+          (unsigned int)snapshot.status[TOF_BOARD_SENSOR_RIGHT_FRONT],
+          (unsigned int)snapshot.status[TOF_BOARD_SENSOR_RIGHT_SIDE]);
       }
       next_log_ms = now_ms + HARDWARE_TEST_LOG_PERIOD_MS;
     }

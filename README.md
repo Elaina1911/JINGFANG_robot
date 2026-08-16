@@ -13,7 +13,7 @@ JINGFANG Robot 固件运行在 **STM32H723** 主控上，使用 FreeRTOS，主�
 - 接收 RK3576 / ROS2 下发的底盘速度、模式、急停和参数命令；
 - 读取左右轮 AB 霍尔或 MT6701 编码器；
 - 读取 IMU；
-- 读取前、左、右三路 ToF；
+- 读取左侧、左前、中前、右前、右侧五路 ToF；
 - 执行差速底盘运动学和轮速 PID；
 - 可选执行 IMU 航向保持；
 - 管理命令超时、故障、急停和避障安全状态；
@@ -442,7 +442,7 @@ App_Run(argument);
 5. AB 霍尔或 MT6701；
 6. USART3 通信；
 7. USART2 IMU；
-8. 三路 ToF。
+8. 五路 ToF。
 
 初始化失败不会继续带故障运动，而会进入安全停止路径。
 
@@ -694,7 +694,7 @@ Firmware/App/Inc/app_config.h
 这是正式产品唯一的编译期配置入口。当前配置身份为：
 
 ```c
-#define APP_CONFIG_VERSION       1U
+#define APP_CONFIG_VERSION       2U
 #define APP_HARDWARE_REVISION    20260801U
 ```
 
@@ -715,11 +715,13 @@ Firmware/App/Inc/app_config.h
 | 左轮 RZ7889 | PA7 DRV1_FI、PA6 DRV1_BI | TIM3，5 kHz |
 | 右轮 RZ7889 | PA3 DRV2_FI、PA2 DRV2_BI | TIM2，5 kHz |
 | 升降杆 DRV3 | PA1 DRV3_FI、PA0 DRV3_BI | GPIO 高低电平，默认双低 |
-| 前方 VL53L1X | I2C4：PF14 SCL、PF15 SDA；PD10 XSHUT | 400 kHz |
-| 左侧 VL53L0X | I2C2：PF1 SCL、PF0 SDA；PG4 XSHUT | 400 kHz |
-| 右侧 VL53L0X | I2C1：PB6 SCL、PB7 SDA；PG2 XSHUT | 400 kHz |
+| 中前 VL53L1X | I2C4：PF14 SCL、PF15 SDA；PD10 XSHUT | TOF1，400 kHz |
+| 左前 VL53L0X | I2C2：PF1 SCL、PF0 SDA；PG4 XSHUT | TOF2，400 kHz |
+| 右前 VL53L0X | I2C1：PB6 SCL、PB7 SDA；PG2 XSHUT | TOF3，400 kHz |
+| 左侧 VL53L0X | I2C5：PC11 SCL、PC10 SDA；PD14 XSHUT | TOF4，400 kHz |
+| 右侧 VL53L0X | I2C3：PA8 SCL、PC9 SDA；PD13 XSHUT | TOF5，400 kHz |
 
-USART DMA 环形缓冲放在 RAM_D2，不得迁入 DTCM。雷达只在板上过渡，不连接 MCU。旧板的 CubeMX 和板级引脚绑定只保留在 `old` 分支。
+USART DMA 环形缓冲放在 RAM_D2，不得迁入 DTCM。五颗 ToF 各自独占一条 I2C 总线并保留默认地址 `0x29`。当前装配映射假定 TOF2/3 为左前/右前、TOF4/5 为左侧/右侧；若机械装配编号不同，只调整 `tof_board.c` 的板级绑定表。雷达只在板上过渡，不连接 MCU。旧板的 CubeMX 和板级引脚绑定只保留在 `old` 分支。
 
 ### 14.2 底盘尺寸
 
@@ -822,7 +824,7 @@ USART DMA 环形缓冲放在 RAM_D2，不得迁入 DTCM。雷达只在板上过�
 侧方释放    300 mm
 ```
 
-释放距离大于停止距离是为了形成滞回，避免抖动。
+前方阈值同时用于左前、中前、右前三路，任一路阻挡都会触发下位机安全停车；侧方阈值只用于最外侧两路，阻挡结果回传给上位机但不冒充前方障碍。释放距离大于停止距离是为了形成滞回，避免抖动。
 
 ### 14.9 遥测周期
 
@@ -1187,7 +1189,7 @@ Firmware/Services/Inc/obstacle.h
 快照包括：
 
 ```text
-front/left/right distance
+left-side/left-front/front-center/right-front/right-side distance
 valid_mask
 blocked_mask
 unavailable_mask

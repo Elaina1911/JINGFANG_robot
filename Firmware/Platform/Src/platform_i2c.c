@@ -1,6 +1,6 @@
 /**
  * @file platform_i2c.c
- * @brief 三路 ToF I2C 总线的互斥、地址校验和有限超时 HAL 适配。
+ * @brief 五路 ToF I2C 总线的互斥、地址校验和有限超时 HAL 适配。
  *
  * 本文件使用 UTF-8 中文 Doxygen 注释，说明模块边界、状态流转和错误处理。
  */
@@ -11,7 +11,7 @@
 
 #include "cmsis_os2.h"
 
-#define PLATFORM_I2C_MAX_BUSES       3U
+#define PLATFORM_I2C_MAX_BUSES       5U
 #define PLATFORM_I2C_BASE_TIMEOUT_MS 20U
 #define PLATFORM_I2C_MAX_TIMEOUT_MS  1000U
 

@@ -75,7 +75,7 @@ typedef struct
   uint32_t telemetry_base_period_ms; /**< 基础状态遥测周期，单位 ms。 */
   uint32_t telemetry_wheel_period_ms; /**< 轮式里程计周期，单位 ms。 */
   uint32_t telemetry_imu_period_ms; /**< IMU 遥测周期，单位 ms。 */
-  uint32_t telemetry_tof_period_ms; /**< 三路 ToF 遥测周期，单位 ms。 */
+  uint32_t telemetry_tof_period_ms; /**< 五路 ToF 遥测周期，单位 ms。 */
   uint32_t next_base_state_ms; /**< 下一次基础状态发送截止 tick。 */
   uint32_t next_wheel_odom_ms; /**< 下一次轮速/里程计发送截止 tick。 */
   uint32_t next_imu_ms; /**< 下一次 IMU 发送截止 tick。 */
@@ -199,7 +199,7 @@ bool Communication_SendBaseState(uint32_t now_ms);
 bool Communication_SendWheelOdom(uint32_t now_ms);
 /** @brief 发送 IMU 最新快照的定点化姿态/惯性数据。 */
 bool Communication_SendImu(uint32_t now_ms);
-/** @brief 发送 front/left/right 三路 ToF 样本及可用位。 */
+/** @brief 发送从左侧到右侧五路 ToF 样本及可用位。 */
 bool Communication_SendTof(uint32_t now_ms);
 /** @brief 按各路 deadline 批量发送到期遥测，随后推进下一截止时间。 */
 void Communication_SendDueTelemetry(uint32_t now_ms);

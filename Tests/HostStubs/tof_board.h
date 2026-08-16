@@ -1,6 +1,6 @@
 /**
  * @file tof_board.h
- * @brief 避障服务主机测试使用的三路 ToF 板级契约替身。
+ * @brief 避障服务主机测试使用的五路 ToF 板级契约替身。
  *
  * 该头文件只复现 obstacle.c 依赖的方向、状态、样本和函数签名，不包含
  * VL53L0X/VL53L1X vendor API；实际型号与 I2C/XSHUT 绑定由正式设备层负责。
@@ -32,9 +32,11 @@ typedef struct
 
 typedef enum
 {
-  TOF_BOARD_SENSOR_FRONT = 0,
-  TOF_BOARD_SENSOR_LEFT,
-  TOF_BOARD_SENSOR_RIGHT,
+  TOF_BOARD_SENSOR_LEFT_SIDE = 0,
+  TOF_BOARD_SENSOR_LEFT_FRONT,
+  TOF_BOARD_SENSOR_FRONT_CENTER,
+  TOF_BOARD_SENSOR_RIGHT_FRONT,
+  TOF_BOARD_SENSOR_RIGHT_SIDE,
   TOF_BOARD_SENSOR_COUNT
 } TofBoardSensor;
 
@@ -42,6 +44,13 @@ typedef enum
   (UINT32_C(1) << (uint32_t)(sensor))
 #define TOF_BOARD_ALL_SENSORS_MASK \
   ((UINT32_C(1) << (uint32_t)TOF_BOARD_SENSOR_COUNT) - UINT32_C(1))
+#define TOF_BOARD_FRONT_SECTOR_MASK \
+  (TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_LEFT_FRONT) | \
+   TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT_CENTER) | \
+   TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_RIGHT_FRONT))
+#define TOF_BOARD_SIDE_SENSORS_MASK \
+  (TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_LEFT_SIDE) | \
+   TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_RIGHT_SIDE))
 
 typedef struct
 {

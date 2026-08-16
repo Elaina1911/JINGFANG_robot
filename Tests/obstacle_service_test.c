@@ -1,10 +1,10 @@
 /**
  * @file obstacle_service_test.c
- * @brief 三路 ToF 避障服务的主机测试。
+ * @brief 五路 ToF 避障服务的主机测试。
  *
- * 测试通过可控的 ToF 板级桩和一次任务周期跳出机制，验证 front/left/right
- * 三路资源实际都参与初始化与快照，前方阻挡映射为运动禁止，滞回释放以及
- * 样本失效后的 unavailable/fault 安全路径。
+ * 测试通过可控的 ToF 板级桩和一次任务周期跳出机制，验证从左侧到右侧的
+ * 五路资源实际都参与初始化与快照，前方三路阻挡映射为运动禁止，正侧向
+ * 阻挡只回传，以及样本失效后的 unavailable/fault 安全路径。
  */
 #include <setjmp.h>
 #include <stdbool.h>
@@ -99,7 +99,7 @@ uint32_t Platform_MillisecondsToKernelTicks(uint32_t milliseconds)
   return (milliseconds == 0U) ? 1U : milliseconds;
 }
 
-/** @brief 模拟三路 XSHUT/板级状态清零。 */
+/** @brief 模拟五路 XSHUT/板级状态清零。 */
 bool TofBoard_Init(TofBoard *board)
 {
   bool already_initialized = false;
@@ -137,7 +137,7 @@ void TofBoard_ShutdownSensor(TofBoard *board, TofBoardSensor sensor)
   }
 }
 
-/** @brief 三路传感器均模拟成功启动，验证服务没有漏掉任何物理资源。 */
+/** @brief 五路传感器均模拟成功启动，验证服务没有漏掉任何物理资源。 */
 TofStatus TofBoard_StartSensor(TofBoard *board, TofBoardSensor sensor)
 {
   if ((board == NULL) || (sensor >= TOF_BOARD_SENSOR_COUNT))
@@ -196,7 +196,7 @@ void RobotState_ClearFaults(RobotFaultMask faults)
   raised_faults &= ~faults;
 }
 
-/** @brief 执行一次完整三路 ToF 任务周期，并从 osDelay 跳回测试调用者。 */
+/** @brief 执行一次完整五路 ToF 任务周期，并从 osDelay 跳回测试调用者。 */
 static void RunOneTaskCycle(void)
 {
   task_exit_armed = true;
@@ -217,32 +217,38 @@ static int TestConfigValidation(void)
   config.sample_timeout_ms = 150U;
   config.recovery_initial_delay_ms = 500U;
   config.recovery_max_delay_ms = 1000U;
-  config.stop_distance_mm[0] = 300U;
-  config.release_distance_mm[0] = 400U;
-  config.stop_distance_mm[1] = 200U;
-  config.release_distance_mm[1] = 300U;
-  config.stop_distance_mm[2] = 200U;
-  config.release_distance_mm[2] = 300U;
-  config.release_distance_mm[0] = config.stop_distance_mm[0];
+  config.stop_distance_mm[TOF_BOARD_SENSOR_LEFT_SIDE] = 200U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_LEFT_SIDE] = 300U;
+  config.stop_distance_mm[TOF_BOARD_SENSOR_LEFT_FRONT] = 300U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_LEFT_FRONT] = 400U;
+  config.stop_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] = 300U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] = 400U;
+  config.stop_distance_mm[TOF_BOARD_SENSOR_RIGHT_FRONT] = 300U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_RIGHT_FRONT] = 400U;
+  config.stop_distance_mm[TOF_BOARD_SENSOR_RIGHT_SIDE] = 200U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_RIGHT_SIDE] = 300U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] =
+    config.stop_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER];
   CHECK(!Obstacle_Start(&config));
-  config.release_distance_mm[0] = 400U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] = 400U;
   CHECK(Obstacle_Start(&config));
   CHECK(!Obstacle_Start(&config));
   CHECK(captured_task != NULL);
   return 0;
 }
 
-/** @brief 验证三路初始化、front blocked 和侧向信息位图。 */
+/** @brief 验证五路初始化、中前阻挡和正侧向信息位图。 */
 static int TestBlockedSnapshot(void)
 {
   ObstacleSnapshot snapshot;
 
-  fake_samples[TOF_BOARD_SENSOR_FRONT] =
-    (TofSample){.distance_mm = 250U, .range_status = 0U, .valid = true};
-  fake_samples[TOF_BOARD_SENSOR_LEFT] =
-    (TofSample){.distance_mm = 250U, .range_status = 0U, .valid = true};
-  fake_samples[TOF_BOARD_SENSOR_RIGHT] =
-    (TofSample){.distance_mm = 450U, .range_status = 0U, .valid = true};
+  for (uint32_t index = 0U; index < TOF_BOARD_SENSOR_COUNT; ++index)
+  {
+    fake_samples[index] =
+      (TofSample){.distance_mm = 450U, .range_status = 0U, .valid = true};
+  }
+  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].distance_mm = 250U;
+  fake_samples[TOF_BOARD_SENSOR_LEFT_SIDE].distance_mm = 150U;
 
   RunOneTaskCycle();
   CHECK(Obstacle_GetSnapshot(&snapshot));
@@ -251,42 +257,64 @@ static int TestBlockedSnapshot(void)
   CHECK(snapshot.valid_mask == TOF_BOARD_ALL_SENSORS_MASK);
   CHECK(snapshot.unavailable_mask == 0U);
   CHECK((snapshot.blocked_mask &
-         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT)) != 0U);
+         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT_CENTER)) != 0U);
   CHECK((snapshot.blocked_mask &
-         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_LEFT)) == 0U);
+         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_LEFT_SIDE)) != 0U);
   CHECK((active_inhibits & ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT) != 0U);
   CHECK((active_inhibits & ROBOT_MOTION_INHIBIT_OBSTACLE_SENSOR) == 0U);
   CHECK((cleared_faults & ROBOT_FAULT_OBSTACLE_SENSOR) != 0U);
   return 0;
 }
 
-/** @brief 验证 front 距离在 stop/release 之间保持 blocked，超过 release 才释放。 */
+/** @brief 验证中前滞回释放后，正侧向阻挡不会误触发前方停车。 */
 static int TestHysteresisRelease(void)
 {
   ObstacleSnapshot snapshot;
 
-  fake_samples[TOF_BOARD_SENSOR_FRONT].distance_mm = 350U;
+  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].distance_mm = 350U;
   RunOneTaskCycle();
   CHECK(Obstacle_GetSnapshot(&snapshot));
   CHECK((snapshot.blocked_mask &
-         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT)) != 0U);
+         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT_CENTER)) != 0U);
 
-  fake_samples[TOF_BOARD_SENSOR_FRONT].distance_mm = 450U;
+  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].distance_mm = 450U;
   RunOneTaskCycle();
   CHECK(Obstacle_GetSnapshot(&snapshot));
   CHECK((snapshot.blocked_mask &
-         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT)) == 0U);
+         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT_CENTER)) == 0U);
+  CHECK((snapshot.blocked_mask &
+         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_LEFT_SIDE)) != 0U);
   CHECK((active_inhibits & ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT) == 0U);
   return 0;
 }
 
-/** @brief 运行三路 ToF 避障服务主机回归测试。 */
+/** @brief 验证左前或右前的斜向视场也属于下位机前方停车扇区。 */
+static int TestAngledFrontCoverage(void)
+{
+  ObstacleSnapshot snapshot;
+
+  fake_samples[TOF_BOARD_SENSOR_LEFT_FRONT].distance_mm = 250U;
+  RunOneTaskCycle();
+  CHECK(Obstacle_GetSnapshot(&snapshot));
+  CHECK((snapshot.blocked_mask &
+         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_LEFT_FRONT)) != 0U);
+  CHECK((active_inhibits & ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT) != 0U);
+
+  fake_samples[TOF_BOARD_SENSOR_LEFT_FRONT].distance_mm = 450U;
+  RunOneTaskCycle();
+  CHECK(Obstacle_GetSnapshot(&snapshot));
+  CHECK((active_inhibits & ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT) == 0U);
+  return 0;
+}
+
+/** @brief 运行五路 ToF 避障服务主机回归测试。 */
 int main(void)
 {
   CHECK(!Obstacle_GetSnapshot(NULL));
   CHECK(TestConfigValidation() == 0);
   CHECK(TestBlockedSnapshot() == 0);
   CHECK(TestHysteresisRelease() == 0);
+  CHECK(TestAngledFrontCoverage() == 0);
   puts("obstacle_service_test: PASS");
   return 0;
 }

@@ -297,7 +297,7 @@ do not consume DMA streams or participate in the robot control path.
   the ISR must remain free of RTOS calls and blocking HAL operations.
 - CRC is configured for CRC16-Modbus and owned by the communication task.
   Other tasks must not access the hardware CRC concurrently.
-- I2C1, I2C2 and I2C4 run at 400 kHz Fast-mode and use a recursive per-bus mutex with
+- I2C1 through I2C5 run at 400 kHz Fast-mode and use a recursive per-bus mutex with
   finite HAL timeouts. Blocking I2C access is task-context only. VL53L0X uses
   8-bit register addresses; VL53L1X uses 16-bit register addresses.
 
@@ -339,19 +339,21 @@ do not consume DMA streams or participate in the robot control path.
 ## ToF receive path
 
 The ST PAL/ULD core is kept below model-specific device wrappers. `TofBoard`
-owns the concrete three-sensor topology and `Obstacle` owns policy, health and
+owns the concrete five-sensor topology and `Obstacle` owns policy, health and
 recovery. The current mapping is:
 
 | Direction/model | Bus | Runtime address | XSHUT |
 | --- | --- | --- | --- |
-| Front VL53L1X | I2C4 PF14/PF15 | `0x29` | PD10 |
-| Left VL53L0X | I2C2 PF1/PF0 | `0x29` | PG4 |
-| Right VL53L0X | I2C1 PB6/PB7 | `0x29` | PG2 |
+| Left-side VL53L0X | I2C5 PC11/PC10 | `0x29` | PD14 |
+| Left-front VL53L0X | I2C2 PF1/PF0 | `0x29` | PG4 |
+| Front-center VL53L1X | I2C4 PF14/PF15 | `0x29` | PD10 |
+| Right-front VL53L0X | I2C1 PB6/PB7 | `0x29` | PG2 |
+| Right-side VL53L0X | I2C3 PA8/PC9 | `0x29` | PD13 |
 
 All XSHUT outputs are open-drain, power up low and require an external pull-up
-to the sensor I/O voltage. The two VL53L0X devices are started sequentially from
-default address `0x29` before receiving their runtime addresses. The VL53L1X is
-isolated on I2C2 and remains at `0x29`.
+to the sensor I/O voltage. Every device owns one I2C bus, so all four VL53L0X
+devices and the VL53L1X remain at the default `0x29`; no runtime address
+assignment is performed.
 
 The obstacle task polls readiness every 10 ms. VL53L0X uses a 33 ms timing
 budget; VL53L1X uses Long mode with a 33 ms budget and 40 ms inter-measurement
@@ -362,11 +364,12 @@ is unavailable immediately and cannot reuse the preceding valid distance or
 change the blocked hysteresis state.
 
 Three consecutive bus/API read errors shut down the affected sensor. Recovery
-starts after 500 ms and exponentially backs off to 5 s. A front obstacle uses
-300/400 mm stop/release thresholds and globally inhibits motion. Left/right use
-200/300 mm thresholds and remain directional snapshot information until the
-future velocity gate can suppress only motion toward the blocked side. Any
-sensor being unavailable inhibits all motion and raises the auto-recoverable
+starts after 500 ms and exponentially backs off to 5 s. Left-front,
+front-center and right-front use 300/400 mm stop/release thresholds; any of
+these three being blocked globally inhibits motion. The two side-facing sensors
+use 200/300 mm and remain directional snapshot information until a future
+velocity gate can suppress only motion toward the blocked side. Any sensor
+being unavailable inhibits all motion and raises the auto-recoverable
 obstacle-sensor fault.
 
 The same ToF snapshot can also be forwarded to ROS for costmaps or health
@@ -428,6 +431,8 @@ state is added.
 - IMU USART2 fixed-921600 stability on the final harness;
 - physical validation of XSHUT pull-up voltage, I2C rise time and the selected
   obstacle thresholds under the final sensor mounting;
+- confirmation that the mechanical connector order is TOF2/3 left-front/right-front
+  and TOF4/5 left-side/right-side; swapping installation only changes the board table;
 - directional velocity limiting policy for left/right obstacle detections;
 - whether ToF GPIO1 data-ready interrupts provide enough benefit over polling;
 - external crystal frequency and acceptable clock tolerance;

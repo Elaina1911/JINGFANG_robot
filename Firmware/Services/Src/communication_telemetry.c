@@ -80,7 +80,7 @@ static bool Communication_GetWheelFeedback(WheelSpeedFeedbackSnapshot *feedback)
 #endif
 }
 
-/** @brief 读取 1 路前向 VL53L1X 和 2 路侧向 VL53L0X 的合并快照。 */
+/** @brief 读取 1 路中前 VL53L1X 和 4 路 VL53L0X 的合并快照。 */
 static bool Communication_GetTofSnapshot(ObstacleSnapshot *snapshot)
 {
   return Obstacle_GetSnapshot(snapshot);
@@ -326,21 +326,37 @@ bool Communication_SendImu(uint32_t now_ms)
 }
 
 /**
- * @brief 发送三路 ToF 距离、range status、有效/阻挡/不可用/健康位图。
+ * @brief 发送五路 ToF 距离、range status、有效/阻挡/不可用/健康位图。
  *
- * 传感器顺序固定为 front、left、right，距离单位为 mm。前方阻挡参与全局停车；
- * 左右阻挡目前用于方向信息发布，不在此层改变电机状态。
+ * 传感器顺序固定为左侧、左前、中前、右前、右侧，距离单位为 mm。前方三路
+ * 阻挡参与全局停车；左右正侧向阻挡用于方向信息，不在通信层改变控制状态。
  */
 bool Communication_SendTof(uint32_t now_ms)
 {
-  uint8_t payload[20];
+  uint8_t payload[CHASSIS_PROTOCOL_TELEM_TOF_PAYLOAD_LENGTH] = {0};
   ObstacleSnapshot snapshot = {0};
   uint8_t valid_mask = 0U;
   uint8_t blocked_mask = 0U;
   uint8_t unavailable_mask = 0U;
   uint8_t health_mask = 0U;
   uint8_t flags = 0U;
+  uint8_t front_blocked_mask = 0U;
   bool snapshot_ok;
+
+  _Static_assert(TOF_BOARD_SENSOR_COUNT ==
+                 CHASSIS_PROTOCOL_TELEM_TOF_SENSOR_COUNT,
+                 "ToF board/protocol sensor counts must match");
+  _Static_assert((int)TOF_BOARD_SENSOR_LEFT_SIDE ==
+                 (int)CHASSIS_PROTOCOL_TOF_SLOT_LEFT_SIDE &&
+                 (int)TOF_BOARD_SENSOR_LEFT_FRONT ==
+                 (int)CHASSIS_PROTOCOL_TOF_SLOT_LEFT_FRONT &&
+                 (int)TOF_BOARD_SENSOR_FRONT_CENTER ==
+                 (int)CHASSIS_PROTOCOL_TOF_SLOT_FRONT_CENTER &&
+                 (int)TOF_BOARD_SENSOR_RIGHT_FRONT ==
+                 (int)CHASSIS_PROTOCOL_TOF_SLOT_RIGHT_FRONT &&
+                 (int)TOF_BOARD_SENSOR_RIGHT_SIDE ==
+                 (int)CHASSIS_PROTOCOL_TOF_SLOT_RIGHT_SIDE,
+                 "ToF board/protocol slot order must match");
 
   snapshot_ok = Communication_GetTofSnapshot(&snapshot);
   if (snapshot_ok)
@@ -348,38 +364,54 @@ bool Communication_SendTof(uint32_t now_ms)
     valid_mask = (uint8_t)(snapshot.valid_mask & TOF_BOARD_ALL_SENSORS_MASK);
     blocked_mask = (uint8_t)(snapshot.blocked_mask & TOF_BOARD_ALL_SENSORS_MASK);
     unavailable_mask = (uint8_t)(snapshot.unavailable_mask & TOF_BOARD_ALL_SENSORS_MASK);
-    health_mask = (uint8_t)(snapshot.initialized_mask & ~snapshot.unavailable_mask);
-    if ((blocked_mask & TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT)) != 0U)
+    health_mask = (uint8_t)(snapshot.initialized_mask &
+                            ~snapshot.unavailable_mask &
+                            TOF_BOARD_ALL_SENSORS_MASK);
+    front_blocked_mask = (uint8_t)(blocked_mask & TOF_BOARD_FRONT_SECTOR_MASK);
+    if (front_blocked_mask != 0U)
     {
       flags |= UINT8_C(0x01);
     }
-    if ((blocked_mask & TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_LEFT)) != 0U)
+    if ((blocked_mask &
+         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_LEFT_SIDE)) != 0U)
     {
       flags |= UINT8_C(0x02);
     }
-    if ((blocked_mask & TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_RIGHT)) != 0U)
+    if ((blocked_mask &
+         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_RIGHT_SIDE)) != 0U)
     {
       flags |= UINT8_C(0x04);
     }
-    if ((blocked_mask | unavailable_mask) != 0U)
+    if ((front_blocked_mask != 0U) || (unavailable_mask != 0U))
     {
       flags |= UINT8_C(0x08);
     }
   }
+  else
+  {
+    /* 快照互斥失败时明确报告全路不可用，不能用全零位图伪装成健康。 */
+    unavailable_mask = (uint8_t)TOF_BOARD_ALL_SENSORS_MASK;
+    flags |= UINT8_C(0x08);
+  }
 
-  Communication_WriteU32Le(&payload[0], snapshot_ok ? snapshot.published_time_ms : now_ms);
-  Communication_WriteU16Le(&payload[4], snapshot_ok ? snapshot.distance_mm[TOF_BOARD_SENSOR_FRONT] : 0U);
-  Communication_WriteU16Le(&payload[6], snapshot_ok ? snapshot.distance_mm[TOF_BOARD_SENSOR_LEFT] : 0U);
-  Communication_WriteU16Le(&payload[8], snapshot_ok ? snapshot.distance_mm[TOF_BOARD_SENSOR_RIGHT] : 0U);
-  payload[10] = snapshot_ok ? snapshot.range_status[TOF_BOARD_SENSOR_FRONT] : 0U;
-  payload[11] = snapshot_ok ? snapshot.range_status[TOF_BOARD_SENSOR_LEFT] : 0U;
-  payload[12] = snapshot_ok ? snapshot.range_status[TOF_BOARD_SENSOR_RIGHT] : 0U;
-  payload[13] = valid_mask;
-  payload[14] = blocked_mask;
-  payload[15] = unavailable_mask;
-  payload[16] = health_mask;
-  payload[17] = flags;
-  Communication_WriteU16Le(&payload[18], 0U);
+  Communication_WriteU32Le(
+    &payload[CHASSIS_PROTOCOL_TELEM_TOF_STAMP_OFFSET],
+    snapshot_ok ? snapshot.published_time_ms : now_ms);
+  for (uint32_t index = 0U; index < (uint32_t)TOF_BOARD_SENSOR_COUNT; ++index)
+  {
+    Communication_WriteU16Le(
+      &payload[CHASSIS_PROTOCOL_TELEM_TOF_DISTANCE_OFFSET + (index * 2U)],
+      snapshot_ok ? snapshot.distance_mm[index] : 0U);
+    payload[CHASSIS_PROTOCOL_TELEM_TOF_STATUS_OFFSET + index] =
+      snapshot_ok ? snapshot.range_status[index] : 0U;
+  }
+  payload[CHASSIS_PROTOCOL_TELEM_TOF_VALID_MASK_OFFSET] = valid_mask;
+  payload[CHASSIS_PROTOCOL_TELEM_TOF_BLOCKED_MASK_OFFSET] = blocked_mask;
+  payload[CHASSIS_PROTOCOL_TELEM_TOF_UNAVAILABLE_MASK_OFFSET] = unavailable_mask;
+  payload[CHASSIS_PROTOCOL_TELEM_TOF_HEALTH_MASK_OFFSET] = health_mask;
+  payload[CHASSIS_PROTOCOL_TELEM_TOF_FLAGS_OFFSET] = flags;
+  Communication_WriteU16Le(
+    &payload[CHASSIS_PROTOCOL_TELEM_TOF_RESERVED_OFFSET], 0U);
   return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_TOF,
                                  CHASSIS_PROTOCOL_FLAG_RESPONSE,
                                  payload, sizeof(payload));

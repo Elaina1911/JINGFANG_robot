@@ -14,7 +14,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                       1U /**< 产品配置结构版本，修改配置语义时递增。 */
+#define APP_CONFIG_VERSION                       2U /**< v2：五路 ToF 前方扇区/正侧向语义。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -92,10 +92,10 @@
 #define APP_OBSTACLE_SAMPLE_TIMEOUT_MS        150U /**< 单路样本最大允许年龄，单位 ms。 */
 #define APP_OBSTACLE_RECOVERY_INITIAL_DELAY_MS 500U /**< ToF 启动/读错后的初始退避，单位 ms。 */
 #define APP_OBSTACLE_RECOVERY_MAX_DELAY_MS   5000U /**< ToF 指数退避最大值，单位 ms。 */
-#define APP_OBSTACLE_FRONT_STOP_DISTANCE_MM    300U /**< 前方进入阻挡状态的距离阈值，单位 mm。 */
-#define APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM 400U /**< 前方解除阻挡的滞回阈值，单位 mm。 */
-#define APP_OBSTACLE_SIDE_STOP_DISTANCE_MM     200U /**< 侧向阻挡阈值，单位 mm。 */
-#define APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM  300U /**< 侧向解除阻挡的滞回阈值，单位 mm。 */
+#define APP_OBSTACLE_FRONT_STOP_DISTANCE_MM    300U /**< 左前/中前/右前进入阻挡的距离阈值，单位 mm。 */
+#define APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM 400U /**< 前方三路解除阻挡的滞回阈值，单位 mm。 */
+#define APP_OBSTACLE_SIDE_STOP_DISTANCE_MM     200U /**< 左右正侧向进入阻挡的距离阈值，单位 mm。 */
+#define APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM  300U /**< 左右正侧向解除阻挡的滞回阈值，单位 mm。 */
 /** @} */
 
 /** @name 通信轮询与遥测节拍

@@ -71,7 +71,7 @@
 | `0x80` | `TELEM_BASE_STATE` | 状态、模式、故障、抑制、命令年龄 |
 | `0x81` | `TELEM_WHEEL_ODOM` | 编码器里程计、轮速、累计计数、车体速度 |
 | `0x82` | `TELEM_IMU` | 姿态、角速度、加速度、温度 |
-| `0x83` | `TELEM_TOF` | 前/左/右测距与有效标志 |
+| `0x83` | `TELEM_TOF` | 左侧到右侧五路测距与有效标志 |
 | `0x84` | `TELEM_BATTERY` | 电压、电流、电量、充电状态 |
 | `0x85` | `EVENT_FAULT` | 故障/恢复事件 |
 | `0x86` | `ACK` | 仅用于模式/参数/急停等低频命令确认 |
@@ -180,9 +180,9 @@
 
 ### 4. `TELEM_TOF`
 
-建议包含：
+固定包含：
 
-- 前、左、右距离
+- 左侧、左前、中前、右前、右侧距离
 - 有效/阻挡/不可用标志
 - 传感器健康状态
 
@@ -499,28 +499,44 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 
 #### 3.4 `TELEM_TOF` `0x83`
 
+固定 payload 为 26 字节。五个槽位按车体视场从左到右排列；该定义替代早期
+20 字节的三路草案，上位机必须按本节长度和位图重新实现。
+
 | 偏移 | 字段 | 类型 | 说明 |
 | --- | --- | --- | --- |
 | 0 | `stamp_ms` | `uint32` | 本地单调时基 |
-| 4 | `front_mm` | `uint16` | 前向距离 |
-| 6 | `left_mm` | `uint16` | 左向距离 |
-| 8 | `right_mm` | `uint16` | 右向距离 |
-| 10 | `front_status` | `uint8` | 原始量测状态 |
-| 11 | `left_status` | `uint8` | 原始量测状态 |
-| 12 | `right_status` | `uint8` | 原始量测状态 |
-| 13 | `valid_mask` | `uint8` | 有效位图 |
-| 14 | `blocked_mask` | `uint8` | 阻挡位图 |
-| 15 | `unavailable_mask` | `uint8` | 不可用位图 |
-| 16 | `health_mask` | `uint8` | 健康位图 |
-| 17 | `flags` | `uint8` | 全局标志 |
-| 18 | `reserved` | `uint16` | 必须为 0 |
+| 4 | `left_side_mm` | `uint16` | 正对左侧距离 |
+| 6 | `left_front_mm` | `uint16` | 左前方距离 |
+| 8 | `front_center_mm` | `uint16` | 中前方 L1X 距离 |
+| 10 | `right_front_mm` | `uint16` | 右前方距离 |
+| 12 | `right_side_mm` | `uint16` | 正对右侧距离 |
+| 14 | `left_side_status` | `uint8` | 原始量测状态 |
+| 15 | `left_front_status` | `uint8` | 原始量测状态 |
+| 16 | `front_center_status` | `uint8` | 原始量测状态 |
+| 17 | `right_front_status` | `uint8` | 原始量测状态 |
+| 18 | `right_side_status` | `uint8` | 原始量测状态 |
+| 19 | `valid_mask` | `uint8` | 有效位图 |
+| 20 | `blocked_mask` | `uint8` | 阻挡位图 |
+| 21 | `unavailable_mask` | `uint8` | 不可用位图 |
+| 22 | `health_mask` | `uint8` | 健康位图 |
+| 23 | `flags` | `uint8` | 分区汇总标志 |
+| 24 | `reserved` | `uint16` | 必须为 0 |
+
+四个位图使用相同槽位：
+
+- bit0：左侧；
+- bit1：左前；
+- bit2：中前；
+- bit3：右前；
+- bit4：右侧；
+- bit5..7：保留。
 
 `flags` 位定义：
 
-- bit0：前向触发
-- bit1：左向触发
-- bit2：右向触发
-- bit3：全局运动抑制
+- bit0：前方扇区触发，左前/中前/右前任一路 blocked；
+- bit1：左侧触发；
+- bit2：右侧触发；
+- bit3：ToF 导致全局运动抑制，即前方扇区触发或任一路 unavailable；
 - bit4..7：保留
 
 #### 3.5 `TELEM_BATTERY` `0x84`
@@ -670,7 +686,7 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 | `CMD_CHASSIS_TWIST` | 22 B | 20~50 Hz | 3.5~8.8 kbps |
 | `TELEM_WHEEL_ODOM` | 46 B | 20~50 Hz | 7.4~18.4 kbps |
 | `TELEM_IMU` | 56 B | 20~50 Hz | 9.0~22.4 kbps |
-| `TELEM_TOF` | 30 B | 10~20 Hz | 2.4~4.8 kbps |
+| `TELEM_TOF` | 36 B | 10~20 Hz | 2.9~5.8 kbps |
 | `TELEM_BASE_STATE` | 34 B | 5~10 Hz | 1.4~2.7 kbps |
 | `TELEM_BATTERY` | 26 B | 暂不发送 | 0 |
 

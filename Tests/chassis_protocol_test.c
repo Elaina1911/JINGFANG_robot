@@ -342,9 +342,10 @@ static void TestEncodeKnownFrames(void)
                                      CHASSIS_PROTOCOL_TELEM_TOF,
                                      0x36U,
                                      CHASSIS_PROTOCOL_FLAG_RESPONSE,
-                                     payload, 20U,
+                                     payload,
+                                     CHASSIS_PROTOCOL_TELEM_TOF_PAYLOAD_LENGTH,
                                      frame, sizeof(frame), &frame_length));
-  assert(frame_length == 30U);
+  assert(frame_length == 36U);
 
   assert(ChassisProtocol_EncodeFrame(CHASSIS_PROTOCOL_VERSION,
                                      CHASSIS_PROTOCOL_TELEM_BATTERY,
@@ -627,7 +628,7 @@ static void TestCrcErrorRecovery(void)
 /** @brief 验证该测试函数覆盖的模块行为契约和边界条件。 */
 static void TestWrappedZeroCopyFrame(void)
 {
-  uint8_t payload[20];
+  uint8_t payload[CHASSIS_PROTOCOL_TELEM_TOF_PAYLOAD_LENGTH];
   uint8_t frame[64];
   ProtocolStreamSource source;
   ChassisProtocolParser parser;
@@ -657,10 +658,31 @@ static void TestWrappedZeroCopyFrame(void)
   assert(memcmp(capture.last_payload, payload, sizeof(payload)) == 0);
 }
 
+/** @brief 固定五路 ToF 槽位、位图顺序和 26 字节 payload 边界。 */
+static void TestTofLayoutConstants(void)
+{
+  assert(CHASSIS_PROTOCOL_TOF_SLOT_LEFT_SIDE == 0);
+  assert(CHASSIS_PROTOCOL_TOF_SLOT_LEFT_FRONT == 1);
+  assert(CHASSIS_PROTOCOL_TOF_SLOT_FRONT_CENTER == 2);
+  assert(CHASSIS_PROTOCOL_TOF_SLOT_RIGHT_FRONT == 3);
+  assert(CHASSIS_PROTOCOL_TOF_SLOT_RIGHT_SIDE == 4);
+  assert(CHASSIS_PROTOCOL_TOF_SLOT_COUNT ==
+         CHASSIS_PROTOCOL_TELEM_TOF_SENSOR_COUNT);
+  assert(CHASSIS_PROTOCOL_TELEM_TOF_DISTANCE_OFFSET +
+         (CHASSIS_PROTOCOL_TELEM_TOF_SENSOR_COUNT * 2U) ==
+         CHASSIS_PROTOCOL_TELEM_TOF_STATUS_OFFSET);
+  assert(CHASSIS_PROTOCOL_TELEM_TOF_STATUS_OFFSET +
+         CHASSIS_PROTOCOL_TELEM_TOF_SENSOR_COUNT ==
+         CHASSIS_PROTOCOL_TELEM_TOF_VALID_MASK_OFFSET);
+  assert(CHASSIS_PROTOCOL_TELEM_TOF_RESERVED_OFFSET + 2U ==
+         CHASSIS_PROTOCOL_TELEM_TOF_PAYLOAD_LENGTH);
+}
+
 /** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
   TestTypeDirections();
+  TestTofLayoutConstants();
   TestEncodeKnownFrames();
   TestHalfPacket();
   TestStickyPackets();

@@ -1,6 +1,6 @@
 /**
  * @file obstacle.h
- * @brief 三路 ToF 避障服务配置和快照接口。
+ * @brief 五路 ToF 避障服务配置和快照接口。
  *
  * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
  */
@@ -22,14 +22,14 @@ typedef struct
   uint32_t recovery_initial_delay_ms;
   /** 指数退避的最大重试延迟，单位 ms。 */
   uint32_t recovery_max_delay_ms;
-  /** 每路停止/释放阈值，单位 mm；索引为 front/left/right。 */
+  /** 每路停止/释放阈值，单位 mm；索引按车体视场从左到右。 */
   uint16_t stop_distance_mm[TOF_BOARD_SENSOR_COUNT];
   uint16_t release_distance_mm[TOF_BOARD_SENSOR_COUNT];
 } ObstacleConfig;
 
 typedef struct
 {
-  /** 服务发布序号，每次复制完整三路快照递增。 */
+  /** 服务发布序号，每次复制完整五路快照递增。 */
   uint32_t sequence;
   /** 本次完整快照发布的本地时间，单位 ms。 */
   uint32_t published_time_ms;
@@ -41,7 +41,7 @@ typedef struct
   uint32_t blocked_mask;
   /** 初始化失败、读失败或样本超时的传感器位图。 */
   uint32_t unavailable_mask;
-  /** front/left/right 的距离，单位 mm。 */
+  /** 左侧/左前/中前/右前/右侧的距离，单位 mm。 */
   uint16_t distance_mm[TOF_BOARD_SENSOR_COUNT];
   /** 厂商范围状态码，原样保留供诊断使用。 */
   uint8_t range_status[TOF_BOARD_SENSOR_COUNT];
@@ -53,7 +53,7 @@ typedef struct
 
 /** @brief 创建 ToF 轮询任务并先置安全禁止位。 */
 bool Obstacle_Start(const ObstacleConfig *config);
-/** @brief 非阻塞读取三路距离、阻挡和可用性位图。 */
+/** @brief 非阻塞读取五路距离、阻挡和可用性位图。 */
 bool Obstacle_GetSnapshot(ObstacleSnapshot *snapshot);
 
 #endif /* OBSTACLE_H */

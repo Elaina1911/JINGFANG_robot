@@ -1,10 +1,10 @@
 /**
  * @file obstacle.c
- * @brief 三路 ToF 轮询、故障退避和避障安全状态服务。
+ * @brief 五路 ToF 轮询、故障退避和避障安全状态服务。
  *
- * 传感器顺序为前方 VL53L1X、左/右 VL53L0X。每路独立维护初始化、测量错误和
- * 恢复退避；前方 blocked 直接映射为全局运动禁止，侧向 blocked 只进入快照供
- * 导航/上位机使用。任一路持续不可用会置 ROBOT_FAULT_OBSTACLE_SENSOR。
+ * 传感器按左侧、左前、中前、右前、右侧排列。每路独立维护初始化、测量错误
+ * 和恢复退避；前方三路任一 blocked 映射为全局运动禁止，正侧向 blocked 只
+ * 进入快照供导航/上位机使用。任一路持续不可用会置传感器故障。
  */
 #include "obstacle.h"
 
@@ -46,7 +46,7 @@ typedef struct
 {
   /** 运行时复制的轮询、阈值和恢复配置。 */
   ObstacleConfig config;
-  /** 三路传感器的 XSHUT、I2C 地址和厂商驱动状态。 */
+  /** 五路传感器的 XSHUT、I2C 地址和厂商驱动状态。 */
   TofBoard board;
   /** 每路独立故障计数、退避和策略状态。 */
   ObstacleSensorRuntime sensor[TOF_BOARD_SENSOR_COUNT];
@@ -65,6 +65,15 @@ static osMutexId_t obstacle_snapshot_mutex;
 /** ToF 轮询任务句柄，用于判断服务是否已启动。 */
 static osThreadId_t obstacle_task;
 
+/** @brief 每周期优先服务前方安全扇区，再处理左右正侧向信息。 */
+static const TofBoardSensor obstacle_poll_order[TOF_BOARD_SENSOR_COUNT] = {
+  TOF_BOARD_SENSOR_FRONT_CENTER,
+  TOF_BOARD_SENSOR_LEFT_FRONT,
+  TOF_BOARD_SENSOR_RIGHT_FRONT,
+  TOF_BOARD_SENSOR_LEFT_SIDE,
+  TOF_BOARD_SENSOR_RIGHT_SIDE
+};
+
 /** @brief 校验任务周期、样本超时和恢复退避等服务级配置。 */
 static bool Obstacle_ConfigValid(const ObstacleConfig *config)
 {
@@ -78,7 +87,7 @@ static bool Obstacle_ConfigValid(const ObstacleConfig *config)
   return true;
 }
 
-/** @brief 在 mutex 保护下发布完整三路快照并递增 sequence。 */
+/** @brief 在 mutex 保护下发布完整五路快照并递增 sequence。 */
 static void Obstacle_Publish(const ObstacleSnapshot *snapshot)
 {
   if (osMutexAcquire(obstacle_snapshot_mutex, osWaitForever) != osOK)
@@ -113,7 +122,7 @@ bool Obstacle_GetSnapshot(ObstacleSnapshot *snapshot)
 
 /**
  * @brief 安排单路传感器的指数退避恢复，延迟从 initial 加倍到 max。
- * @note 只改变该路 next_recovery_ms，不影响其他两路正常测量。
+ * @note 只改变该路 next_recovery_ms，不影响其他四路正常测量。
  */
 static void Obstacle_ScheduleRecovery(ObstacleSensorRuntime *runtime,
                                       uint32_t now_ms)
@@ -211,9 +220,9 @@ static void Obstacle_ReadSensor(TofBoardSensor sensor, uint32_t now_ms)
 }
 
 /**
- * @brief 合并三路测量、执行停止/释放滞回并更新 RobotState 运动禁止位。
+ * @brief 合并五路测量、执行停止/释放滞回并更新 RobotState 运动禁止位。
  *
- * 初始化完成且样本新鲜才算 all_healthy。前方 blocked 设置 OBSTACLE_FRONT；
+ * 初始化完成且样本新鲜才算 all_healthy。前方扇区 blocked 设置 OBSTACLE_FRONT；
  * 任一路 unavailable 设置 OBSTACLE_SENSOR，安全闸门由 RobotState 决定。
  */
 static void Obstacle_UpdateSnapshot(uint32_t now_ms)
@@ -267,7 +276,7 @@ static void Obstacle_UpdateSnapshot(uint32_t now_ms)
   Obstacle_Publish(&snapshot);
   RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT,
                               (snapshot.blocked_mask &
-                               TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT))
+                               TOF_BOARD_FRONT_SECTOR_MASK)
                                 != 0U);
   RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_SENSOR,
                               snapshot.unavailable_mask != 0U);
@@ -285,7 +294,7 @@ static void Obstacle_UpdateSnapshot(uint32_t now_ms)
   }
 }
 
-/** @brief 周期轮询三路 ToF、尝试恢复离线设备并发布合并快照。 */
+/** @brief 周期轮询五路 ToF、尝试恢复离线设备并发布合并快照。 */
 static void Obstacle_Task(void *argument)
 {
   (void)argument;
@@ -294,15 +303,16 @@ static void Obstacle_Task(void *argument)
   (void)TofBoard_Init(&obstacle_context.board);
   for (;;)
   {
-    for (uint32_t index = 0U;
-         index < (uint32_t)TOF_BOARD_SENSOR_COUNT;
-         ++index)
+    for (uint32_t order_index = 0U;
+         order_index < (uint32_t)TOF_BOARD_SENSOR_COUNT;
+         ++order_index)
     {
+      TofBoardSensor sensor = obstacle_poll_order[order_index];
       uint32_t now_ms = Platform_TimeMilliseconds();
 
-      Obstacle_TryStartSensor((TofBoardSensor)index, now_ms);
+      Obstacle_TryStartSensor(sensor, now_ms);
       now_ms = Platform_TimeMilliseconds();
-      Obstacle_ReadSensor((TofBoardSensor)index, now_ms);
+      Obstacle_ReadSensor(sensor, now_ms);
     }
     Obstacle_UpdateSnapshot(Platform_TimeMilliseconds());
 
@@ -316,7 +326,7 @@ static void Obstacle_Task(void *argument)
 
 /**
  * @brief 校验配置、建立快照互斥量并创建避障任务。
- * @note 启动瞬间先置传感器不可用 inhibit，直到三路均初始化且样本新鲜才解除。
+ * @note 启动瞬间先置传感器不可用 inhibit，直到五路均初始化且样本新鲜才解除。
  */
 bool Obstacle_Start(const ObstacleConfig *config)
 {

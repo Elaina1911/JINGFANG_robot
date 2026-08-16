@@ -209,26 +209,28 @@ UART_TEXT_REPORT t=2000 tx=2 fail=0 rx=0 valid=0 invalid=0 bytes=0 drop=0 err=0 
 业务仍使用现有 DMA TX/RX 和零拷贝环形接收框架。测试固件不会启动上位机协议、
 电机 PWM 或正式控制闭环。
 
-## 三路 ToF 测试
+## 五路 ToF 测试
 
 目标：`JINGFANG_tof_hw_test.elf`。
 
 资源编排与实际硬件一致：
 
-- 前方 VL53L1X：I2C4，SDA `PF15`、SCL `PF14`，XSHUT `PD10`。
-- 左侧 VL53L0X：I2C2，SDA `PF0`、SCL `PF1`，XSHUT `PG4`，默认地址 `0x29`（7-bit）。
-- 右侧 VL53L0X：I2C1，SDA `PB7`、SCL `PB6`，XSHUT `PG2`，默认地址 `0x29`（7-bit）。
-- 三路 I2C 均配置为 400 kHz；每颗传感器独占总线，因此不再做 L0 地址重分配。新板正式配置不启用 I2C3/I2C5 与 TOF4/TOF5。
+- 中前 VL53L1X：TOF1/I2C4，SDA `PF15`、SCL `PF14`，XSHUT `PD10`。
+- 左前 VL53L0X：TOF2/I2C2，SDA `PF0`、SCL `PF1`，XSHUT `PG4`。
+- 右前 VL53L0X：TOF3/I2C1，SDA `PB7`、SCL `PB6`，XSHUT `PG2`。
+- 左侧 VL53L0X：TOF4/I2C5，SDA `PC10`、SCL `PC11`，XSHUT `PD14`。
+- 右侧 VL53L0X：TOF5/I2C3，SDA `PC9`、SCL `PA8`，XSHUT `PD13`。
+- 五路 I2C 均配置为 400 kHz；每颗传感器独占总线并保留默认 7-bit 地址 `0x29`。
 
-启动时驱动先拉低三路 XSHUT，再逐路上电初始化；三路使用独立总线，都保持默认地址。操作时确认三路 XSHUT 均可控、I2C 有上拉、传感器共地。日志字段：`init` 为成功初始化位，`valid` 为最近有效测距位，`blocked` 为距离低于停止阈值，`unavailable` 为超时/恢复中的设备。
+启动时驱动先拉低五路 XSHUT，再逐路上电初始化。操作时确认五路 XSHUT 均可控、每条 I2C 有上拉、传感器共地。日志从左到右使用 `LS/LF/FC/RF/RS` 表示左侧、左前、中前、右前、右侧；`init` 为成功初始化位，`valid` 为最近有效测距位，`blocked` 为距离低于停止阈值，`unavailable` 为超时/恢复中的设备。
 
 示例：
 
 ```text
-ToF t=1200 seq=60 init=0x07 valid=0x07 blocked=0x00 unavailable=0x00 F=850mm L=430mm R=450mm status=0/0/0
+ToF t=1200 seq=60 init=0x1f valid=0x1f blocked=0x00 unavailable=0x00 LS=500 LF=850 FC=900 RF=820 RS=520 status=0/0/0/0/0
 ```
 
-当前安全阈值为：前方停止 300 mm、释放 400 mm；侧向停止 200 mm、释放 300 mm。测试固件只报告安全状态，不输出电机控制命令。
+当前安全阈值为：左前/中前/右前停止 300 mm、释放 400 mm；左右正侧向停止 200 mm、释放 300 mm。前方三路任一路 blocked 都触发下位机前方运动禁止；正侧向 blocked 只进入快照供上位机使用。测试固件不输出电机控制命令。
 
 ## 测试边界
 
