@@ -151,7 +151,7 @@ JINGFANG_robot.elf
 烧录再使用：
 
 ```text
-STM32CubeProgrammer + ST-LINK
+STM32CubeProgrammer + ST-LINK / USB DFU
 ```
 
 因此，一台全新的 Windows 电脑至少需要下面 5 项：
@@ -963,11 +963,11 @@ cmake --build --preset Debug --parallel
 
 ## 8. 烧录固件
 
-### 8.1 推荐硬件
+### 8.1 烧录方式怎么选
 
-使用 ST-LINK / SWD。
+客户日常升级优先使用 **USB DFU**；研发调试、断点和 SWD 救砖使用 **ST-LINK / SWD**。核心板自带 **BOOT** 和 **RST** 按键，所以客户使用 DFU 时不需要额外购买 ST-LINK。
 
-至少连接：
+如果使用 ST-LINK / SWD，至少连接：
 
 ```text
 SWDIO
@@ -1021,6 +1021,65 @@ NRST
 8. 确认没有别的软件同时占用 ST-LINK。
 
 如果编译已经成功而 CubeProgrammer 连接失败，这是**烧录/硬件连接问题**，不要去修改 CMakeLists.txt。
+
+## 8.5 USB DFU 烧录：客户按这个顺序操作
+
+核心板自带独立 **BOOT** 和 **RST** 按键。客户日常升级固件时，推荐直接使用 **USB DFU + STM32CubeProgrammer**，不需要 ST-LINK。
+
+> [!IMPORTANT]
+> 客户优先使用 `JINGFANG_robot.hex`。HEX 已包含 Flash 地址，不需要自己填写地址。只有研发明确给 `.bin` 时才使用 BIN；本工程 BIN 的起始地址是 `0x08000000`。
+
+### 8.5.1 进入 DFU
+
+先用**可以传数据的 USB 线**连接核心板和电脑，然后严格按：
+
+```text
+1. 按住 BOOT，不要松
+2. BOOT 保持按住时，按一下 RST
+3. 松开 RST
+4. 最后松开 BOOT
+```
+
+简写：`按住 BOOT → 按 RST → 松 RST → 松 BOOT`。
+
+### 8.5.2 CubeProgrammer 下载 HEX
+
+1. 打开 STM32CubeProgrammer；
+2. 右侧连接方式选择 `USB`，不是 `ST-LINK`；
+3. 点击 `Refresh`；
+4. 选中出现的 DFU USB 设备（通常类似 `USB1`）；
+5. 点击 `Connect`；
+6. 打开正式固件 `JINGFANG_robot.hex`；
+7. 点击 `Download` / `Program`；
+8. 等待 Verify 成功；
+9. 确认 **BOOT 已经松开**；
+10. 按一下 `RST`，让新固件正常从 Flash 启动。
+
+Windows 设备管理器中，进入 DFU 后通常会看到类似 `STM32 BOOTLOADER` 的设备。
+
+### 8.5.3 USB 列表为空怎么办
+
+按顺序排查：重新做一次 BOOT/RST → 点 `Refresh` → 换确认能传数据的 USB 线 → 换电脑本体 USB 口 → 看设备管理器驱动。
+
+如果驱动异常，在 STM32CubeProgrammer 安装目录的 `Drivers\DFU_Driver\` 中，以管理员权限运行 `STM32 Bootloader.bat`，然后重新插 USB、重新进入 DFU。
+
+如果能 `Connect` 但 `Download` 失败，把 CubeProgrammer 下方**从连接开始到报错结束的完整 Log**发给研发。
+
+### 8.5.4 如果手里只有 BIN
+
+烧 `JINGFANG_robot.bin` 时 Start Address 必须设置为：
+
+```text
+0x08000000
+```
+
+完全小白如果不知道地址框在哪里，**不要猜，直接向研发索要 `.hex`**。
+
+### 8.5.5 完整 DFU 教程和详细故障排查
+
+详见：[Docs/dfu_download.md](Docs/dfu_download.md)
+
+如果研发已经提供验证好的 `JINGFANG_robot.hex`，客户可以跳过 CMake/Ninja/Arm GCC，只安装 STM32CubeProgrammer，然后按本节 DFU 步骤烧录。
 
 ---
 
