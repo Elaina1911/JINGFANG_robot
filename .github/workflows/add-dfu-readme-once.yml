@@ -1,0 +1,487 @@
+name: Add DFU guide to README once
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/add-dfu-readme-once.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  update-readme:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Add beginner DFU guide
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path('README.md')
+          workflow = Path('.github/workflows/add-dfu-readme-once.yml')
+          text = path.read_text(encoding='utf-8')
+
+          if '## 8.5 USB DFU 烧录：客户现场优先按这个教程操作' in text:
+              raise SystemExit('DFU guide already exists')
+
+          text = text.replace(
+              'STM32CubeProgrammer + ST-LINK\n',
+              'STM32CubeProgrammer + ST-LINK / USB DFU\n',
+              1,
+          )
+
+          text = text.replace(
+              '连接 ST-LINK\n识别 STM32\n擦除 Flash\n烧录 ELF / HEX\nVerify',
+              '连接 ST-LINK / USB DFU\n识别 STM32\n擦除 Flash\n烧录 ELF / HEX / BIN\nVerify',
+              1,
+          )
+
+          text = text.replace(
+              '### 8.1 推荐硬件\n\n使用 ST-LINK / SWD。\n\n至少连接：',
+              '### 8.1 烧录方式怎么选\n\n本项目有两种常用烧录方式：\n\n```text\n客户日常升级 / 没有 ST-LINK  → 推荐 USB DFU\n研发调试 / 救砖 / 查看调试信息 → 使用 ST-LINK / SWD\n```\n\n如果客户手里的核心板带 **BOOT** 和 **RST** 两个按键，优先直接看 **8.5 USB DFU 烧录**，不需要购买 ST-LINK。\n\n如果使用 ST-LINK / SWD，至少连接：',
+              1,
+          )
+
+          anchor = '''如果编译已经成功而 CubeProgrammer 连接失败，这是**烧录/硬件连接问题**，不要去修改 CMakeLists.txt。\n\n---\n\n## 9. 正式固件启动后做什么'''
+
+          guide = r'''如果编译已经成功而 CubeProgrammer 连接失败，这是**烧录/硬件连接问题**，不要去修改 CMakeLists.txt。
+
+## 8.5 USB DFU 烧录：客户现场优先按这个教程操作
+
+> [!IMPORTANT]
+> 本节就是给**完全不会 STM32 的客户**准备的。
+>
+> 核心板上已经有独立的 **BOOT** 和 **RST** 按键。正常情况下，不需要 ST-LINK，也不需要拆板或接飞线，按下面顺序操作即可进入 STM32 芯片内部自带的 USB DFU Bootloader。
+
+### 8.5.1 DFU 是什么
+
+可以简单理解为：
+
+```text
+BOOT + RST 按键
+      ↓
+STM32 进入芯片内部自带的下载模式
+      ↓
+电脑通过 USB 识别 STM32 Bootloader
+      ↓
+STM32CubeProgrammer 通过 USB 写入固件
+```
+
+DFU 使用的是 STM32 芯片内部 ROM Bootloader，**和当前 Flash 中的软件是否能正常运行没有关系**。
+
+因此即使正式固件写坏、程序启动失败，只要硬件和 BOOT/RST/USB 正常，通常仍可以重新通过 DFU 烧录。
+
+### 8.5.2 DFU 前要准备什么
+
+电脑需要：
+
+```text
+Windows 10 / 11
+STM32CubeProgrammer
+一根可以传输数据的 USB 线
+待烧录的 JINGFANG_robot.hex
+```
+
+推荐客户优先使用：
+
+```text
+JINGFANG_robot.hex
+```
+
+例如 Debug 编译后：
+
+```text
+build\Debug\JINGFANG_robot.hex
+```
+
+如果还没有 HEX，先在仓库根目录执行：
+
+```powershell
+arm-none-eabi-objcopy -O ihex .\build\Debug\JINGFANG_robot.elf .\build\Debug\JINGFANG_robot.hex
+```
+
+然后确认文件确实存在：
+
+```powershell
+Get-Item .\build\Debug\JINGFANG_robot.hex
+```
+
+> [!TIP]
+> **客户现场优先发 HEX，不要优先发 BIN。**
+>
+> HEX 文件已经包含 Flash 地址，客户不用自己判断 `0x08000000` 应该填在哪里，出错概率最低。
+
+### 8.5.3 第一次使用先安装 DFU 驱动
+
+正常安装 STM32CubeProgrammer 后，Windows 通常已经具备相应驱动。
+
+如果后面进入 DFU 后，Windows 设备管理器出现未知设备，或者 CubeProgrammer 的 USB 列表一直为空，可以在 STM32CubeProgrammer 安装目录中找到：
+
+```text
+Drivers\DFU_Driver\
+```
+
+然后以管理员权限运行其中的：
+
+```text
+STM32 Bootloader.bat
+```
+
+运行完后：
+
+1. 拔掉 USB；
+2. 等 2~3 秒；
+3. 重新插 USB；
+4. 再按下面步骤重新进入 DFU。
+
+不要去网上随便下载第三方“DFU 驱动包”。优先使用 STM32CubeProgrammer 自带驱动。
+
+### 8.5.4 用 BOOT + RST 进入 DFU：按键顺序不要弄错
+
+先把核心板通过**支持数据传输的 USB 口**连接到电脑。
+
+然后严格按下面顺序：
+
+```text
+第 1 步：按住 BOOT，不要松手
+第 2 步：在 BOOT 仍然按住的情况下，按一下 RST
+第 3 步：松开 RST
+第 4 步：再松开 BOOT
+```
+
+也就是：
+
+```text
+按住 BOOT
+   ↓
+按下 RST
+   ↓
+松开 RST
+   ↓
+松开 BOOT
+```
+
+完成后，STM32 应该进入系统 Bootloader，而不是运行 JINGFANG 正式固件。
+
+> [!WARNING]
+> 顺序错误时，板子可能只是普通复位，然后继续运行旧固件。
+>
+> 如果不确定是否成功，重新从“按住 BOOT”开始做一次即可，不需要连续疯狂按键。
+
+### 8.5.5 Windows 怎么判断已经进入 DFU
+
+进入成功后，可以打开 Windows **设备管理器**。
+
+常见情况下会看到类似：
+
+```text
+STM32 BOOTLOADER
+```
+
+名称可能因驱动版本略有差异，但重点是：
+
+- 不应该只是普通串口 COM 设备；
+- 不应该显示黄色感叹号未知 USB 设备；
+- CubeProgrammer 的 USB / DFU 列表应该能够刷新出设备。
+
+如果完全没有任何新 USB 设备出现，先看 **8.5.11**。
+
+### 8.5.6 在 STM32CubeProgrammer 里连接 DFU
+
+1. 打开 **STM32CubeProgrammer**；
+2. 看软件右侧的连接方式下拉框；
+3. 把原来的 `ST-LINK` 切换为：
+
+```text
+USB
+```
+
+4. 在 USB 页面点击刷新按钮 `Refresh`；
+5. 正常应该出现一个 DFU 设备，例如类似：
+
+```text
+USB1
+```
+
+6. 选中该 USB 设备；
+7. 点击：
+
+```text
+Connect
+```
+
+连接成功后，CubeProgrammer 会显示 STM32 目标信息，连接状态会变为已连接。
+
+如果 USB 列表是空的，**不要继续点 Download**，先回到 8.5.4 重新进入 DFU。
+
+### 8.5.7 推荐烧 HEX：不需要手填地址
+
+连接成功后，选择：
+
+```text
+Open file
+```
+
+或软件中的文件打开按钮，然后选择：
+
+```text
+JINGFANG_robot.hex
+```
+
+例如：
+
+```text
+C:\Work\JINGFANG_robot\build\Debug\JINGFANG_robot.hex
+```
+
+确认选中的文件名确实是：
+
+```text
+JINGFANG_robot.hex
+```
+
+而不是：
+
+```text
+JINGFANG_motor_test.hex
+JINGFANG_lift_test.hex
+JINGFANG_tof_hw_test.hex
+```
+
+除非研发明确要求烧测试固件，否则客户长期运行应烧正式 `JINGFANG_robot.hex`。
+
+打开 HEX 后直接点击：
+
+```text
+Download
+```
+
+或当前 CubeProgrammer 版本对应的：
+
+```text
+Program / Download
+```
+
+等待进度完成。
+
+正常应看到类似：
+
+```text
+Download verified successfully
+```
+
+只要出现红色 Error，就不要认为烧录成功。
+
+### 8.5.8 如果手里只有 BIN：必须填 `0x08000000`
+
+如果研发给的是：
+
+```text
+JINGFANG_robot.bin
+```
+
+BIN 本身**没有保存烧录地址**。
+
+因此在 CubeProgrammer 中烧 BIN 时，起始地址必须填写：
+
+```text
+0x08000000
+```
+
+这是本工程 STM32 应用 Flash 的起始地址。
+
+> [!CAUTION]
+> BIN 地址填错可能导致程序无法启动。
+>
+> 完全小白客户如果不知道在哪里填地址，不要猜，直接向研发索要 `.hex` 文件。
+
+### 8.5.9 烧录完成后怎么退出 DFU 并运行新固件
+
+烧录成功以后：
+
+1. 确保已经**松开 BOOT**；
+2. 点击 CubeProgrammer 的 Disconnect，或直接保持连接也可以；
+3. 按一下核心板上的：
+
+```text
+RST
+```
+
+4. 松开 RST；
+5. STM32 此时应该从 Flash 启动刚才烧进去的新固件。
+
+如果按 RST 后电脑又看到 `STM32 BOOTLOADER`，先检查是不是 **BOOT 还被按住、卡住或一直保持有效**。
+
+正常运行正式固件时，不应该一直停留在 DFU Bootloader。
+
+### 8.5.10 客户最短操作版：只记这 10 步
+
+已经装好 CubeProgrammer、已经拿到 HEX 后，只做：
+
+```text
+1. USB 连接核心板和电脑
+2. 按住 BOOT
+3. 按一下 RST
+4. 松开 RST
+5. 松开 BOOT
+6. 打开 STM32CubeProgrammer
+7. 右侧选择 USB，Refresh，Connect
+8. 打开 JINGFANG_robot.hex
+9. 点击 Download，等 Verify 成功
+10. 松开 BOOT 后按一下 RST，启动新固件
+```
+
+如果第 7 步 USB 列表为空，就先不要做第 8 步。
+
+### 8.5.11 DFU 完全识别不到：严格按这个顺序排查
+
+#### 情况 A：CubeProgrammer 的 USB 列表为空
+
+先重新进入一次 DFU：
+
+```text
+按住 BOOT
+→ 按 RST
+→ 松 RST
+→ 松 BOOT
+→ CubeProgrammer 点 Refresh
+```
+
+仍然没有，再继续下面检查。
+
+#### 情况 B：换 USB 线
+
+很多 Type-C / Micro-USB 线只能充电，不能传数据。
+
+现象通常是：
+
+```text
+板子有电
+但是电脑完全没有新 USB 设备
+```
+
+直接换一根**确认可以传文件/数据**的 USB 线。
+
+#### 情况 C：换电脑 USB 口
+
+优先直接插电脑本体 USB 口。
+
+第一次排查不要经过：
+
+```text
+廉价 USB Hub
+显示器 USB Hub
+键盘 Hub
+很长的 USB 延长线
+```
+
+#### 情况 D：看 Windows 设备管理器
+
+进入 DFU 后观察设备管理器有没有刷新。
+
+如果出现未知 USB 设备或黄色感叹号，重新安装 **8.5.3 的 STM32 DFU 驱动**。
+
+#### 情况 E：CubeProgrammer 已经打开很久
+
+点击 USB 页的：
+
+```text
+Refresh
+```
+
+还不行就：
+
+1. 关闭 CubeProgrammer；
+2. 拔 USB；
+3. 重新插 USB；
+4. 重新进入 DFU；
+5. 再打开 CubeProgrammer。
+
+#### 情况 F：一直进入旧程序，没有进入 DFU
+
+通常是 BOOT/RST 顺序不对。
+
+重新做：
+
+```text
+BOOT 一直按住
+→ RST 按下并松开
+→ 最后才松 BOOT
+```
+
+#### 情况 G：能 Connect，但 Download 失败
+
+先确认：
+
+- 选的是正确固件文件；
+- 如果是 BIN，地址是 `0x08000000`；
+- USB 线没有松动；
+- 不要同时打开两个 CubeProgrammer；
+- 不要在下载过程中拔线或按 RST。
+
+把 CubeProgrammer 下方 **Log 区域从连接开始到报错结束的完整文字**复制给研发，不要只截最后一行。
+
+### 8.5.12 DFU 和 ST-LINK 有什么区别
+
+| 项目 | USB DFU | ST-LINK / SWD |
+| --- | --- | --- |
+| 客户日常升级 | **推荐** | 可以 |
+| 是否需要额外下载器 | 不需要 | 需要 ST-LINK |
+| 是否需要 BOOT/RST | 需要进入 Bootloader | 通常不需要 |
+| 烧 HEX | 支持 | 支持 |
+| 固件跑坏后重新烧 | 通常可以 | 可以 |
+| 单步调试/断点 | 不支持 | **支持** |
+| 深度研发调试 | 不推荐 | **推荐** |
+
+客户只负责升级固件时，优先教会 DFU 即可。
+
+研发需要断点、查看寄存器、处理极端启动问题时，再使用 ST-LINK。
+
+### 8.5.13 一个特别容易误解的点
+
+DFU 是**烧录方式**，不是编译方式。
+
+也就是说：
+
+```text
+CMake + Ninja + arm-none-eabi-gcc
+        ↓
+生成 HEX
+        ↓
+CubeProgrammer + USB DFU
+        ↓
+写进 STM32
+```
+
+电脑没有安装 Arm GNU Toolchain 时，仍然不能靠 DFU“编译代码”。
+
+如果研发已经直接给客户一个验证好的 `JINGFANG_robot.hex`，客户则可以完全跳过 CMake/Arm GCC，只安装 CubeProgrammer，然后按本节 DFU 教程烧录。
+
+---
+
+## 9. 正式固件启动后做什么'''
+
+          if anchor not in text:
+              raise SystemExit('README insertion anchor not found')
+          text = text.replace(anchor, guide, 1)
+          path.write_text(text, encoding='utf-8')
+          workflow.unlink()
+          PY
+
+      - name: Commit README update
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'docs: add beginner USB DFU flashing guide'
+          git push
