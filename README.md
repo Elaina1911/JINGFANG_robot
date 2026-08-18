@@ -4,6 +4,9 @@
 >
 > **本文档以当前 `main` 分支和 2026-08-01 新板原理图为基线。** `old` 分支只保留旧板引脚和历史实测。若本文与旧截图或旧分支说明冲突，以当前 `main` 源码、`JINGFANG_robot.ioc` 和 `Firmware/App/Inc/app_config.h` 为准。
 
+> [!IMPORTANT]
+> 如果你是第一次接触 STM32 / CMake / Arm 编译器，**不要跳着看**。请严格按本文 **第 3 → 4 → 5 → 8 节**操作。编译失败时直接看 **第 21 节**，不要先修改源码。
+
 ---
 
 ## 1. 这套工程是什么
@@ -47,10 +50,11 @@ Core / Drivers / Middlewares
 
 普通客户通常只需要：
 
-1. 编译；
-2. 烧录；
-3. 修改 `Firmware/App/Inc/app_config.h`；
-4. 在上位机实现 UART V2 协议。
+1. 按本 README 安装编译环境；
+2. 编译；
+3. 烧录；
+4. 必要时修改 `Firmware/App/Inc/app_config.h`；
+5. 在上位机实现 UART V2 协议。
 
 ---
 
@@ -128,71 +132,445 @@ RZ7889
 
 ---
 
-## 3. 客户电脑需要安装的软件
+# 3. Windows 编译环境安装：完全小白请从这里开始
 
-推荐 Windows 10/11。
+本工程**不是双击 `.ioc` 就能编译**，也不是安装 VS Code 后就能编译。
 
-必装：
+当前工程使用：
 
-| 软件 | 用途 |
-| --- | --- |
-| Git | 下载/更新源码 |
-| CMake 3.22+ | 配置工程 |
-| Ninja | 实际执行编译 |
-| Arm GNU Toolchain | STM32 交叉编译 |
-| STM32CubeProgrammer | ST-LINK 烧录 |
+```text
+CMake
+  ↓
+Ninja
+  ↓
+Arm GNU Toolchain (arm-none-eabi-gcc)
+  ↓
+JINGFANG_robot.elf
+```
+
+烧录再使用：
+
+```text
+STM32CubeProgrammer + ST-LINK
+```
+
+因此，一台全新的 Windows 电脑至少需要下面 5 项：
+
+| 软件 | 本工程中的作用 | 是否必须 |
+| --- | --- | --- |
+| Git | 下载和更新源码 | 推荐；ZIP 用户可不装 |
+| CMake 3.22 或更高 | 读取 `CMakeLists.txt` / `CMakePresets.json` | **必须** |
+| Ninja | 真正执行编译任务 | **必须** |
+| Arm GNU Toolchain | 提供 `arm-none-eabi-gcc` 等 STM32 交叉编译工具 | **必须** |
+| STM32CubeProgrammer | 通过 ST-LINK 烧录 STM32 | **必须烧录时安装** |
 
 可选：
 
 | 软件 | 用途 |
 | --- | --- |
-| VS Code / CLion | 看代码、修改配置 |
-| STM32CubeMX | 修改 `.ioc`，仅高级开发使用 |
+| VS Code / CLion | 看代码、修改配置；**它们本身不是编译器** |
+| STM32CubeMX | 修改 `.ioc`；仅高级开发需要 |
+| STM32CubeIDE | 可以用于调试，但本 README 的标准编译流程不依赖它 |
 
-### 3.1 安装完成后先检查环境
+> [!WARNING]
+> **只安装 STM32CubeProgrammer、STM32CubeMX、VS Code，都不能保证本工程可以编译。**
+>
+> 本工程的 `cmake/gcc-arm-none-eabi.cmake` 会直接在系统 PATH 中查找 `arm-none-eabi-gcc`、`arm-none-eabi-g++`、`arm-none-eabi-objcopy`、`arm-none-eabi-size` 等命令；`CMakePresets.json` 又固定使用 Ninja。缺任何一个，配置或编译都会失败。
 
-PowerShell 中执行：
+## 3.1 建议使用的 Windows 目录
+
+为了减少中文路径、OneDrive 同步、路径过长、权限等问题，第一次使用建议把工具和工程放在简单英文路径。
+
+例如：
+
+```text
+C:\Tools\Ninja\
+C:\Work\JINGFANG_robot\
+```
+
+Arm Toolchain 使用安装器默认目录即可，不要求一定装到 `C:\Tools`。
+
+不推荐第一次就把工程放在：
+
+```text
+桌面\客户项目\机器人最终版\...
+OneDrive\...
+包含大量中文、空格或非常深的目录
+```
+
+这些路径并非一定不能工作，但发生问题时更难排查。
+
+## 3.2 安装 Git
+
+官方 Windows 下载页：
+
+<https://git-scm.com/download/win>
+
+普通客户使用安装器默认选项即可。
+
+安装完成后：
+
+1. **把已经打开的 PowerShell / VS Code 终端全部关闭；**
+2. 重新打开 PowerShell；
+3. 执行：
+
+```powershell
+git --version
+where.exe git
+```
+
+正常应该看到版本号和 `git.exe` 的实际路径。
+
+如果提示：
+
+```text
+'git' 不是内部或外部命令
+```
+
+说明 Git 没安装好或 PATH 尚未生效。
+
+如果客户通过 ZIP 获取源码，可以先跳过 Git，但后续无法使用 `git pull` 自动更新。
+
+## 3.3 安装 CMake
+
+官方下载页：
+
+<https://cmake.org/download/>
+
+Windows 64 位电脑优先使用 Windows x64 Installer。
+
+本工程最低要求：
+
+```text
+CMake >= 3.22
+```
+
+安装时如果安装器提供“Add CMake to PATH”之类的选项，请启用。
+
+安装完成后**关闭旧 PowerShell，重新打开**，执行：
+
+```powershell
+cmake --version
+where.exe cmake
+```
+
+例如只要版本满足：
+
+```text
+cmake version 3.22.x
+```
+
+或更高即可。
+
+如果版本低于 3.22，请升级，不要继续编译。
+
+如果出现：
+
+```text
+'cmake' 不是内部或外部命令
+```
+
+优先重新安装 CMake 并确认 PATH，而不是修改工程源码。
+
+## 3.4 安装 Ninja
+
+Ninja 官方发布页：
+
+<https://github.com/ninja-build/ninja/releases>
+
+Windows 用户下载 Windows 版本 ZIP，解压后会得到：
+
+```text
+ninja.exe
+```
+
+为了让路径简单，推荐：
+
+1. 新建目录：
+
+```text
+C:\Tools\Ninja
+```
+
+2. 把 `ninja.exe` 放进去：
+
+```text
+C:\Tools\Ninja\ninja.exe
+```
+
+3. 把下面这个**文件夹路径**加入 Windows PATH：
+
+```text
+C:\Tools\Ninja
+```
+
+注意：PATH 中加的是**包含 `ninja.exe` 的文件夹**，不是：
+
+```text
+C:\Tools\Ninja\ninja.exe
+```
+
+也不是下载的 ZIP 文件路径。
+
+重新打开 PowerShell，执行：
+
+```powershell
+ninja --version
+where.exe ninja
+```
+
+两条命令都成功后再继续。
+
+## 3.5 安装最关键的 Arm GNU Toolchain
+
+这是客户最容易漏装、装错的一项。
+
+Arm 官方入口：
+
+<https://developer.arm.com/Tools%20and%20Software/GNU%20Toolchain>
+
+### 3.5.1 必须下载哪一种
+
+STM32H723 是 Cortex-M7，本项目需要 **AArch32 bare-metal** 工具链。
+
+请认准目标名称：
+
+```text
+arm-none-eabi
+```
+
+Windows 安装包的完整文件名会随版本变化，但**最后必须能看到**：
+
+```text
+arm-none-eabi
+```
+
+例如文件名形式通常类似：
+
+```text
+arm-gnu-toolchain-<版本>-mingw-w64-x86_64-arm-none-eabi.msi
+```
+
+某些发布版本也可能提供 `mingw-w64-i686` 的 Windows 包；关键仍然是目标必须为：
+
+```text
+arm-none-eabi
+```
+
+### 3.5.2 下面这些不要下载
+
+不要因为名字里也有 Arm 就随便下载。
+
+本工程**不要使用**：
+
+```text
+aarch64-none-elf
+arm-none-linux-gnueabihf
+aarch64-none-linux-gnu
+```
+
+简单理解：
+
+```text
+正确：arm-none-eabi
+错误：aarch64-...
+错误：...linux...
+```
+
+如果下载错工具链，后面 README 的命令 `arm-none-eabi-gcc` 根本不会存在。
+
+### 3.5.3 Windows 推荐安装方式
+
+对完全小白，优先使用官方 `.msi` 安装器，不推荐第一次手动解压 tar 包。
+
+安装后要找到工具链的 `bin` 文件夹。
+
+这个目录里面应该至少能看到：
+
+```text
+arm-none-eabi-gcc.exe
+arm-none-eabi-g++.exe
+arm-none-eabi-objcopy.exe
+arm-none-eabi-size.exe
+```
+
+如果安装器没有自动把该 `bin` 目录加入 PATH，就按 **3.7 节**手动加入。
+
+### 3.5.4 必须验证 7 条命令
+
+关闭旧 PowerShell，重新打开，然后逐条执行：
+
+```powershell
+arm-none-eabi-gcc --version
+arm-none-eabi-g++ --version
+arm-none-eabi-objcopy --version
+arm-none-eabi-size --version
+where.exe arm-none-eabi-gcc
+where.exe arm-none-eabi-objcopy
+where.exe arm-none-eabi-size
+```
+
+只要其中有命令提示：
+
+```text
+不是内部或外部命令
+```
+
+或：
+
+```text
+INFO: Could not find files for the given pattern(s).
+```
+
+就说明环境还没配好，**不要继续执行 `cmake --preset Debug`**。
+
+## 3.6 安装 STM32CubeProgrammer
+
+官方下载页：
+
+<https://www.st.com/content/st_com/en/stm32cubeprogrammer.html>
+
+它负责：
+
+```text
+连接 ST-LINK
+识别 STM32
+擦除 Flash
+烧录 ELF / HEX
+Verify
+```
+
+> [!NOTE]
+> STM32CubeProgrammer 是**烧录工具**，不是本项目的 C 编译器。
+>
+> 即使 CubeProgrammer 可以正常打开、可以连接板子，也不能说明 `arm-none-eabi-gcc` 已经安装。
+
+安装完成后先不需要配置 PATH，后面按第 8 节使用 GUI 烧录即可。
+
+## 3.7 Windows PATH 到底怎么加
+
+如果 `where.exe ninja` 或 `where.exe arm-none-eabi-gcc` 找不到文件，按下面步骤操作。
+
+### 方法：Windows 图形界面
+
+1. 按 Windows 键；
+2. 搜索：
+
+```text
+环境变量
+```
+
+3. 打开“编辑系统环境变量”；
+4. 点击“环境变量”；
+5. 在“用户变量”中找到 `Path`；
+6. 点击“编辑”；
+7. 点击“新建”；
+8. 添加**包含 exe 的文件夹**。
+
+例如 Ninja：
+
+```text
+C:\Tools\Ninja
+```
+
+Arm Toolchain 则添加它实际安装目录中的：
+
+```text
+...\bin
+```
+
+例如如果 `arm-none-eabi-gcc.exe` 位于：
+
+```text
+C:\某个目录\Arm GNU Toolchain\bin\arm-none-eabi-gcc.exe
+```
+
+PATH 应该添加：
+
+```text
+C:\某个目录\Arm GNU Toolchain\bin
+```
+
+**不要添加 `.exe` 本身。**
+
+完成后一路确定保存。
+
+然后：
+
+1. 关闭所有 PowerShell；
+2. 如果 VS Code 已经打开，也建议完全关闭后重新打开；
+3. 新开 PowerShell；
+4. 再执行 `where.exe ...` 检查。
+
+### PATH 中有多个 Arm GCC 怎么办
+
+执行：
+
+```powershell
+where.exe arm-none-eabi-gcc
+```
+
+如果输出两行甚至更多路径，说明电脑装过多套 Arm GCC。
+
+Windows 通常优先使用 PATH 中排在前面的版本。
+
+完全小白不要同时混用多套编译器。建议让项目研发确认应该保留哪一个，或者把准备使用的工具链 `bin` 放到 PATH 更靠前的位置。
+
+## 3.8 最终环境验收：这一步全部通过才能开始编译
+
+新开一个 PowerShell，逐条复制：
 
 ```powershell
 git --version
 cmake --version
 ninja --version
 arm-none-eabi-gcc --version
+arm-none-eabi-g++ --version
 arm-none-eabi-objcopy --version
+arm-none-eabi-size --version
 ```
 
-每一条都应该显示版本号。
-
-如果出现：
-
-```text
-arm-none-eabi-gcc: command not found
-```
-
-或 Windows 提示“不是内部或外部命令”，说明 Arm Toolchain 的 `bin` 没有加入 `PATH`。
-
-找到包含：
-
-```text
-arm-none-eabi-gcc.exe
-arm-none-eabi-objcopy.exe
-```
-
-的目录，将该目录加入系统 PATH，关闭并重新打开 PowerShell。
-
-如果 CMake 报找不到 Ninja，则先确保：
+然后再执行：
 
 ```powershell
-ninja --version
+where.exe git
+where.exe cmake
+where.exe ninja
+where.exe arm-none-eabi-gcc
+where.exe arm-none-eabi-objcopy
 ```
 
-可以成功执行。
+判断标准：
+
+- 每个 `--version` 都能输出版本；
+- 每个 `where.exe` 都能输出一个真实 `.exe` 路径；
+- CMake 版本不低于 3.22；
+- Arm 编译器命令必须以 `arm-none-eabi-` 开头。
+
+**这一节没通过，不要进入下一节。**
 
 ---
 
-## 4. 获取 `main` 分支源码
+# 4. 获取 `main` 分支源码
 
-### 4.1 推荐方式：Git
+## 4.1 先准备一个简单目录
+
+推荐：
+
+```text
+C:\Work
+```
+
+PowerShell：
+
+```powershell
+New-Item -ItemType Directory -Force C:\Work
+cd C:\Work
+```
+
+## 4.2 推荐方式：Git 克隆
+
+在 `C:\Work` 中执行：
 
 ```powershell
 git clone https://github.com/Elaina1911/JINGFANG_robot.git
@@ -200,7 +578,17 @@ cd JINGFANG_robot
 git switch main
 ```
 
-然后确认：
+如果 GitHub 要求登录，按公司提供的 GitHub 账号/权限完成登录。
+
+如果出现：
+
+```text
+Repository not found
+```
+
+或权限相关错误，优先检查仓库访问权限，不要修改代码。
+
+确认当前分支：
 
 ```powershell
 git branch --show-current
@@ -212,43 +600,117 @@ git branch --show-current
 main
 ```
 
+查看当前提交：
+
+```powershell
+git log -1 --oneline
+```
+
+建议客户反馈问题时把这一行一起发给研发。
+
 如果仓库已经克隆过：
 
 ```powershell
+cd C:\Work\JINGFANG_robot
 git fetch origin
 git switch main
 git pull origin main
 ```
 
-### 4.2 不会 Git 的客户
+## 4.3 不会 Git：下载 ZIP
 
-可以直接从 GitHub 或 Gitee 下载 `main` 分支 ZIP。
+可以直接从 GitHub 或公司提供的位置下载 `main` 分支 ZIP。
 
-ZIP 方式适合只使用、不提交代码的客户。
+解压后，进入**真正包含 `CMakeLists.txt` 的目录**。
 
-收到新版本后重新下载即可，不需要学习 `git pull`。
-
-### 4.3 确认目录正确
-
-仓库根目录至少应该看到：
+不要只看文件夹名字，要确认当前目录中存在：
 
 ```text
 CMakeLists.txt
 CMakePresets.json
 JINGFANG_robot.ioc
-Core/
-Firmware/
-Tests/
-Docs/
+Firmware
+Core
+Tests
+Docs
 ```
 
-后面的编译命令默认都在仓库根目录执行。
+ZIP 方式不能直接：
+
+```powershell
+git pull
+```
+
+收到新版本时应重新下载并重新解压。
+
+## 4.4 确认 PowerShell 当前确实在仓库根目录
+
+进入工程后执行：
+
+```powershell
+Get-Location
+Get-ChildItem CMakeLists.txt
+Get-ChildItem CMakePresets.json
+```
+
+如果后两条找不到文件，说明你不在工程根目录。
+
+只有在能看到：
+
+```text
+CMakeLists.txt
+CMakePresets.json
+```
+
+之后，才能继续执行 `cmake --preset Debug`。
+
+## 4.5 让 CMake 自己列出本工程预设
+
+在仓库根目录执行：
+
+```powershell
+cmake --list-presets
+```
+
+应该能看到类似：
+
+```text
+Debug
+RelWithDebInfo
+Release
+MinSizeRel
+```
+
+如果提示找不到 preset，优先检查：
+
+1. 是否在仓库根目录；
+2. `CMakePresets.json` 是否存在；
+3. CMake 是否至少 3.22；
+4. 下载的是否真的是本项目完整源码。
 
 ---
 
-## 5. 最简单的正式固件编译方式
+# 5. 第一次编译正式固件：严格照做
 
-### 5.1 Debug 配置
+> [!IMPORTANT]
+> 第一次编译只构建正式 Debug 固件。**先不要打开 MotorTest、LiftTest 或 HardwareTest。**
+
+## 5.1 编译前再做一次 30 秒检查
+
+确保当前在仓库根目录，然后执行：
+
+```powershell
+cmake --version
+ninja --version
+arm-none-eabi-gcc --version
+where.exe ninja
+where.exe arm-none-eabi-gcc
+cmake --list-presets
+```
+
+这 6 条全部成功再往下走。
+
+## 5.2 第一步：配置 Debug 工程
 
 执行：
 
@@ -256,57 +718,140 @@ Docs/
 cmake --preset Debug
 ```
 
-正常会创建：
+这一步不是“真正编译全部源码”，它主要做：
 
 ```text
-build/Debug/
+读取 CMakeLists.txt
+读取 CMakePresets.json
+找到 Ninja
+找到 arm-none-eabi-gcc
+生成 build/Debug
+生成 Ninja 构建文件
 ```
 
-### 5.2 编译
+正常后会出现目录：
 
-执行：
+```text
+build\Debug\
+```
+
+并且终端最后不应出现 `CMake Error`。
+
+### 如果这一步失败
+
+**不要继续执行下一条 build 命令。**
+
+直接去看第 21 节对应错误。
+
+最常见原因只有几个：
+
+```text
+CMake 没装 / 版本太旧
+Ninja 没装或没进 PATH
+Arm GNU Toolchain 没装
+下载错工具链，不是 arm-none-eabi
+Arm Toolchain bin 没进 PATH
+不在仓库根目录
+之前失败的 CMakeCache 还留着
+```
+
+## 5.3 第二步：真正编译
+
+只有 `cmake --preset Debug` 成功后，执行：
 
 ```powershell
 cmake --build --preset Debug --parallel
 ```
 
-成功后正式固件：
+编译时会看到很多类似：
 
 ```text
-build/Debug/JINGFANG_robot.elf
+Building C object ...
+Linking C executable JINGFANG_robot.elf
 ```
 
-通常还会看到：
+最后还会打印 Flash/RAM 使用信息。
+
+## 5.4 编译成功后文件在哪里
+
+最重要的文件：
 
 ```text
-build/Debug/JINGFANG_robot.map
+build\Debug\JINGFANG_robot.elf
 ```
 
-### 5.3 需要 HEX 时
+Map 文件通常为：
+
+```text
+build\Debug\JINGFANG_robot.map
+```
+
+PowerShell 可以直接确认：
 
 ```powershell
-arm-none-eabi-objcopy -O ihex build/Debug/JINGFANG_robot.elf build/Debug/JINGFANG_robot.hex
+Get-Item .\build\Debug\JINGFANG_robot.elf
+```
+
+如果这条能显示文件大小和时间，说明 ELF 确实存在。
+
+## 5.5 生成 HEX
+
+正式目标当前主要生成 ELF。
+
+如果需要 HEX，执行：
+
+```powershell
+arm-none-eabi-objcopy -O ihex .\build\Debug\JINGFANG_robot.elf .\build\Debug\JINGFANG_robot.hex
+```
+
+然后确认：
+
+```powershell
+Get-Item .\build\Debug\JINGFANG_robot.hex
 ```
 
 输出：
 
 ```text
-build/Debug/JINGFANG_robot.hex
+build\Debug\JINGFANG_robot.hex
 ```
 
-### 5.4 需要 BIN 时
+## 5.6 生成 BIN
+
+如果现场流程需要裸 BIN：
 
 ```powershell
-arm-none-eabi-objcopy -O binary build/Debug/JINGFANG_robot.elf build/Debug/JINGFANG_robot.bin
+arm-none-eabi-objcopy -O binary .\build\Debug\JINGFANG_robot.elf .\build\Debug\JINGFANG_robot.bin
 ```
-
-### 5.5 如何判断编译成功
 
 确认：
 
-- 终端最后没有 `FAILED`；
-- 没有 `error:`；
-- `build/Debug/JINGFANG_robot.elf` 存在。
+```powershell
+Get-Item .\build\Debug\JINGFANG_robot.bin
+```
+
+## 5.7 如何判断“编译真的成功”
+
+必须同时满足：
+
+- `cmake --preset Debug` 没有 `CMake Error`；
+- `cmake --build --preset Debug --parallel` 最后没有 `FAILED`；
+- 没有真正的 `error:`；
+- `build\Debug\JINGFANG_robot.elf` 存在；
+- 如果执行了 objcopy，则 `.hex` / `.bin` 也存在。
+
+不要看到中间有很多英文输出就认为“应该成功了”。
+
+## 5.8 第一次成功后建议把这 4 行保存下来
+
+```powershell
+cd C:\Work\JINGFANG_robot
+cmake --preset Debug
+cmake --build --preset Debug --parallel
+arm-none-eabi-objcopy -O ihex .\build\Debug\JINGFANG_robot.elf .\build\Debug\JINGFANG_robot.hex
+```
+
+以后没有改构建选项时，通常只需要重新执行 build 和 objcopy。
 
 ---
 
@@ -344,7 +889,7 @@ build/Release/JINGFANG_robot.elf
 
 ---
 
-## 7. 修改代码后如何重新编译
+## 7. 修改代码、切换测试目标后如何重新编译
 
 普通 `.c/.h` 修改后直接：
 
@@ -359,7 +904,33 @@ cmake --preset Debug
 cmake --build --preset Debug --parallel
 ```
 
-如果缓存异常：
+### 7.1 一个很容易踩坑的点：测试开关会留在 CMake 缓存里
+
+例如执行过：
+
+```powershell
+cmake --preset Debug -DBUILD_MOTOR_TEST_FIRMWARE=ON
+```
+
+这个 `ON` 会保存在：
+
+```text
+build\Debug\CMakeCache.txt
+```
+
+下一次普通 build 时它仍可能保持开启。
+
+如果你想恢复“只构建正式固件”的干净状态，最简单方法：
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+cmake --preset Debug
+cmake --build --preset Debug --parallel
+```
+
+### 7.2 普通 clean
+
+可以先尝试：
 
 ```powershell
 cmake --build --preset Debug --target clean
@@ -367,13 +938,26 @@ cmake --preset Debug
 cmake --build --preset Debug --parallel
 ```
 
-仍不正常时，可以直接删除：
+### 7.3 环境、工具链、Generator 发生变化时建议直接删构建目录
 
-```text
-build/Debug/
+以下情况不要和旧缓存硬耗：
+
+- 刚安装/更换 Arm GCC；
+- 刚安装/更换 Ninja；
+- CMake 版本大幅变化；
+- CMake 曾经报“找不到编译器”；
+- 构建目录从别的电脑复制过来；
+- 从另一分支切回来后出现奇怪错误。
+
+直接执行：
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+cmake --preset Debug
+cmake --build --preset Debug --parallel
 ```
 
-再重新配置和编译。
+**不要把别人电脑生成的 `build/Debug` 当作源码的一部分复制使用。**
 
 ---
 
@@ -422,6 +1006,21 @@ NRST
 | 独立测试 | 对应测试目标 `.hex` |
 
 **不要把 Tests 目录下的测试固件当正式产品固件长期运行。**
+
+### 8.4 CubeProgrammer 连不上板子时先检查什么
+
+不要先重装整个工程，先按顺序检查：
+
+1. 目标板是否供电；
+2. ST-LINK 是否被电脑识别；
+3. SWDIO / SWCLK 是否接反；
+4. GND 是否共地；
+5. VTref 是否存在；
+6. 尝试降低 SWD Frequency；
+7. 必要时接 NRST 并尝试 Connect Under Reset；
+8. 确认没有别的软件同时占用 ST-LINK。
+
+如果编译已经成功而 CubeProgrammer 连接失败，这是**烧录/硬件连接问题**，不要去修改 CMakeLists.txt。
 
 ---
 
@@ -849,6 +1448,14 @@ ToF             50 ms
 
 ### 15.1 开启目标
 
+第一次从正式固件切到测试固件前，建议先清掉旧 Debug 构建目录：
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+```
+
+然后：
+
 ```powershell
 cmake --preset Debug -DBUILD_MOTOR_TEST_FIRMWARE=ON
 ```
@@ -976,6 +1583,14 @@ BI = 低
 
 ### 16.4 编译 LiftTest
 
+建议先清除旧 Debug 缓存：
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+```
+
+然后：
+
 ```powershell
 cmake --preset Debug -DBUILD_LIFT_TEST_FIRMWARE=ON
 cmake --build --preset Debug --target JINGFANG_lift_test --parallel
@@ -998,7 +1613,13 @@ build/Debug/Tests/LiftTest/JINGFANG_lift_test.hex
 
 ## 17. 编码器 / IMU / ToF 独立硬件测试
 
-先开启：
+建议先清除旧 Debug 缓存：
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+```
+
+再开启：
 
 ```powershell
 cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
@@ -1025,7 +1646,15 @@ cmake --build --preset Debug --target JINGFANG_tof_hw_test --parallel
 
 这些目标会自动生成同名 HEX。
 
-测试完后不要忘记重新烧回：
+测试完后建议恢复一个干净的正式构建：
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+cmake --preset Debug
+cmake --build --preset Debug --parallel
+```
+
+然后重新烧回：
 
 ```text
 JINGFANG_robot.elf
@@ -1289,39 +1918,319 @@ HAL / RTOS 平台适配。
 
 ---
 
-## 21. 常见问题排查
+# 21. 常见问题排查：先匹配报错文字，不要乱改源码
 
-### 21.1 CMake 找不到 Ninja
+> [!IMPORTANT]
+> 如果是“编译不过”，请客户把**从命令开始到报错结束的完整终端文字**复制给研发，不要只发最后一行，也不要只说“编译失败”。
 
-现象：
+## 21.1 `'cmake' 不是内部或外部命令`
+
+原因：
+
+```text
+CMake 没安装
+或
+CMake 没进入 PATH
+```
+
+检查：
+
+```powershell
+where.exe cmake
+cmake --version
+```
+
+处理：
+
+1. 重新按 3.3 节安装 CMake；
+2. 确认 PATH；
+3. **关闭旧 PowerShell / VS Code 后重新打开**；
+4. `cmake --version` 成功后再继续。
+
+不要通过修改 `CMakeLists.txt` 解决这个问题。
+
+## 21.2 `cmake --preset Debug` 提示 preset 找不到
+
+可能看到：
+
+```text
+Could not read presets
+```
+
+或没有 `Debug` preset。
+
+检查：
+
+```powershell
+Get-Location
+Get-ChildItem CMakePresets.json
+cmake --version
+cmake --list-presets
+```
+
+常见原因：
+
+- PowerShell 不在仓库根目录；
+- ZIP 解压后进入错了一层目录；
+- CMake 太旧；
+- `CMakePresets.json` 不完整或被删除。
+
+正确目录里必须同时存在：
+
+```text
+CMakeLists.txt
+CMakePresets.json
+```
+
+## 21.3 CMake 找不到 Ninja
+
+典型报错：
 
 ```text
 CMake was unable to find a build program corresponding to "Ninja"
 ```
 
-处理：
+或者：
+
+```text
+CMAKE_MAKE_PROGRAM is not set
+```
+
+检查：
 
 ```powershell
 ninja --version
+where.exe ninja
 ```
 
-如果失败，安装 Ninja 并加入 PATH，然后删除 `build/Debug` 重新配置。
+如果失败：
 
-### 21.2 找不到 Arm GCC
+1. 按 3.4 节下载 Ninja；
+2. 确认 `ninja.exe` 已经解压，不是还在 ZIP 里面；
+3. 把包含 `ninja.exe` 的目录加入 PATH；
+4. 关闭旧终端，重新打开；
+5. 再执行 `ninja --version`；
+6. 删除旧配置缓存：
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+```
+
+7. 重新：
+
+```powershell
+cmake --preset Debug
+```
+
+## 21.4 找不到 `arm-none-eabi-gcc`
+
+常见表现：
 
 ```text
 arm-none-eabi-gcc: command not found
 ```
 
+Windows 也可能提示：
+
+```text
+'arm-none-eabi-gcc' 不是内部或外部命令
+```
+
+或 CMake 提示编译器找不到。
+
+先执行：
+
+```powershell
+where.exe arm-none-eabi-gcc
+arm-none-eabi-gcc --version
+```
+
+### 情况 A：两条都失败
+
+说明：
+
+```text
+Arm GNU Toolchain 没装
+或
+Toolchain 的 bin 没进 PATH
+```
+
+回到第 3.5、3.7 节处理。
+
+### 情况 B：电脑装了 Arm 工具链，但根本没有 `arm-none-eabi-gcc.exe`
+
+很可能下载错包。
+
+请检查是不是错误下载了：
+
+```text
+aarch64-none-elf
+arm-none-linux-gnueabihf
+aarch64-none-linux-gnu
+```
+
+本工程要求：
+
+```text
+arm-none-eabi
+```
+
+### 情况 C：现在 `gcc --version` 已经成功，但 CMake 仍报之前的错误
+
+这是非常常见的 CMake 缓存问题。
+
+如果第一次执行 `cmake --preset Debug` 时编译器还没装，CMake 已经把失败结果写进 `build/Debug`。
+
+安装好编译器后直接继续 build，旧缓存可能仍然干扰。
+
 处理：
 
-1. 找到 Toolchain `bin`；
-2. 加 PATH；
-3. 新开 PowerShell；
-4. 执行 `arm-none-eabi-gcc --version`；
-5. 删除旧构建目录重新配置。
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+cmake --preset Debug
+cmake --build --preset Debug --parallel
+```
 
-### 21.3 编译成功但不知道固件在哪
+## 21.5 `arm-none-eabi-objcopy` 找不到
+
+现象：
+
+```text
+arm-none-eabi-objcopy: command not found
+```
+
+这说明 Arm Toolchain 仍未完整进入 PATH。
+
+检查：
+
+```powershell
+where.exe arm-none-eabi-objcopy
+arm-none-eabi-objcopy --version
+```
+
+`gcc` 和 `objcopy` 正常情况下应该来自同一套 Arm GNU Toolchain 的 `bin` 目录。
+
+不要从网上单独随便下载一个 `objcopy.exe` 拼进去。
+
+## 21.6 `ninja: error: loading 'build.ninja'`
+
+常见原因：
+
+- 没先执行 `cmake --preset Debug`；
+- 配置阶段失败；
+- `build/Debug` 被手工删了一部分；
+- 当前目录/缓存混乱。
+
+处理：
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+cmake --preset Debug
+cmake --build --preset Debug --parallel
+```
+
+## 21.7 `CMakeCache.txt` 来自另一个目录 / 另一个电脑
+
+如果看到 CMake 提示 cache 路径不一致，或者工程是别人直接把 `build` 文件夹一起打包给你的：
+
+**不要修缓存路径。直接删构建目录。**
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+cmake --preset Debug
+cmake --build --preset Debug --parallel
+```
+
+工程真正需要保存的是源码，不是别人的 `build/Debug`。
+
+## 21.8 `No such file or directory` / 找不到某个工程文件
+
+先确认：
+
+```powershell
+Get-Location
+Get-ChildItem CMakeLists.txt
+Get-ChildItem CMakePresets.json
+Get-ChildItem Firmware
+```
+
+如果工程放在 OneDrive、超长目录或特殊字符很多的目录里，并且错误明显和路径有关，建议把**完整源码重新放到**：
+
+```text
+C:\Work\JINGFANG_robot
+```
+
+再从头配置。
+
+不要只移动 `build` 文件夹。
+
+## 21.9 PowerShell 里命令明明装好了，但 VS Code 终端还是找不到
+
+原因通常是：
+
+```text
+VS Code 在修改 PATH 之前就已经启动
+```
+
+处理：
+
+1. 关闭所有 VS Code 窗口；
+2. 关闭所有 PowerShell；
+3. 重新打开 VS Code；
+4. 新建终端；
+5. 再执行：
+
+```powershell
+where.exe arm-none-eabi-gcc
+where.exe ninja
+```
+
+只点终端里的“+”不一定能刷新整个应用进程继承的环境变量。
+
+## 21.10 `where.exe arm-none-eabi-gcc` 出现多个路径
+
+例如：
+
+```text
+C:\ToolchainA\bin\arm-none-eabi-gcc.exe
+C:\ToolchainB\bin\arm-none-eabi-gcc.exe
+```
+
+说明系统装了多套 Arm GCC。
+
+先记录：
+
+```powershell
+arm-none-eabi-gcc --version
+where.exe arm-none-eabi-gcc
+```
+
+把完整输出发给研发确认。
+
+不要在不知道区别的情况下随机删除工具链文件。
+
+## 21.11 编译输出中出现 warning 要不要管
+
+`warning:` 不等于编译失败。
+
+先看最终是否生成：
+
+```text
+build\Debug\JINGFANG_robot.elf
+```
+
+如果有大量新 warning，仍应把完整日志交给研发，但不要因为看到一个 warning 就反复重装所有软件。
+
+真正导致失败的通常会看到：
+
+```text
+error:
+FAILED:
+ninja: build stopped
+CMake Error
+```
+
+## 21.12 编译成功但不知道固件在哪
 
 正式 Debug：
 
@@ -1335,9 +2244,28 @@ build/Debug/JINGFANG_robot.elf
 build/Release/JINGFANG_robot.elf
 ```
 
-测试固件可在 `build/Debug` 搜索目标名。
+查找：
 
-### 21.4 烧录成功但车不动
+```powershell
+Get-ChildItem .\build -Recurse -Filter *.elf
+Get-ChildItem .\build -Recurse -Filter *.hex
+```
+
+测试固件也可以用目标名搜索。
+
+## 21.13 测试固件能编译，下一次为什么还在编译 Tests
+
+因为 `-DBUILD_...=ON` 会进入 CMake 缓存。
+
+恢复正式构建：
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+cmake --preset Debug
+cmake --build --preset Debug --parallel
+```
+
+## 21.14 烧录成功但车不动
 
 第一件事检查：
 
@@ -1360,7 +2288,7 @@ build/Release/JINGFANG_robot.elf
 9. ToF blocked/unavailable；
 10. 电机电源。
 
-### 21.5 一使能就停
+## 21.15 一使能就停
 
 常见原因：
 
@@ -1373,7 +2301,7 @@ build/Release/JINGFANG_robot.elf
 
 不要先把超时改成几秒掩盖问题。
 
-### 21.6 左右轮方向不对
+## 21.16 左右轮方向不对
 
 `main` 当前：
 
@@ -1386,7 +2314,7 @@ APP_MOTOR_RIGHT_DIRECTION_INVERTED = false
 
 如果更换电机、驱动接线或机械方向，必须重新悬空验证。
 
-### 21.7 轮子方向正确但编码器符号错
+## 21.17 轮子方向正确但编码器符号错
 
 当前：
 
@@ -1397,7 +2325,7 @@ APP_ENCODER_RIGHT_DIRECTION_INVERTED = false
 
 必要时只修改对应编码器方向，不要通过上位机乘负号掩盖。
 
-### 21.8 里程计比例明显不对
+## 21.18 里程计比例明显不对
 
 默认使用 MT6701 时检查左右磁编码器安装、方向和轮周长；如果显式切换为 AB 霍尔，再检查：
 
@@ -1413,7 +2341,7 @@ APP_ENCODER_COUNTS_PER_REVOLUTION = 1440
 408 mm
 ```
 
-### 21.9 UART 完全无数据
+## 21.19 UART 完全无数据
 
 检查：
 
@@ -1427,7 +2355,7 @@ APP_ENCODER_COUNTS_PER_REVOLUTION = 1440
 - 小端；
 - LEN 只统计 payload。
 
-### 21.10 一直收到 NACK
+## 21.20 一直收到 NACK
 
 status：
 
@@ -1450,7 +2378,7 @@ status：
 - 参数范围错；
 - 设置了当前不支持的 SAVE。
 
-### 21.11 PARAM_SET 为什么掉电失效
+## 21.21 PARAM_SET 为什么掉电失效
 
 当前没有实现非易失参数存储。
 
@@ -1458,19 +2386,63 @@ status：
 
 `SAVE` 被拒绝是当前设计行为。
 
-### 21.12 为什么没有电池遥测
+## 21.22 为什么没有电池遥测
 
 `TELEM_BATTERY` 只是协议保留号。
 
 当前没有真实电压、电流、SOC 采样，所以不会正常发送 0x84。
 
-### 21.13 LiftTest 烧进去左右轮为什么没反应
+## 21.23 LiftTest 烧进去左右轮为什么没反应
 
 这是正常的。
 
 `JINGFANG_lift_test` 故意不运行左右底盘电机控制，只验证 DRV3 升降杆。
 
 测试后请重新烧回正式固件。
+
+## 21.24 客户遇到编译问题时，一次性执行这些诊断命令
+
+如果不知道是哪类问题，让客户在**仓库根目录**依次执行，并把完整输出发给研发：
+
+```powershell
+Get-Location
+git --version
+cmake --version
+ninja --version
+arm-none-eabi-gcc --version
+arm-none-eabi-g++ --version
+arm-none-eabi-objcopy --version
+where.exe git
+where.exe cmake
+where.exe ninja
+where.exe arm-none-eabi-gcc
+where.exe arm-none-eabi-objcopy
+Get-ChildItem CMakeLists.txt
+Get-ChildItem CMakePresets.json
+cmake --list-presets
+```
+
+如果使用 Git 克隆，再加：
+
+```powershell
+git branch --show-current
+git log -1 --oneline
+git status
+```
+
+研发拿到这些信息后，通常能直接区分：
+
+```text
+没装软件
+PATH 错
+下载错 Arm 工具链
+CMake 太旧
+Ninja 缺失
+目录错误
+旧缓存
+源码版本不一致
+真正的源码编译错误
+```
 
 ---
 
@@ -1610,9 +2582,12 @@ BASE_STATE       → 状态面板
 
 ## 26. 快速命令备忘
 
-### 正式 Debug
+### 第一次正式 Debug
 
 ```powershell
+cmake --version
+ninja --version
+arm-none-eabi-gcc --version
 cmake --preset Debug
 cmake --build --preset Debug --parallel
 ```
@@ -1620,7 +2595,7 @@ cmake --build --preset Debug --parallel
 ### 转 HEX
 
 ```powershell
-arm-none-eabi-objcopy -O ihex build/Debug/JINGFANG_robot.elf build/Debug/JINGFANG_robot.hex
+arm-none-eabi-objcopy -O ihex .\build\Debug\JINGFANG_robot.elf .\build\Debug\JINGFANG_robot.hex
 ```
 
 ### Release
@@ -1630,9 +2605,18 @@ cmake --preset Release
 cmake --build --preset Release --parallel
 ```
 
+### 恢复干净 Debug 构建
+
+```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
+cmake --preset Debug
+cmake --build --preset Debug --parallel
+```
+
 ### RZ7889 电机测试
 
 ```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
 cmake --preset Debug -DBUILD_MOTOR_TEST_FIRMWARE=ON
 cmake --build --preset Debug --target JINGFANG_motor_test --parallel
 ```
@@ -1640,6 +2624,7 @@ cmake --build --preset Debug --target JINGFANG_motor_test --parallel
 ### 升降杆测试
 
 ```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
 cmake --preset Debug -DBUILD_LIFT_TEST_FIRMWARE=ON
 cmake --build --preset Debug --target JINGFANG_lift_test --parallel
 ```
@@ -1647,6 +2632,7 @@ cmake --build --preset Debug --target JINGFANG_lift_test --parallel
 ### AB 编码器测试
 
 ```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
 cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
 cmake --build --preset Debug --target JINGFANG_encoder_hw_test --parallel
 ```
@@ -1654,6 +2640,7 @@ cmake --build --preset Debug --target JINGFANG_encoder_hw_test --parallel
 ### MT6701 测试
 
 ```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
 cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
 cmake --build --preset Debug --target JINGFANG_mt6701_hw_test --parallel
 ```
@@ -1661,6 +2648,7 @@ cmake --build --preset Debug --target JINGFANG_mt6701_hw_test --parallel
 ### IMU 测试
 
 ```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
 cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
 cmake --build --preset Debug --target JINGFANG_imu_hw_test --parallel
 ```
@@ -1668,6 +2656,7 @@ cmake --build --preset Debug --target JINGFANG_imu_hw_test --parallel
 ### ToF 测试
 
 ```powershell
+if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
 cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
 cmake --build --preset Debug --target JINGFANG_tof_hw_test --parallel
 ```
@@ -1696,9 +2685,28 @@ ctest --test-dir build/host-tests --output-on-failure
 
 ## 28. 出问题时请先收集这些信息
 
-反馈给研发时不要只说“车不动”或“串口不行”。
+反馈给研发时不要只说“车不动”“串口不行”或“编译不行”。
 
-至少提供：
+### 编译问题至少提供
+
+```powershell
+Get-Location
+cmake --version
+ninja --version
+arm-none-eabi-gcc --version
+where.exe cmake
+where.exe ninja
+where.exe arm-none-eabi-gcc
+cmake --list-presets
+```
+
+并提供：
+
+- 从执行命令开始到报错结束的**完整终端日志**；
+- 当前源码获取方式：Git / ZIP；
+- 当前 Git commit（如果使用 Git）。
+
+### 固件/硬件问题至少提供
 
 1. 当前 Git commit；
 2. 当前分支（正式新板应为 `main`）；
@@ -1717,6 +2725,11 @@ ctest --test-dir build/host-tests --output-on-failure
 
 ```text
 编译环境
+PATH
+CMake/Ninja
+Arm Toolchain
+旧构建缓存
+源码版本
 烧录
 硬件接线
 UART 协议
