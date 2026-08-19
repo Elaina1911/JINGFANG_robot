@@ -75,6 +75,7 @@
 | 2026-08-01 | 接入 CH343（COM29）完成两轮 5 分钟原始字节回显；首轮发现 FE 会让 HAL 终止 DMA RX，平台层补齐 PE/NE/FE/ORE/DMA/RTO 统一恢复；修复版复测期间 RX DMA 未停止 | 修复版无 UART 错误、DMA dropped 和恢复失败，但 PC 回显平均约 84.7 kB/s，低于 921600 理论 92.16 kB/s，导致 CH343/Windows 侧丢字节并出现 CRC/重同步错误；问题在主机回显吞吐，不是 MCU DMA ring 溢出 |
 | 2026-08-02 | 串行化 RobotState 故障位图与状态转换，补齐双 span 数量上限、通信读取空指针防护；Platform_Panic 增加板级 PWM 停机钩子，并将 Flash 初始化数组标记为只读以消除 RWE LOAD 告警 | 25/25 主机测试、正式固件和全部硬件测试固件编译通过；正式 ELF LOAD 段为 `RE/ RW`，无 `RWE` |
 | 2026-08-17 | 按新板原理图将避障扩为五路：中前 L1X、左右前和左右侧共四路 L0X；启用 I2C3/I2C5 与 TOF4/5，前方三路统一进入硬停车扇区；`TELEM_TOF` 从三路 20 B 草案更新为五路 26 B payload | 25/25 主机测试通过，正式固件与 `JINGFANG_tof_hw_test.elf/.hex` 编译通过；Flash 149,668 B，DTCM 43,576 B，RAM_D2 2,144 B |
+| 2026-08-19 | 新增 `CMD_MANUAL_CONTROL(0x15)`：支持归一化摇杆或前后左右方向键，统一转换到既有 Twist/latest-value 控制链；增加中位死区、MANUAL 模式约束、STANDBY 零速预装、序号/TTL/冲突按键校验和上位机完整帧示例 | 25/25 主机测试通过，正式固件编译通过；Flash 150,692 B，DTCM 43,576 B，RAM_D2 2,144 B |
 
 ## 已废弃：串口图片协议
 

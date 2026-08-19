@@ -14,7 +14,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                       2U /**< v2：五路 ToF 前方扇区/正侧向语义。 */
+#define APP_CONFIG_VERSION                       3U /**< v3：五路 ToF 与手动摇杆死区/缩放语义。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -52,6 +52,7 @@
 #define APP_MAX_ANGULAR_MRAD_PER_S           1000 /**< 底盘角速度硬上限，单位 mrad/s。 */
 #define APP_MAX_LINEAR_ACCEL_MM_PER_S2      25000U /**< 线速度变化率硬上限，单位 mm/s²。 */
 #define APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2   50000U /**< 角速度变化率硬上限，单位 mrad/s²。 */
+#define APP_MANUAL_AXIS_DEADZONE                50 /**< 手动摇杆中位死区，归一化轴量程为 ±1000。 */
 /** @} */
 
 /**
@@ -144,7 +145,9 @@
 
 #if (APP_MAX_LINEAR_MM_PER_S <= 0) || (APP_MAX_ANGULAR_MRAD_PER_S <= 0) || \
     (APP_MAX_LINEAR_ACCEL_MM_PER_S2 == 0U) || \
-    (APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2 == 0U)
+    (APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2 == 0U) || \
+    (APP_MANUAL_AXIS_DEADZONE < 0) || \
+    (APP_MANUAL_AXIS_DEADZONE >= 1000)
 #error "APP speed and acceleration limits must be positive"
 #endif
 

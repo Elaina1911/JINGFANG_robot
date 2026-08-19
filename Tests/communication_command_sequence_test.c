@@ -87,6 +87,162 @@ static void WriteU16Le(uint8_t *destination, uint16_t value)
   destination[1] = (uint8_t)(value >> 8U);
 }
 
+/** @brief 验证手动方向键可转换为满量程前进目标，并保留 TTL。 */
+static int TestManualButtonCommand(void)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_MANUAL;
+  communication_context.motion_armed = true;
+  test_command_notify_count = 0U;
+  test_command_publish_count = 0U;
+  test_sent_frame_count = 0U;
+
+  WriteU16Le(&payload[4], 1000U);
+  WriteU16Le(&payload[6], 120U);
+  payload[9] = CHASSIS_PROTOCOL_MANUAL_BUTTON_FORWARD;
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL;
+  event.frame.sequence = 43U;
+  event.frame.flags = CHASSIS_PROTOCOL_FLAG_ACK_REQ;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleCommandFrame(&event, 100U));
+  CHECK(test_command_notify_count == 1U);
+  CHECK(test_command_publish_count == 1U);
+  CHECK(test_last_published_command.twist.linear_mm_per_s ==
+        APP_MAX_LINEAR_MM_PER_S);
+  CHECK(test_last_published_command.twist.angular_mrad_per_s == 0);
+  CHECK(test_last_published_command.twist.ttl_ms == 120U);
+  CHECK(test_sent_frame_count == 1U);
+  CHECK(test_last_sent_frame_type == CHASSIS_PROTOCOL_ACK);
+  return 0;
+}
+
+/** @brief 验证摇杆轴按产品速度上限和比例定点换算。 */
+static int TestManualJoystickScaling(void)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_MANUAL;
+  communication_context.motion_armed = true;
+  test_command_publish_count = 0U;
+  WriteU16Le(&payload[0], (uint16_t)(int16_t)500);
+  WriteU16Le(&payload[2], (uint16_t)(int16_t)-250);
+  WriteU16Le(&payload[4], 800U);
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL;
+  event.frame.sequence = 45U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleCommandFrame(&event, 200U));
+  CHECK(test_command_publish_count == 1U);
+  CHECK(test_last_published_command.twist.linear_mm_per_s == 100);
+  CHECK(test_last_published_command.twist.angular_mrad_per_s == -200);
+  return 0;
+}
+
+/** @brief 验证 STANDBY 只允许预装经过死区归零的中立手动帧。 */
+static int TestManualStandbyNeutralStaging(void)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_STANDBY;
+  WriteU16Le(&payload[0], (uint16_t)(int16_t)APP_MANUAL_AXIS_DEADZONE);
+  WriteU16Le(&payload[4], 1000U);
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL;
+  event.frame.sequence = 46U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleCommandFrame(&event, 300U));
+  CHECK(communication_context.command.twist.linear_mm_per_s == 0);
+  CHECK(communication_context.command.twist.angular_mrad_per_s == 0);
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_STANDBY;
+  WriteU16Le(&payload[0], (uint16_t)(int16_t)100);
+  event.frame.sequence = 47U;
+  CHECK(!Communication_HandleCommandFrame(&event, 310U));
+  CHECK(!communication_context.last_command_frame_valid);
+  return 0;
+}
+
+/** @brief 验证相互冲突的方向键不会覆盖当前命令。 */
+static int TestManualButtonConflict(void)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_MANUAL;
+  WriteU16Le(&payload[4], 1000U);
+  payload[9] = CHASSIS_PROTOCOL_MANUAL_BUTTON_FORWARD |
+               CHASSIS_PROTOCOL_MANUAL_BUTTON_REVERSE;
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL;
+  event.frame.sequence = 44U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(!Communication_HandleCommandFrame(&event, 100U));
+  CHECK(!communication_context.last_command_frame_valid);
+  return 0;
+}
+
+/** @brief 验证超范围轴值、轴/按钮混用和非手动运行模式均被拒绝。 */
+static int TestManualInputValidation(void)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_MANUAL;
+  WriteU16Le(&payload[0], (uint16_t)(int16_t)1001);
+  WriteU16Le(&payload[4], 1000U);
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL;
+  event.frame.sequence = 48U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+  CHECK(!Communication_HandleCommandFrame(&event, 400U));
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_MANUAL;
+  WriteU16Le(&payload[0], (uint16_t)(int16_t)100);
+  payload[9] = CHASSIS_PROTOCOL_MANUAL_BUTTON_FORWARD;
+  event.frame.sequence = 49U;
+  CHECK(!Communication_HandleCommandFrame(&event, 410U));
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_ACTIVE;
+  WriteU16Le(&payload[0], 0U);
+  payload[9] = 0U;
+  event.frame.sequence = 50U;
+  CHECK(!Communication_HandleCommandFrame(&event, 420U));
+  CHECK(!communication_context.last_command_frame_valid);
+  return 0;
+}
+
 /**
  * @brief 验证重复 Twist 只补发 ACK，不重复发布命令或刷新运动 TTL。
  */
@@ -209,6 +365,11 @@ int main(void)
   CHECK(TestHalfRangeAndWrap() == 0);
   CHECK(TestRecordState() == 0);
   CHECK(TestDuplicateTwistDoesNotRefreshTtl() == 0);
+  CHECK(TestManualButtonCommand() == 0);
+  CHECK(TestManualJoystickScaling() == 0);
+  CHECK(TestManualStandbyNeutralStaging() == 0);
+  CHECK(TestManualButtonConflict() == 0);
+  CHECK(TestManualInputValidation() == 0);
   CHECK(TestMotionOutputGate() == 0);
   CHECK(TestInvalidModeHasNoClearFaultSideEffect() == 0);
   puts("communication_command_sequence_test: PASS");

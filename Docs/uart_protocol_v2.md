@@ -1,4 +1,4 @@
-# STM32H7 ↔ RK3576 底盘链路协议 V2（草案）
+# STM32H7 ↔ RK3576 底盘链路协议 V2（实现版）
 
 ## 背景
 
@@ -62,6 +62,7 @@
 | `0x12` | `CMD_PARAM_SET` | 运行参数写入 |
 | `0x13` | `CMD_PARAM_GET` | 运行参数查询 |
 | `0x14` | `CMD_TIME_SYNC` | 可选时间同步 |
+| `0x15` | `CMD_MANUAL_CONTROL` | 遥控摇杆/方向键速度 |
 | `0x1F` | `CMD_ESTOP` | 急停/急停释放，最高优先级 |
 
 ### STM32H7 → 上位机
@@ -108,8 +109,42 @@
   若设置 `ACK_REQ`，下位机可补发成功 ACK；
 - 命令过期必须停车；
 - 直行时可设置航向保持标志，由 STM32 用 IMU 做 yaw hold。
-- “前进/后退/左转/右转”只应存在于上位机 UI 的快捷键或手动遥控层；
-  线上的协议只表达连续速度、模式和约束，不表达按钮语义。
+- `CMD_CHASSIS_TWIST` 只表达连续速度，不表达按钮语义；遥控 UI 可使用下面的
+  `CMD_MANUAL_CONTROL` 便捷输入，但下位机最终仍统一转换为连续速度。
+
+遥控建图时使用 `CMD_MANUAL_CONTROL`，它是对上述连续速度命令的便捷输入，不是
+另一条控制链。下位机在 `MANUAL` 模式接受正常输入；在 `STANDBY` 只接受零速
+中立帧，用于安全建立新鲜命令后再切换模式。它仍使用相同的 latest-value 邮箱、
+8 位序号、TTL、加速度限制、ToF/急停安全闸门。
+
+### 1.1 `CMD_MANUAL_CONTROL`
+
+payload 固定 12 字节。摇杆轴和方向键二选一：当 `buttons != 0` 时，两个轴必须
+为 0；当 `buttons == 0` 时使用轴值。轴值范围为 -1000..1000，`speed_scale`
+范围为 0..1000，最终速度按产品硬上限缩放。纯摇杆输入在 ±50 范围内归零，
+避免手柄中位噪声造成低速爬行。
+
+| 偏移 | 字段 | 类型 | 单位 | 说明 |
+| --- | --- | --- | --- | --- |
+| 0 | `linear_axis` | `int16` | -1000..1000 | 正值前进，负值后退 |
+| 2 | `angular_axis` | `int16` | -1000..1000 | 正值左转，负值右转 |
+| 4 | `speed_scale` | `uint16` | 0..1000 | 总速度比例，1000 为 100% |
+| 6 | `ttl_ms` | `uint16` | ms | 0 使用默认通信超时 |
+| 8 | `flags` | `uint8` | bit | 与 `CMD_CHASSIS_TWIST` 相同 |
+| 9 | `buttons` | `uint8` | bit | 方向键位 |
+| 10 | `reserved` | `uint16` | - | 必须为 0 |
+
+`buttons` 位定义：
+
+- bit0 `FORWARD`；
+- bit1 `REVERSE`；
+- bit2 `LEFT`；
+- bit3 `RIGHT`；
+- 同一轴的相反方向不能同时置位；前进/后退可与左/右组合实现弧线运动。
+
+例如 70% 前进：`linear_axis=1000, angular_axis=0, speed_scale=700`；右转：
+`buttons=RIGHT, speed_scale=500`。松杆必须发送轴值 0、按钮 0 的周期帧，不能
+依赖 TTL 到期才停车。
 
 ### 2. `CMD_MODE`
 
@@ -369,7 +404,88 @@
 | --- | --- | --- | --- |
 | 0 | `unix_ms` | `uint64` | UTC 毫秒时间戳 |
 
-#### 2.6 `CMD_ESTOP` `0x1F`
+#### 2.6 `CMD_MANUAL_CONTROL` `0x15`
+
+遥控建图专用的 12 字节速度输入。下位机在 `MANUAL` 接受正常输入；`STANDBY`
+只允许预装一帧经过 ±50 死区处理后为零的中立命令，非零输入返回
+`NACK(status=BAD_STATE)`。其他模式一律拒绝。该命令不自动切换模式，也不绕过
+`APP_MOTION_OUTPUT_ENABLED`、急停、ToF 故障或命令超时。
+
+| 偏移 | 字段 | 类型 | 有效范围/单位 | 说明 |
+| --- | --- | --- | --- | --- |
+| 0 | `linear_axis` | `int16` | -1000..1000 | 正值前进，负值后退 |
+| 2 | `angular_axis` | `int16` | -1000..1000 | 正值左转，负值右转 |
+| 4 | `speed_scale` | `uint16` | 0..1000 | 速度比例，1000 为 100% |
+| 6 | `ttl_ms` | `uint16` | ms | 0 使用默认超时；建议 100~200 |
+| 8 | `flags` | `uint8` | bit0..2 | 与 Twist 的 HOLD_YAW/SOFT_STOP/RESET_INTEGRATOR 相同 |
+| 9 | `buttons` | `uint8` | bit0..3 | 方向键；与轴值二选一 |
+| 10 | `reserved` | `uint16` | 必须为 0 | 未来扩展保留 |
+
+`buttons` 定义：`0x01=FORWARD`、`0x02=REVERSE`、`0x04=LEFT`、`0x08=RIGHT`。
+同一轴的相反按键不能同时置位；前进/后退可以与左/右组合形成弧线。轴模式
+要求 `buttons=0`，按钮模式要求两个轴都是 0。速度换算如下，其中产品硬上限
+当前为 `APP_MAX_LINEAR_MM_PER_S=250`、`APP_MAX_ANGULAR_MRAD_PER_S=1000`：
+
+```text
+vx_mm_s = linear_axis  * 250  * speed_scale / 1,000,000
+wz_mrad_s = angular_axis * 1000 * speed_scale / 1,000,000
+```
+
+例如 70% 前进为 `linear_axis=1000, angular_axis=0, speed_scale=700, buttons=0`；
+半速原地右转为 `linear_axis=0, angular_axis=0, speed_scale=500, buttons=RIGHT`。
+遥控端建议 20~50 Hz 发送，松杆必须发送全零帧；不要依赖 TTL 到期才停车。
+
+推荐启动时序：
+
+1. 在 `STANDBY` 发送零轴、零按钮的 `CMD_MANUAL_CONTROL`；
+2. 使用更大的新 `SEQ` 发送 `CMD_MODE(mode=MANUAL, source=REMOTE)`；
+3. 收到成功 ACK 或在 `TELEM_BASE_STATE` 看到 `MANUAL/ACTIVE` 后，才发送非零轴；
+4. 运行期间 20~50 Hz 连续发送，所有控制命令共用同一个单调递增的 8 位 `SEQ`；
+5. 松杆立即发零控制；退出遥控时先发零控制，再切 `STANDBY`。
+
+上位机打包建议（Python）：
+
+```python
+payload = struct.pack(
+    '<hhHHBBH',
+    linear_axis, angular_axis, speed_scale, ttl_ms,
+    control_flags, buttons, 0,
+)
+```
+
+所有字段小端。CRC 输入从 `VER` 开始，包含 `TYPE/SEQ/FLAGS/LEN/PAYLOAD`，不包含
+`AA 55`，CRC 结果低字节先发送。高频手动帧通常不设置帧头 `ACK_REQ`，避免每帧
+应答占用调度；零速预装、模式切换和急停建议设置 `ACK_REQ`。
+
+下面给出可直接用于串口助手核对的完整帧，均按 CRC16-Modbus 计算：
+
+```text
+# 1. STANDBY 中预装零速：SEQ=0x10，scale=700，ttl=150 ms，ACK_REQ
+AA 55 02 15 10 01 0C 00 00 00 00 00 BC 02 96 00 00 00 00 00 3B DF
+
+# 2. 切换 MANUAL：SEQ=0x11，source=REMOTE(6)，ACK_REQ
+AA 55 02 11 11 01 04 00 02 06 00 00 21 A0
+
+# 3. 70% 前进：SEQ=0x12，不逐帧请求 ACK
+AA 55 02 15 12 00 0C 00 E8 03 00 00 BC 02 96 00 00 00 00 00 17 DB
+
+# 4. 松杆零速：SEQ=0x13
+AA 55 02 15 13 00 0C 00 00 00 00 00 BC 02 96 00 00 00 00 00 BA 2E
+
+# 5. 方向键半速原地右转：SEQ=0x14，buttons=0x08
+AA 55 02 15 14 00 0C 00 00 00 00 00 F4 01 96 00 00 08 00 00 4F 48
+```
+
+对接时特别注意：
+
+- `SEQ` 是整个“上位机 → 下位机命令流”共用的序号，不是每种 TYPE 各自计数；
+- 重复 `SEQ` 只视为重传，不会刷新 TTL；旧序号返回 `BAD_STATE`；
+- 建图遥控节点和 ROS 导航节点必须在上位机侧仲裁，不能各自独立写同一串口；
+- `speed_scale=0` 永远得到零速；超范围轴、保留位、冲突按键均返回 `BAD_RANGE`；
+- 模式错误、STANDBY 中非零控制、运动门禁关闭均返回 `BAD_STATE`；
+- 收到模式 ACK 之前不得发送非零速度，收到 NACK 时保持持续发送零速或停止发送。
+
+#### 2.7 `CMD_ESTOP` `0x1F`
 
 | 偏移 | 字段 | 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -672,8 +788,8 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 1. 帧头必须是 `AA 55`；
 2. `LEN` 必须等于对应 `TYPE` 的固定长度；
 3. `CRC` 错误直接丢弃；
-4. `CMD_CHASSIS_TWIST` 到达后覆盖上一条最新值；
-5. `CMD_MODE`、`CMD_PARAM_SET`、`CMD_ESTOP` 和 `CMD_TIME_SYNC` 可以回 `ACK/NACK`；
+4. `CMD_CHASSIS_TWIST` 或 `CMD_MANUAL_CONTROL` 到达后覆盖上一条最新值；
+5. `CMD_MODE`、`CMD_PARAM_SET`、`CMD_MANUAL_CONTROL`、`CMD_ESTOP` 和 `CMD_TIME_SYNC` 可以回 `ACK/NACK`；
 6. 遥测帧不需要对方确认；
 7. 任何超过 `LEN_MAX` 的帧直接丢弃并重同步。
 
@@ -684,6 +800,7 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 | 帧 | 总长 | 建议频率 | 约占带宽 |
 | --- | --- | --- | --- |
 | `CMD_CHASSIS_TWIST` | 22 B | 20~50 Hz | 3.5~8.8 kbps |
+| `CMD_MANUAL_CONTROL` | 22 B | 20~50 Hz | 3.5~8.8 kbps |
 | `TELEM_WHEEL_ODOM` | 46 B | 20~50 Hz | 7.4~18.4 kbps |
 | `TELEM_IMU` | 56 B | 20~50 Hz | 9.0~22.4 kbps |
 | `TELEM_TOF` | 36 B | 10~20 Hz | 2.9~5.8 kbps |

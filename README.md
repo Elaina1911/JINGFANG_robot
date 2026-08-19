@@ -1175,6 +1175,7 @@ AA 55 VER TYPE SEQ FLAGS LEN_L LEN_H PAYLOAD... CRC_L CRC_H
 | `0x12` | `CMD_PARAM_SET` | 参数设置 |
 | `0x13` | `CMD_PARAM_GET` | 参数读取 |
 | `0x14` | `CMD_TIME_SYNC` | 时间同步 |
+| `0x15` | `CMD_MANUAL_CONTROL` | 遥控摇杆/方向键 |
 | `0x1F` | `CMD_ESTOP` | 急停 |
 
 ### 10.4 STM32 回传
@@ -1202,9 +1203,9 @@ AA 55 VER TYPE SEQ FLAGS LEN_L LEN_H PAYLOAD... CRC_L CRC_H
 
 1. USART3 建立连接；
 2. 上位机开始解析基础遥测；
-3. 发送一条低速 `CMD_CHASSIS_TWIST`；
-4. 再发送 `CMD_MODE = ACTIVE` 或 `MANUAL`；
-5. 持续发送新的 `CMD_CHASSIS_TWIST`；
+3. 遥控建图先发送零轴、零按钮的 `CMD_MANUAL_CONTROL`；
+4. 再发送 `CMD_MODE = MANUAL`（正式运动门禁打开后才会使能）；
+5. 持续发送新的手动控制帧，松杆发送零轴/零按钮帧；
 6. 正常停车时发送零速或切回 `STANDBY`；
 7. 紧急情况使用 `CMD_ESTOP`。
 
@@ -1286,6 +1287,36 @@ bit2 RESET_INTEGRATOR
 
 客户如果暂时不用特殊功能，flags 全部写 0。
 
+### 12.1 CMD_MANUAL_CONTROL 遥控建图
+
+`TYPE=0x15`，payload 固定 12 字节；MANUAL 接受正常输入，STANDBY 仅接受用于
+切换前预装的新鲜零速中立帧：
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `linear_axis` | int16 | -1000..1000，正值前进 |
+| 2 | `angular_axis` | int16 | -1000..1000，正值左转 |
+| 4 | `speed_scale` | uint16 | 0..1000，1000 为满速 |
+| 6 | `ttl_ms` | uint16 | 0 使用默认 250 ms 超时 |
+| 8 | `flags` | uint8 | 与 `CMD_CHASSIS_TWIST` 相同 |
+| 9 | `buttons` | uint8 | bit0 前进、bit1 后退、bit2 左转、bit3 右转 |
+| 10 | `reserved` | uint16 | 必须为 0 |
+
+摇杆模式令 `buttons=0`；方向键模式令两个轴均为 0。纯摇杆轴的 ±50 范围会
+按中位死区归零。方向键允许前进/后退与
+左转/右转组合，但不能同时按下同一轴的相反方向。速度换算为：
+
+```text
+vx = linear_axis  × APP_MAX_LINEAR_MM_PER_S  × speed_scale / 1,000,000
+wz = angular_axis × APP_MAX_ANGULAR_MRAD_PER_S × speed_scale / 1,000,000
+```
+
+例如 `linear_axis=1000, angular_axis=0, speed_scale=700` 为 70% 前进；右转
+按钮为 `buttons=0x08`。遥控端应以 20~50 Hz 周期发送，松杆发送全零帧；不要
+等待 TTL 自然超时才停车。STANDBY 只接受零速中立帧，收到中立帧后再发送
+`CMD_MODE=MANUAL`；非零控制只能在 MANUAL 接受。该命令不会绕过 ToF、急停、
+故障和运动输出门禁。
+
 ---
 
 ## 13. 状态、故障、急停
@@ -1352,7 +1383,7 @@ Firmware/App/Inc/app_config.h
 这是正式产品唯一的编译期配置入口。当前配置身份为：
 
 ```c
-#define APP_CONFIG_VERSION       2U
+#define APP_CONFIG_VERSION       3U
 #define APP_HARDWARE_REVISION    20260801U
 ```
 

@@ -232,6 +232,151 @@ static bool Communication_HandleTwist(const ChassisProtocolEvent *event,
 }
 
 /**
+ * @brief 将归一化摇杆轴或方向键转换成统一的底盘速度命令。
+ *
+ * CMD_MANUAL_CONTROL 的轴值范围为 -1000..1000，线轴正值表示前进，角轴正值
+ * 表示左转；speed_scale 再按产品硬上限缩放。方向键和轴值不能同时使用，避免
+ * 上位机状态不同步时产生“看似松杆但仍有按钮速度”的歧义。转换结果不直接
+ * 解锁电机。STANDBY 只允许预装零速帧，以满足“先有新鲜命令再使能”的安全
+ * 时序；非零输入只能在 MANUAL 模式覆盖 latest-value 速度邮箱。
+ */
+static bool Communication_HandleManualControl(
+    const ChassisProtocolEvent *event,
+    uint32_t now_ms,
+    uint8_t *response_status)
+{
+  int16_t linear_axis = 0;
+  int16_t angular_axis = 0;
+  uint16_t speed_scale = 0U;
+  uint16_t ttl_ms = 0U;
+  uint8_t manual_flags = 0U;
+  uint8_t buttons = 0U;
+  uint16_t reserved = 0U;
+  int32_t linear_mm_per_s;
+  int32_t angular_mrad_per_s;
+
+  if ((event == NULL) || (response_status == NULL))
+  {
+    return false;
+  }
+
+  if (!Communication_ReadI16(&event->frame, 0U, &linear_axis) ||
+      !Communication_ReadI16(&event->frame, 2U, &angular_axis) ||
+      !Communication_ReadU16(&event->frame, 4U, &speed_scale) ||
+      !Communication_ReadU16(&event->frame, 6U, &ttl_ms) ||
+      !Communication_ReadU8(&event->frame, 8U, &manual_flags) ||
+      !Communication_ReadU8(&event->frame, 9U, &buttons) ||
+      !Communication_ReadU16(&event->frame, 10U, &reserved) ||
+      (reserved != 0U))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_LENGTH;
+    return false;
+  }
+
+  if ((communication_context.current_mode != COMMUNICATION_MODE_MANUAL) &&
+      (communication_context.current_mode != COMMUNICATION_MODE_STANDBY))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_STATE;
+    return false;
+  }
+
+  if ((linear_axis < -CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT) ||
+      (linear_axis > CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT) ||
+      (angular_axis < -CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT) ||
+      (angular_axis > CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT) ||
+      (speed_scale > UINT16_C(1000)) ||
+      ((manual_flags & UINT8_C(0xF8)) != 0U) ||
+      ((buttons & (uint8_t)~CHASSIS_PROTOCOL_MANUAL_BUTTON_MASK) != 0U))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
+    return false;
+  }
+
+  if (buttons != 0U)
+  {
+    /* 方向键允许前进/后退与左转/右转组合，但同一轴不能相互冲突。 */
+    if (((buttons & CHASSIS_PROTOCOL_MANUAL_BUTTON_FORWARD) != 0U) &&
+        ((buttons & CHASSIS_PROTOCOL_MANUAL_BUTTON_REVERSE) != 0U))
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
+      return false;
+    }
+    if (((buttons & CHASSIS_PROTOCOL_MANUAL_BUTTON_LEFT) != 0U) &&
+        ((buttons & CHASSIS_PROTOCOL_MANUAL_BUTTON_RIGHT) != 0U))
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
+      return false;
+    }
+    if ((linear_axis != 0) || (angular_axis != 0))
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
+      return false;
+    }
+    linear_axis = ((buttons & CHASSIS_PROTOCOL_MANUAL_BUTTON_FORWARD) != 0U) ?
+        CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT :
+        (((buttons & CHASSIS_PROTOCOL_MANUAL_BUTTON_REVERSE) != 0U) ?
+             -CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT : 0);
+    angular_axis = ((buttons & CHASSIS_PROTOCOL_MANUAL_BUTTON_LEFT) != 0U) ?
+        CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT :
+        (((buttons & CHASSIS_PROTOCOL_MANUAL_BUTTON_RIGHT) != 0U) ?
+             -CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT : 0);
+  }
+  else
+  {
+    /* 中位小抖动必须归零，避免手柄回中后持续产生低速爬行。 */
+    if ((linear_axis >= -APP_MANUAL_AXIS_DEADZONE) &&
+        (linear_axis <= APP_MANUAL_AXIS_DEADZONE))
+    {
+      linear_axis = 0;
+    }
+    if ((angular_axis >= -APP_MANUAL_AXIS_DEADZONE) &&
+        (angular_axis <= APP_MANUAL_AXIS_DEADZONE))
+    {
+      angular_axis = 0;
+    }
+  }
+
+  linear_mm_per_s = (int32_t)(((int64_t)linear_axis *
+                               (int64_t)APP_MAX_LINEAR_MM_PER_S *
+                               (int64_t)speed_scale) / 1000000LL);
+  angular_mrad_per_s = (int32_t)(((int64_t)angular_axis *
+                                  (int64_t)APP_MAX_ANGULAR_MRAD_PER_S *
+                                  (int64_t)speed_scale) / 1000000LL);
+
+  if ((communication_context.current_mode == COMMUNICATION_MODE_STANDBY) &&
+      ((linear_mm_per_s != 0) || (angular_mrad_per_s != 0)))
+  {
+    /* 预使能阶段只接受中立帧，禁止切 MANUAL 时立即恢复预装的非零速度。 */
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_STATE;
+    return false;
+  }
+
+  communication_context.command.sample_time_ms = now_ms;
+  communication_context.command.twist.linear_mm_per_s = linear_mm_per_s;
+  communication_context.command.twist.angular_mrad_per_s = angular_mrad_per_s;
+  communication_context.command.twist.linear_accel_mm_per_s2 = 0;
+  communication_context.command.twist.angular_accel_mrad_per_s2 = 0;
+  communication_context.command.twist.ttl_ms = ttl_ms;
+  communication_context.command.twist.flags = manual_flags;
+  RobotState_NotifyCommand(now_ms);
+  Communication_PublishCommand();
+  Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
+
+  if (Communication_FrameHasAckRequest(&event->frame))
+  {
+    if (!Communication_SendAck(event->frame.type, event->frame.sequence,
+                              CHASSIS_PROTOCOL_STATUS_OK, 0U))
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_INTERNAL;
+      return false;
+    }
+  }
+
+  *response_status = CHASSIS_PROTOCOL_STATUS_OK;
+  return true;
+}
+
+/**
  * @brief 执行底盘运行模式切换和使能申请。
  *
  * ACTIVE/MANUAL/DOCK_ASSIST 必须已有新鲜速度命令，避免一条孤立使能命令恢复
@@ -544,6 +689,18 @@ bool Communication_HandleCommandFrame(const ChassisProtocolEvent *event,
   {
     case CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST:
       if (!Communication_HandleTwist(event, now_ms, &status))
+      {
+        if (Communication_FrameHasAckRequest(&event->frame))
+        {
+          (void)Communication_SendNack(event->frame.type, event->frame.sequence,
+                                       status, 0U);
+        }
+        return false;
+      }
+      return true;
+
+    case CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL:
+      if (!Communication_HandleManualControl(event, now_ms, &status))
       {
         if (Communication_FrameHasAckRequest(&event->frame))
         {

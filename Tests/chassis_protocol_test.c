@@ -266,7 +266,7 @@ static void CaptureEvent(const ChassisProtocolEvent *event, void *context)
   }
 }
 
-/** @brief 验证协议描述表只把六类上位机请求标记为命令。 */
+/** @brief 验证协议描述表只把七类上位机请求标记为命令。 */
 static void TestTypeDirections(void)
 {
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST));
@@ -274,6 +274,7 @@ static void TestTypeDirections(void)
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_PARAM_SET));
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_PARAM_GET));
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_TIME_SYNC));
+  assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL));
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_ESTOP));
   assert(!ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_TELEM_IMU));
   assert(!ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_ACK));
@@ -313,6 +314,16 @@ static void TestEncodeKnownFrames(void)
   assert(frame_length == 18U);
   assert(frame[6] == 8U);
   assert(frame[7] == 0U);
+
+  assert(ChassisProtocol_EncodeFrame(CHASSIS_PROTOCOL_VERSION,
+                                     CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL,
+                                     0x23U,
+                                     CHASSIS_PROTOCOL_FLAG_ACK_REQ,
+                                     payload,
+                                     CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH,
+                                     frame, sizeof(frame), &frame_length));
+  assert(frame_length == 22U);
+  assert(frame[6] == CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH);
 
   assert(ChassisProtocol_EncodeFrame(CHASSIS_PROTOCOL_VERSION,
                                      CHASSIS_PROTOCOL_TELEM_BASE_STATE,

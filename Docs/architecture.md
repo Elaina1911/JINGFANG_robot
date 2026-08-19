@@ -98,13 +98,16 @@ The upper computer is the right place for localization and planning:
   `robot_localization` to produce `odom -> base_link`;
 - `AMCL` corrects `map -> odom`;
 - `Nav2` consumes the fused pose and publishes `cmd_vel`;
-- the STM32 side never runs SLAM, AMCL or Nav2, and it should not treat
-  discrete "forward/left/right" button semantics as its primary control API.
+- the STM32 side never runs SLAM, AMCL or Nav2; navigation continues to use
+  continuous twist, while the optional manual-control adapter converts normalized
+  joystick axes or UI direction bits into the same `ChassisTwist` path.
 
-The UART link therefore carries continuous twist commands and raw telemetry
-snapshots, not UI button events. `ToF` can feed both the MCU hard-stop path and
-an upper-level obstacle topic, but the emergency-stop and motion-inhibit logic
-must remain valid even if ROS is disconnected.
+The UART link therefore has one motion data path: ROS can send `CMD_CHASSIS_TWIST`,
+and mapping teleoperation can send `CMD_MANUAL_CONTROL`; both overwrite the same
+latest-value mailbox and share sequence/TTL/safety semantics. The upper computer
+must arbitrate navigation and teleoperation before writing the serial port. `ToF`
+can feed both the MCU hard-stop path and an upper-level obstacle topic, but the
+emergency-stop and motion-inhibit logic must remain valid even if ROS is disconnected.
 
 ## State model
 
