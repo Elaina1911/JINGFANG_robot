@@ -67,7 +67,7 @@ static const ChassisControllerConfig app_chassis_controller_config = {
 /** @brief 读取当前二选一轮速服务的统一快照。 */
 static bool App_GetWheelFeedback(WheelSpeedFeedbackSnapshot *feedback)
 {
-#if APP_USE_MAGNETIC_ENCODER
+#if (APP_WHEEL_FEEDBACK_SOURCE == APP_WHEEL_FEEDBACK_MT6701)
   return MagneticEncoder_GetWheelSpeedFeedback(feedback);
 #else
   return Encoder_GetWheelSpeedFeedback(feedback);
@@ -147,7 +147,7 @@ static void App_RunControlCycle(ChassisController *controller,
 /**
  * @brief 初始化平台、状态机、两路电机反馈、通信、IMU、ToF 并运行安全维护循环。
  *
- * 编码器选择由 APP_USE_MAGNETIC_ENCODER 二选一；无论使用 AB 霍尔还是 MT6701，
+ * 编码器选择由 APP_WHEEL_FEEDBACK_SOURCE 二选一；无论使用 AB 霍尔还是 MT6701，
  * 上层都得到统一轮速反馈。每个 APP_SYSTEM_PERIOD_MS 周期执行一次命令邮箱、
  * 轮速/IMU 快照、底盘控制器和 MotorOutput 的唯一主链，任何失败都输出 coast。
  * 初始化失败进入 Platform_Panic，不带故障继续运行。
@@ -174,7 +174,7 @@ void App_Run(void *argument)
       [TOF_BOARD_SENSOR_RIGHT_SIDE] = APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM
     }
   };
-#if APP_USE_MAGNETIC_ENCODER
+#if (APP_WHEEL_FEEDBACK_SOURCE == APP_WHEEL_FEEDBACK_MT6701)
   static const MagneticEncoderConfig wheel_feedback_config = {
     .left_direction_inverted = APP_ENCODER_LEFT_DIRECTION_INVERTED,
     .right_direction_inverted = APP_ENCODER_RIGHT_DIRECTION_INVERTED
@@ -225,7 +225,7 @@ void App_Run(void *argument)
     RobotState_RaiseFault(ROBOT_FAULT_CONTROL_OVERRUN);
     Platform_Panic();
   }
-#if APP_USE_MAGNETIC_ENCODER
+#if (APP_WHEEL_FEEDBACK_SOURCE == APP_WHEEL_FEEDBACK_MT6701)
   if (!MagneticEncoder_Start(&wheel_feedback_config))
   {
     RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);
@@ -262,7 +262,7 @@ void App_Run(void *argument)
     now_ms = Platform_TimeMilliseconds();
     /* 先推进故障状态，再采样反馈，执行唯一控制主链，最后复核安全闸门。 */
     RobotState_Update(now_ms);
-#if APP_USE_MAGNETIC_ENCODER
+#if (APP_WHEEL_FEEDBACK_SOURCE == APP_WHEEL_FEEDBACK_MT6701)
     MagneticEncoder_Update(now_ms);
 #else
     Encoder_Update(now_ms);

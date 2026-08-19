@@ -2,7 +2,8 @@
  * @file magnetic_encoder.c
  * @brief 双 MT6701 磁编码器服务：SPI 采样、解圈和统一轮反馈发布。
  *
- * 该服务只在 APP_USE_MAGNETIC_ENCODER=1 时参与底盘反馈，与 AB 霍尔服务二选一；
+ * 该服务只在 APP_WHEEL_FEEDBACK_SOURCE=APP_WHEEL_FEEDBACK_MT6701 时参与底盘反馈，
+ * 与 AB 霍尔服务二选一；
  * 两个 MT6701 的 SPI/片选绑定位于 Mt6701Board，服务层只处理快照生命周期。
  */
 #include "magnetic_encoder.h"

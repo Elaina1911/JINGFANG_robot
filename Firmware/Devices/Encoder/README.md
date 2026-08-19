@@ -1,7 +1,7 @@
 # Wheel AB Hall encoder driver
 
-The 2026-08-01 production board uses MT6701 feedback. These GPIOs are retained
-only as a non-conflicting old-board/bench-test mapping:
+The 2026-08-01 production board supports AB Hall feedback on these GPIOs. The
+formal App selects this source by default; MT6701 remains an alternative:
 
 | Wheel/driver | Phase A | Phase B |
 | --- | --- | --- |
@@ -14,8 +14,8 @@ and records the latest edge timing; it does not call RTOS APIs.
 
 `quadrature_decoder` is HAL-independent and only owns the four-state AB decode,
 signed count, direction inversion and invalid-transition counter. `encoder_board`
-is the only place that binds the legacy test pins and TIM7. To move the
-signals later, change CubeMX and the bindings in `encoder_board.c`.
+is the only place that binds the board pins and TIM7. To move the signals later,
+change CubeMX and the bindings in `encoder_board.c`.
 
 The service layer converts raw counts to wheel speed through
 `WheelSpeedEstimator`. The Hall signals are assumed to be on the motor shaft;

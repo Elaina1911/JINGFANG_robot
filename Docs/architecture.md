@@ -128,11 +128,10 @@ fault/inhibit bits and clears them only after all sensors publish valid data.
 Fault ownership must still be formalized for the remaining fault bits. The
 current motor-output path gates every non-zero PWM update with
 `RobotState_IsMotionAllowed()`. In addition, the formal application has the
-compile-time `APP_MOTION_OUTPUT_ENABLED` gate, default `0`: before bench motor
-validation, communication rejects ACTIVE/MANUAL/DOCK_ASSIST at the mode command
-layer and remains in STANDBY. This is intentionally separate from the final
-PWM gate, so a future caller cannot silently request an active state during
-bring-up.
+compile-time `APP_MOTION_OUTPUT_ENABLED` gate, currently `1`: the formal App can
+accept ACTIVE/MANUAL/DOCK_ASSIST after the normal fresh-command and health checks.
+The final PWM gate remains independent, so faults, ToF inhibits, ESTOP and command
+timeouts still stop output even when the compile-time product gate is enabled.
 
 ## Motor output path
 
@@ -184,9 +183,9 @@ lifted off the ground and both MT6701 sensors connected before downloading it.
 
 FI=BI=0 (bridge outputs open) is the boot, standby, fault and inhibit default.
 FI=BI=1 braking is available explicitly but is not used automatically until
-mechanical stopping distance, current and drivetrain shock are measured. No
-valid formal ACTIVE path is available while `APP_MOTION_OUTPUT_ENABLED=0`, so
-timer startup alone or a serial mode command cannot move the robot. The 10 ms
+mechanical stopping distance, current and drivetrain shock are measured. The
+formal ACTIVE path is now enabled, but timer startup alone or a serial mode command
+still cannot bypass RobotState, sensor and command freshness gates. The 10 ms
 system-task enforcement is an interim safety backstop; a later 500-1000 Hz
 control task and an MCU-independent emergency-stop path are still required.
 
@@ -255,8 +254,10 @@ strong/weak and overspeed samples from feedback, unwraps the absolute angle
 across zero and reports position count plus milli-rpm. `mt6701_board.c` owns
 the two concrete SPI/CS bindings. `MagneticEncoder` publishes the same
 `WheelSpeedFeedbackSnapshot` used by the wheel-speed controller and is the
-production App feedback selected by `APP_USE_MAGNETIC_ENCODER=1`. Direction
-signs still require wheel-off-ground calibration before motion output is enabled.
+production App feedback selected by `APP_WHEEL_FEEDBACK_SOURCE`; the current
+default is `APP_WHEEL_FEEDBACK_AB_HALL`, while `APP_WHEEL_FEEDBACK_MT6701` selects
+the two SPI magnetic encoders. Direction signs still require wheel-off-ground
+calibration before motion output is enabled.
 
 ## IMU receive path
 

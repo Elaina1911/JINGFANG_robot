@@ -28,10 +28,11 @@
 - 底盘几何：两动力轮差速转向，轮径 130 mm，轮距 300 mm，控制和里程计按该基线换算。
 - 两轮电机：RZ7889，DRV1 左轮 PA7/PA6、DRV2 右轮 PA3/PA2，5 kHz 双输入 PWM；
   DRV3 升降杆使用 PA1/PA0 GPIO，默认双低。
-- 两路 AB 霍尔仅保留旧板测试映射：DRV1 `A=PC5/B=PC4`、DRV2
-  `A=PC7/B=PC6`，不作为新板正式轮反馈。
-- 两路 MT6701 为新板正式反馈：左轮 SPI1 `SCK=PA5/DO=PB4/CSN=PA4`，
-  右轮 SPI2 `SCK=PA12/DO=PB14/CSN=PA11`；应用默认启用磁编码服务。
+- 两路 AB 霍尔为当前正式默认反馈：DRV1 `A=PC5/B=PC4`、DRV2
+  `A=PC7/B=PC6`，由 `APP_WHEEL_FEEDBACK_SOURCE` 选择。
+- 新板保留两路 MT6701：左轮 SPI1 `SCK=PA5/DO=PB4/CSN=PA4`，右轮 SPI2
+  `SCK=PA12/DO=PB14/CSN=PA11`；正式 App 默认使用两路 AB 霍尔，磁编码器通过
+  `APP_WHEEL_FEEDBACK_SOURCE` 显式切换。
 
 ## 已完成
 
@@ -76,6 +77,7 @@
 | 2026-08-02 | 串行化 RobotState 故障位图与状态转换，补齐双 span 数量上限、通信读取空指针防护；Platform_Panic 增加板级 PWM 停机钩子，并将 Flash 初始化数组标记为只读以消除 RWE LOAD 告警 | 25/25 主机测试、正式固件和全部硬件测试固件编译通过；正式 ELF LOAD 段为 `RE/ RW`，无 `RWE` |
 | 2026-08-17 | 按新板原理图将避障扩为五路：中前 L1X、左右前和左右侧共四路 L0X；启用 I2C3/I2C5 与 TOF4/5，前方三路统一进入硬停车扇区；`TELEM_TOF` 从三路 20 B 草案更新为五路 26 B payload | 25/25 主机测试通过，正式固件与 `JINGFANG_tof_hw_test.elf/.hex` 编译通过；Flash 149,668 B，DTCM 43,576 B，RAM_D2 2,144 B |
 | 2026-08-19 | 新增 `CMD_MANUAL_CONTROL(0x15)`：支持归一化摇杆或前后左右方向键，统一转换到既有 Twist/latest-value 控制链；增加中位死区、MANUAL 模式约束、STANDBY 零速预装、序号/TTL/冲突按键校验和上位机完整帧示例 | 25/25 主机测试通过，正式固件编译通过；Flash 150,692 B，DTCM 43,576 B，RAM_D2 2,144 B |
+| 2026-08-19 | 正式 App 开启 `APP_MOTION_OUTPUT_ENABLED=1`；新增 `APP_WHEEL_FEEDBACK_SOURCE` 宏，在 `APP_WHEEL_FEEDBACK_MT6701` 与 `APP_WHEEL_FEEDBACK_AB_HALL` 间切换，控制、里程计和遥测统一跟随 | 主机测试、正式固件编译通过；运动仍受 RobotState、ToF、急停、命令超时和最终 PWM 安全闸门约束 |
 
 ## 已废弃：串口图片协议
 
@@ -101,9 +103,9 @@
 - 上电、STANDBY、故障、命令超时和避障 inhibit 均使用 `FI=BI=0` 滑行，
   这是失电一致的安全默认。刹车接口已保留，但不会被故障路径自动使用。
 - 正式 App 当前已有 10 ms `systemTask` 验证闭环：命令邮箱 → 二选一轮速/IMU
-  反馈 → `ChassisController` → `MotorOutput`。但 `APP_MOTION_OUTPUT_ENABLED=0`
-  默认关闭，通信层拒绝 ACTIVE/MANUAL/DOCK_ASSIST，因此实板验收前不会自动输出
-  非零 PWM。左右方向反转配置暂为 false，必须悬空车轮实测后再定。
+  反馈 → `ChassisController` → `MotorOutput`。当前 `APP_MOTION_OUTPUT_ENABLED=1`，
+  但仍需满足新鲜命令、无故障、无 ToF/急停 inhibit 和反馈有效等最终安全条件。
+  左右方向反转配置暂为 false，必须悬空车轮实测后再定。
 - 后续 500-1000 Hz 独立控制任务必须整体迁移这条现有主链；不得新增第二个任务
   并行调用控制器或写 `MotorOutput`。迁移完成前，10 ms 循环是唯一控制执行者。
 
@@ -259,7 +261,8 @@
 ### 正式主线无外设启动检查
 
 - 正式 `JINGFANG_robot` 已通过 J-Link 烧录并运行约 2.5 s；系统任务、通信任务、IMU 任务和避障任务均创建，调度器运行，任务数为 6（含 Idle/Timer）。
-- TIM2/TIM3 已启动但全部 CCR 为 0；`APP_MOTION_OUTPUT_ENABLED=0` 的通信命令门禁仍有效，未发送运动命令，未产生有效 PWM 占空比。
+- 历史无运动命令检查时 TIM2/TIM3 全部 CCR 为 0；当前完整版已将
+  `APP_MOTION_OUTPUT_ENABLED=1`，实际输出仍需满足命令、反馈和安全闸门。
 - USART1/USART2 均为 921600，USART1 RX/USART2 RX circular DMA 的 NDTR 均为 1024，ring 分别位于 `0x30000000/0x30000400`；USART1 TX 缓冲位于 `0x30000800`。
 - 无外设时主线状态为 `FAULT`，当前故障位包含通信/ToF/IMU；ToF 运动禁止位有效，IMU 固定波特率配置保持故障可诊断；无 HardFault/BusFault。
 - 主线任务栈最低剩余：system 1204 B、communication 3388 B、imu 1344 B、obstacle 3364 B，当前没有栈水位风险。
@@ -329,7 +332,8 @@
   TX DMA1_Stream4 normal；USART2 PD5/PD6 继续服务固定 921600 IMU。USART1
   PA9/PA10 与 UART8 PE1/PE0 仅保留扩展初始化，不占 DMA/IRQ。
 - 两路 MT6701 按新图恢复为左轮 SPI1（PA5/PB4/PA4）和右轮 SPI2
-  （PA12/PB14/PA11），正式 App 选择 `APP_USE_MAGNETIC_ENCODER=1`。
+  （PA12/PB14/PA11）；正式 App 默认选择
+  `APP_WHEEL_FEEDBACK_SOURCE=APP_WHEEL_FEEDBACK_AB_HALL`，需要磁编码时再切换宏。
 - 轮驱动为 DRV1 PA7/PA6、DRV2 PA3/PA2，TIM3/TIM2 均为 5 kHz；实测左轮
   安装方向反相继续保留。DRV3 PA1/PA0 为 GPIO，默认双低；FI 高/BI 低上升。
 - 五路 ToF 固定为 TOF1/I2C4 中前 L1X、TOF2/I2C2 左前 L0X、TOF3/I2C1
@@ -349,7 +353,7 @@
    限流供电运行 `JINGFANG_motor_test` 组合序列；确认四路轮 PWM 为 5 kHz、PID
    反馈有效且任一错误会立即停止。
 3. 测量起转死区、空载电流、堵转趋势和刹车冲击，再决定零速使用滑行还是刹车；
-   未完成这些测试前保持 `APP_MOTION_OUTPUT_ENABLED=0`，不得打开正式固件 ACTIVE。
+   正式固件已允许 ACTIVE/MANUAL，首次整车验证必须架空车轮、限流供电并保持急停可用。
 4. 实板确认 TOF1-TOF5 XSHUT 外部上拉、电压兼容和 I2C1-I2C5 Fast-mode 波形。
 5. 依次验证五条总线上设备的默认地址 `0x29`、型号 ID、初始化时间、连续测距
    频率和 range status，并确认 TOF2/3/4/5 的机械方位与板级绑定表一致。
@@ -359,8 +363,8 @@
    不会自动恢复 ACTIVE。
 8. MT6701 主反馈实板通过后，用已知距离推动底盘校验 `position_count` 到 130 mm
    轮径里程的换算误差，并记录左右轮有效滚动半径。
-9. 旧板若继续维护 AB 霍尔，再单独核对 1440 wheel count/rev；该结果不改变新板
-   `APP_USE_MAGNETIC_ENCODER=1` 的正式选择。
+9. AB 霍尔正式反馈需核对 1440 wheel count/rev、方向和 A/B 相；切换磁编码反馈时
+   修改 `APP_WHEEL_FEEDBACK_SOURCE` 为 `APP_WHEEL_FEEDBACK_MT6701`，并完成 SPI/方向实测。
 10. 编码器实板验证通过后，将现有 10 ms `App_RunControlCycle()` 整体迁移到
     500-1000 Hz 定时器通知控制任务，再将 systemTask 收敛为状态、安全和看门狗；
     迁移期间不得保留两条控制主链。确认电机、急停和闭环测试通过后，才显式打开

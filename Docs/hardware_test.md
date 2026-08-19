@@ -59,7 +59,7 @@ USART3 压力测试是独立例外：它以 512 字节二进制 DMA 帧持续发
 
 目标：`JINGFANG_encoder_hw_test.elf`。
 
-旧板兼容测试绑定为（新板正式反馈使用 MT6701）：
+AB 霍尔测试使用与正式 App 默认配置相同的板级绑定：
 
 - 左轮：`DRV1_A = PC5`、`DRV1_B = PC4`。
 - 右轮：`DRV2_A = PC7`、`DRV2_B = PC6`。

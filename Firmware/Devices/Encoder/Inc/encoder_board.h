@@ -59,7 +59,7 @@ typedef struct
 } EncoderBoardSnapshot;
 
 /*
- * Legacy old-board/test mapping; the production board uses MT6701:
+ * 当前板级 AB 霍尔映射；正式 App 默认使用该反馈源，MT6701 作为可选反馈：
  *   left / DRV1:  A=PC5, B=PC4
  *   right/ DRV2:  A=PC7, B=PC6
  * The pins stay concentrated in encoder_board.c and CubeMX. The quadrature

@@ -14,7 +14,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                       3U /**< v3：五路 ToF 与手动摇杆死区/缩放语义。 */
+#define APP_CONFIG_VERSION                       4U /**< v4：正式运动输出开启并统一反馈源选择宏。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -58,16 +58,21 @@
 /**
  * @brief 正式应用自动运动输出门禁。
  *
- * 0 表示仅允许接收/解析速度命令和运行遥测，不接受 ACTIVE、MANUAL 或
- * DOCK_ASSIST 使能请求；完成悬空轮、方向、起转死区、急停和限流测试后，
- * 才能在产品配置中显式改为 1。独立 Tests/MotorTest 不使用此门禁。
+ * 1 表示正式 App 接受 ACTIVE、MANUAL 和 DOCK_ASSIST 使能请求；运动仍受
+ * RobotState、ToF、急停、命令超时和最终 PWM 安全闸门约束。独立 Tests/MotorTest
+ * 不使用此门禁。
  */
-#define APP_MOTION_OUTPUT_ENABLED             0U
+#define APP_MOTION_OUTPUT_ENABLED             1U
 
 /** @name 反馈源与方向
  * @{ */
-/* 霍尔和磁编码器二选一。0 = AB 霍尔，1 = MT6701 磁编码。 */
-#define APP_USE_MAGNETIC_ENCODER                1U /**< 新板正式轮速反馈：两路 MT6701。 */
+/** @brief 轮速反馈源选择值；产品只在此处切换 AB 霍尔或 MT6701。 */
+#define APP_WHEEL_FEEDBACK_AB_HALL              0U
+#define APP_WHEEL_FEEDBACK_MT6701               1U
+#define APP_WHEEL_FEEDBACK_SOURCE               APP_WHEEL_FEEDBACK_AB_HALL /**< 当前正式反馈：两路 AB 霍尔。 */
+/* 兼容旧代码/外部脚本的派生别名，业务代码统一使用 APP_WHEEL_FEEDBACK_SOURCE。 */
+#define APP_USE_MAGNETIC_ENCODER \
+  (APP_WHEEL_FEEDBACK_SOURCE == APP_WHEEL_FEEDBACK_MT6701)
 
 /* 首轮离地实测确认 DRV1 安装方向与逻辑正方向相反，DRV2 保持默认方向。 */
 #define APP_MOTOR_LEFT_DIRECTION_INVERTED true /**< 左电机逻辑正方向反相。 */
@@ -109,7 +114,7 @@
 /** @} */
 
 /** @name AB 霍尔备用反馈标定
- * @brief 仅在 APP_USE_MAGNETIC_ENCODER 为 0 时参与正式反馈。
+ * @brief 仅在 APP_WHEEL_FEEDBACK_SOURCE 为 AB_HALL 时参与正式反馈。
  * @{ */
 #define APP_ENCODER_POLE_PAIRS                12U /**< AB 霍尔电机极对数。 */
 #define APP_ENCODER_GEAR_RATIO                30U /**< 电机轴到车轮轴的减速比，按 30:1 计算。 */
@@ -151,7 +156,9 @@
 #error "APP speed and acceleration limits must be positive"
 #endif
 
-#if (APP_MOTION_OUTPUT_ENABLED > 1U) || (APP_USE_MAGNETIC_ENCODER > 1U)
+#if (APP_MOTION_OUTPUT_ENABLED > 1U) || \
+    ((APP_WHEEL_FEEDBACK_SOURCE != APP_WHEEL_FEEDBACK_AB_HALL) && \
+     (APP_WHEEL_FEEDBACK_SOURCE != APP_WHEEL_FEEDBACK_MT6701))
 #error "APP feature selections must be 0 or 1"
 #endif
 

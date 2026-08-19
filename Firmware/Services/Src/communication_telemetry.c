@@ -21,7 +21,7 @@
  * @brief 编码左右轮反馈来源和方向反相状态。
  *
  * bit0/1 表示左右轮使用 AB 霍尔，bit2/3 表示左右轮使用 MT6701，bit4/5
- * 表示编译期方向反相。霍尔与磁编码器由 APP_USE_MAGNETIC_ENCODER 二选一。
+ * 表示编译期方向反相。霍尔与磁编码器由 APP_WHEEL_FEEDBACK_SOURCE 二选一。
  */
 static uint8_t Communication_BuildWheelSourceFlags(const WheelSpeedFeedbackSnapshot *feedback)
 {
@@ -73,7 +73,7 @@ static uint8_t Communication_BuildWheelSourceFlags(const WheelSpeedFeedbackSnaps
 /** @brief 按编译期编码器选择读取统一的左右轮速度/位置快照。 */
 static bool Communication_GetWheelFeedback(WheelSpeedFeedbackSnapshot *feedback)
 {
-#if APP_USE_MAGNETIC_ENCODER
+#if (APP_WHEEL_FEEDBACK_SOURCE == APP_WHEEL_FEEDBACK_MT6701)
   return MagneticEncoder_GetWheelSpeedFeedback(feedback);
 #else
   return Encoder_GetWheelSpeedFeedback(feedback);

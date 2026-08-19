@@ -2,7 +2,8 @@
  * @file encoder.c
  * @brief AB 相霍尔编码器服务：板级采样、12 极对计数测速和快照发布。
  *
- * 该服务只在 APP_USE_MAGNETIC_ENCODER=0 时参与底盘反馈；与 MT6701 服务共享
+ * 该服务只在 APP_WHEEL_FEEDBACK_SOURCE=APP_WHEEL_FEEDBACK_AB_HALL 时参与底盘反馈；
+ * 与 MT6701 服务共享
  * WheelSpeedFeedbackSnapshot 接口，但不同时驱动两种编码器。每圈计数、方向反相
  * 和低速测速窗口由配置注入；电机轴霍尔的每车轮计数需包含减速比，AB
  * 引脚绑定留在 EncoderBoard。

@@ -60,12 +60,12 @@ Core / Drivers / Middlewares
 
 ## 2. 第一次使用前必须知道的安全限制
 
-### 2.1 正式固件默认禁止真实运动输出
+### 2.1 正式固件运动输出
 
 当前：
 
 ```c
-#define APP_MOTION_OUTPUT_ENABLED 0U
+#define APP_MOTION_OUTPUT_ENABLED 1U
 ```
 
 文件：
@@ -74,21 +74,15 @@ Core / Drivers / Middlewares
 Firmware/App/Inc/app_config.h
 ```
 
-`0U` 表示：
+`1U` 表示正式 App 允许在完成新鲜命令、模式、传感器健康和安全闸门检查后进入运动：
 
 - 可以启动系统；
 - 可以收发 UART；
 - 可以读取编码器、IMU、ToF；
 - 可以发送遥测；
-- **正式通信链不会允许电机真正进入运动状态。**
+- **电机仍受 RobotState、ToF、急停、命令超时和最终 PWM 安全闸门约束。**
 
-这是安全门禁，不是程序错误。
-
-只有完成以下验证后，项目负责人才能考虑改为：
-
-```c
-#define APP_MOTION_OUTPUT_ENABLED 1U
-```
+首次实车联调仍应架空车轮、限流供电，并准备好急停和断电手段。
 
 ### 2.2 推荐首次调试顺序
 
@@ -1197,7 +1191,7 @@ AA 55 VER TYPE SEQ FLAGS LEN_L LEN_H PAYLOAD... CRC_L CRC_H
 
 ## 11. 正确让底盘进入运动的流程
 
-> 只有研发已经把 `APP_MOTION_OUTPUT_ENABLED` 改成 `1U` 后，本节才可能真正驱动电机。
+> 当前正式完整版已将 `APP_MOTION_OUTPUT_ENABLED` 设为 `1U`；首次实车仍必须架空轮、限流供电并准备急停。
 
 推荐顺序：
 
@@ -1383,7 +1377,7 @@ Firmware/App/Inc/app_config.h
 这是正式产品唯一的编译期配置入口。当前配置身份为：
 
 ```c
-#define APP_CONFIG_VERSION       3U
+#define APP_CONFIG_VERSION       4U
 #define APP_HARDWARE_REVISION    20260801U
 ```
 
@@ -1398,9 +1392,9 @@ Firmware/App/Inc/app_config.h
 | 上位机协议 | USART3：PB10 TX、PB11 RX | 921600 8N1；RX/TX DMA |
 | IMU | USART2：PD5 TX、PD6 RX | 固定 921600；RX DMA |
 | 扩展串口 | USART1：PA9 TX、PA10 RX | 仅保留初始化，不启用 DMA/IRQ |
-| 左轮 MT6701 | SPI1：PA5 SCK、PB4 MISO、PA4 CS | 正式轮速反馈 |
-| 右轮 MT6701 | SPI2：PA12 SCK、PB14 MISO、PA11 CS | 正式轮速反馈 |
-| 备用 AB 霍尔 | 左轮 PC5 A/PC4 B；右轮 PC7 A/PC6 B | 与 MT6701 二选一 |
+| 左轮 MT6701 | SPI1：PA5 SCK、PB4 MISO、PA4 CS | 可选轮速反馈 |
+| 右轮 MT6701 | SPI2：PA12 SCK、PB14 MISO、PA11 CS | 可选轮速反馈 |
+| 默认 AB 霍尔 | 左轮 PC5 A/PC4 B；右轮 PC7 A/PC6 B | 与 MT6701 二选一 |
 | 左轮 RZ7889 | PA7 DRV1_FI、PA6 DRV1_BI | TIM3，5 kHz |
 | 右轮 RZ7889 | PA3 DRV2_FI、PA2 DRV2_BI | TIM2，5 kHz |
 | 升降杆 DRV3 | PA1 DRV3_FI、PA0 DRV3_BI | GPIO 高低电平，默认双低 |
@@ -1447,15 +1441,16 @@ USART DMA 环形缓冲放在 RAM_D2，不得迁入 DTCM。五颗 ToF 各自独�
 ### 14.5 AB 霍尔 / MT6701 选择
 
 ```c
-#define APP_USE_MAGNETIC_ENCODER 1U
+#define APP_WHEEL_FEEDBACK_SOURCE APP_WHEEL_FEEDBACK_AB_HALL
 ```
 
 ```text
-0 = AB 霍尔
-1 = MT6701
+APP_WHEEL_FEEDBACK_AB_HALL = AB 霍尔
+APP_WHEEL_FEEDBACK_MT6701 = MT6701
 ```
 
-当前新板正式固件选择两路 MT6701。只有明确改为 `0U` 并完成 AB 引脚与方向实测后，才使用 AB 霍尔反馈。
+当前新板正式固件默认选择两路 AB 霍尔。改为 `APP_WHEEL_FEEDBACK_MT6701` 并完成
+SPI、磁编码器方向与轮周长实测后，正式 App 会切换到两路 MT6701 反馈。
 
 ### 14.6 AB 霍尔备用标定
 
@@ -1527,10 +1522,10 @@ ToF             50 ms
 ### 14.10 正式运动门禁
 
 ```c
-#define APP_MOTION_OUTPUT_ENABLED 0U
+#define APP_MOTION_OUTPUT_ENABLED 1U
 ```
 
-这是现场最容易误判的配置，请每次交付前明确记录当前值。
+这是现场必须记录的配置；首次整车联调必须使用架空轮和限流电源。
 
 ---
 
@@ -1558,7 +1553,7 @@ cmake --build --preset Debug --target JINGFANG_motor_test --parallel
 
 构建后会自动生成 `.elf` 和 `.hex`。
 
-当前 `JINGFANG_motor_test` 是新板组合实测流程：先让 DRV3 升降杆上升 32 秒并双低停止，再读取两路 MT6701，以弱参数 PID 驱动底盘直行 7 秒。烧录前必须悬空左右轮、确认升降杆有完整安全行程，并连接电机动力电源。任何反馈方向、超速、反馈超时或堵转检查失败都会停止输出。
+当前 `JINGFANG_motor_test` 是新板组合实测流程：先让 DRV3 升降杆上升 32 秒并双低停止，再读取当前选择的轮速反馈，以弱参数 PID 驱动底盘直行 7 秒。烧录前必须悬空左右轮、确认升降杆有完整安全行程，并连接电机动力电源。任何反馈方向、超速、反馈超时或堵转检查失败都会停止输出。
 
 通常在：
 
@@ -2360,10 +2355,10 @@ cmake --build --preset Debug --parallel
 第一件事检查：
 
 ```c
-#define APP_MOTION_OUTPUT_ENABLED 0U
+#define APP_MOTION_OUTPUT_ENABLED 1U
 ```
 
-如果是 0，正式应用不运动是预期行为。
+如果是 0，正式应用不运动是预期行为；当前完整版正式配置为 1。
 
 如果已经为 1，再检查：
 
@@ -2417,7 +2412,7 @@ APP_ENCODER_RIGHT_DIRECTION_INVERTED = false
 
 ## 21.18 里程计比例明显不对
 
-默认使用 MT6701 时检查左右磁编码器安装、方向和轮周长；如果显式切换为 AB 霍尔，再检查：
+默认使用 AB 霍尔时检查左右 A/B 相接线、方向、计数分辨率和轮周长；如果显式切换为 MT6701，再检查：
 
 ```text
 APP_ENCODER_POLE_PAIRS = 12
