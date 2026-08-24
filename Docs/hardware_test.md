@@ -219,7 +219,7 @@ UART_TEXT_REPORT t=2000 tx=2 fail=0 rx=0 valid=0 invalid=0 bytes=0 drop=0 err=0 
 - 左前 VL53L0X：TOF2/I2C2，SDA `PF0`、SCL `PF1`，XSHUT `PG4`。
 - 右前 VL53L0X：TOF3/I2C1，SDA `PB7`、SCL `PB6`，XSHUT `PG2`。
 - 左侧 VL53L0X：TOF4/I2C5，SDA `PC10`、SCL `PC11`，XSHUT `PD14`。
-- 右侧 VL53L0X：TOF5/I2C3，SDA `PC9`、SCL `PA8`，XSHUT `PD13`。
+- 右侧 VL53L0X：TOF5/I2C3，SDA `PC9`、SCL `PA8`，XSHUT `PD15`。
 - 五路 I2C 均配置为 400 kHz；每颗传感器独占总线并保留默认 7-bit 地址 `0x29`。
 
 启动时驱动先拉低五路 XSHUT，再逐路上电初始化。操作时确认五路 XSHUT 均可控、每条 I2C 有上拉、传感器共地。日志从左到右使用 `LS/LF/FC/RF/RS` 表示左侧、左前、中前、右前、右侧；`init` 为成功初始化位，`valid` 为最近有效测距位，`blocked` 为距离低于停止阈值，`unavailable` 为超时/恢复中的设备。

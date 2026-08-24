@@ -79,7 +79,7 @@ void Error_Handler(void);
 #define DRV1_A_GPIO_Port GPIOC
 #define TOF1_XSHUT_Pin GPIO_PIN_10
 #define TOF1_XSHUT_GPIO_Port GPIOD
-#define TOF5_XSHUT_Pin GPIO_PIN_13
+#define TOF5_XSHUT_Pin GPIO_PIN_15
 #define TOF5_XSHUT_GPIO_Port GPIOD
 #define TOF4_XSHUT_Pin GPIO_PIN_14
 #define TOF4_XSHUT_GPIO_Port GPIOD

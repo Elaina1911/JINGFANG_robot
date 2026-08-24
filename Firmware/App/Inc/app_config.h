@@ -15,7 +15,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                       6U /**< v6：正式接入带 TTL 的升降杆串口控制。 */
+#define APP_CONFIG_VERSION                       7U /**< v7：通信 UART 可选并启用 HSE/RAM_D2 DMA 一致性配置。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -23,6 +23,16 @@
  * @{ */
 #define APP_SYSTEM_PERIOD_MS                    10U /**< 应用安全/控制维护周期，单位 ms。 */
 #define APP_COMMAND_TIMEOUT_MS                 250U /**< 运动命令超过该年龄后失效，单位 ms。 */
+/** @name 上位机通信 UART 选择
+ * @brief 两套 UART 均由 CubeMX 初始化并配置独立 DMA，业务层仅绑定选中的实例。
+ * @{ */
+#define APP_COMMUNICATION_UART_USART3            3U /**< USART3：PB10/TX、PB11/RX。 */
+#define APP_COMMUNICATION_UART_UART8              8U /**< UART8：PE1/TX、PE0/RX。 */
+#ifndef APP_COMMUNICATION_UART
+#define APP_COMMUNICATION_UART APP_COMMUNICATION_UART_UART8 /**< 默认使用实测通过的 UART8。 */
+#endif
+/** @} */
+
 
 /* 新底盘协议最大有效载荷，旧名字保留作兼容别名。 */
 #define APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH 64U /**< 底盘协议单帧最大 payload，单位 byte。 */
@@ -149,6 +159,11 @@
 #if (APP_SYSTEM_PERIOD_MS == 0U) || (APP_COMMAND_TIMEOUT_MS < APP_SYSTEM_PERIOD_MS)
 #error "APP command timeout must cover at least one system period"
 #endif
+#if (APP_COMMUNICATION_UART != APP_COMMUNICATION_UART_USART3) && \
+    (APP_COMMUNICATION_UART != APP_COMMUNICATION_UART_UART8)
+#error "APP_COMMUNICATION_UART must select USART3 or UART8"
+#endif
+
 
 #if (APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH == 0U) || \
     (APP_CHASSIS_PROTOCOL_MAX_PAYLOAD_LENGTH > 64U)

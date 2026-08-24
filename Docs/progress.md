@@ -12,13 +12,14 @@
 - MCU：STM32H723ZGTx，CubeMX + HAL + CMake/Ninja。
 - RTOS：FreeRTOS，使用 CMSIS-RTOS2 接口。
 - HAL 时基：TIM6；SysTick 留给 FreeRTOS。
-- 主机通信：USART3（PB10/PB11），921600、8N1、无硬件流控，DMA1
-  Stream3 RX circular + Stream4 TX；USART1 仅保留为无 DMA 扩展串口。
+- 主机通信：由 `APP_COMMUNICATION_UART` 选择，默认 UART8（PE1/PE0），备用
+  USART3（PB10/PB11）；两者均为 921600、8N1、无硬件流控，分别使用 DMA1
+  Stream5/6 与 Stream3/4，未选中的实例不启动通信 DMA。
 - 串口 IMU：USART2（PD5/PD6），固定 921600，250 Hz 主动上报，`RETURNSET=0x1F`，
   DMA circular + idle/HT/TC + ring cursor 零拷贝解析。
 - 测距总线：中前 L1X 使用 TOF1/I2C4（PF14/PF15）/PD10；左前/右前 L0X
   使用 TOF2/I2C2（PF1/PF0）/PG4、TOF3/I2C1（PB6/PB7）/PG2；左侧/右侧
-  L0X 使用 TOF4/I2C5（PC11/PC10）/PD14、TOF5/I2C3（PA8/PC9）/PD13。
+  L0X 使用 TOF4/I2C5（PC11/PC10）/PD14、TOF5/I2C3（PA8/PC9）/PD15。
   五路均为 400 kHz、独占总线、默认地址 `0x29`，XSHUT 上电低。
 - CAN：当前项目不使用。
 - I/D-cache：已启用；`RAM_D2` 由 MPU 配置为共享不可缓存 DMA 区，普通数据仍使用
@@ -81,10 +82,12 @@
 | 2026-08-19 | 正式 App 开启 `APP_MOTION_OUTPUT_ENABLED=1`；新增 `APP_WHEEL_FEEDBACK_SOURCE` 宏，在 `APP_WHEEL_FEEDBACK_MT6701` 与 `APP_WHEEL_FEEDBACK_AB_HALL` 间切换，控制、里程计和遥测统一跟随 | 主机测试、正式固件编译通过；运动仍受 RobotState、ToF、急停、命令超时和最终 PWM 安全闸门约束 |
 | 2026-08-24 | 增加建图调试运动策略：IMU/ToF 离线和 ToF 前方阻挡保留诊断与遥测但不再阻断人工遥控；急停、250 ms 命令超时、AB 霍尔反馈和硬件/控制故障继续强制生效 | 新增状态机策略回归；25/25 主机测试与正式固件构建通过；发布于 `Releases/2026-08-24-mapping-ab-hall/` |
 | 2026-08-24 | 正式接入 DRV3 升降杆串口控制：新增 `CMD_LIFT_CONTROL(0x16)`、`TELEM_LIFT_STATE(0x89)`、PA1/PA0 板级驱动和非阻塞 latest-value 服务；上电双低，TTL/急停/关键故障停机，换向跨周期双低，安全解除不恢复旧命令 | `lift_actuator_test`、协议/命令边界测试；26/26 主机测试和正式固件编译通过 |
+| 2026-08-24 | 上位机通信 UART 改为 `APP_COMMUNICATION_UART` 可选，默认 UART8 PE1/PE0 921600，保留 USART3 PB10/PB11 921600；补齐 UART8 DMA1 Stream5/6；系统时钟改为 25 MHz HSE；RAM_D2 32 KB MPU 非缓存配置同步到生成代码 | 26/26 主机测试；正式固件 Flash 151,952 B、DTCM 43,704 B、RAM_D2 2,144 B；发布于 `Releases/2026-08-24-mapping-ab-hall-uart8-hse25/` |
+| 2026-08-24 | 清理 SPI 生成层维护风险：删除 CubeMX 无法重建的 `SPI_CommonInit()`，SPI1/SPI2 恢复为各自完整的标准 `MX_SPIx_Init()`，长期说明仅放在 `USER CODE` 区；`.ioc` 继续作为模式、时序、分频和引脚的唯一配置源 | 默认 UART8 与备用 USART3 正式固件均编译通过；26/26 主机测试通过；发布 HEX/BIN 已重生成 |
 
 ## 已废弃：串口图片协议
 
-用户已确认现有《上位机串口通讯协议》内容错误。USART3 DMA 环形接收、CRC
+用户已确认现有《上位机串口通讯协议》内容错误。可配置通信 UART DMA 环形接收、CRC
 封装、`ProtocolByteSpan`/`ProtocolStreamSource` 双 span 流接口作为可复用传输
 框架保留；历史图片帧、ACK/NACK 约定、分片存储解析器和状态机均已删除，不能
 作为后续接口依据。
@@ -183,7 +186,7 @@
 
 当前底盘串口协议与 RX 框架事实如下：
 
-- USART3 RX 使用 1024 字节循环 DMA，DMA 区位于 `RAM_D2`，ISR 不复制数据。
+- 上位机通信 UART 由 `APP_COMMUNICATION_UART` 选择，默认 UART8；RX 使用 1024 字节循环 DMA，DMA 区位于 `RAM_D2`，ISR 不复制数据。
 - HT、TC、IDLE 回调只推进生产游标并唤醒通信任务；RX DMA HT 中断不能关闭。
 - 解析器可直接读取 DMA 环形区，跨尾部时使用两个只读 span；span 只在同步
   回调期间有效。
@@ -201,9 +204,9 @@
 | CubeMX CRC16-Modbus 后端及再生成 | 完成 | 当前后端参数正确；新协议仍需重新确认 CRC 规格 |
 | CRC 标准检查值 `0x4B37` | 完成 | 主机测试 + MCU 每次启动自检，仅验证后端 |
 | 底盘协议 V2 回归向量 | 完成 | 覆盖流解析、字段长度、序号、ACK/NACK 与错误路径 |
-| 主机单元测试 | 完成 | 25/25 通过，覆盖 UART DMA、通信编解码/序列号、RZ7889、MotorOutput、AB 解码、增量 PID、磁编码、MT6701、IMU 和 ToF 服务 |
-| STM32H723 Debug 目标干净编译 | 完成 | 2026-08-17 五路 ToF 新板配置编译通过；Flash 149,668 B，DTCM 43,576 B，RAM_D2 2,144 B |
-| USART3 RX DMA 模式 | 完成 | `DMA_CIRCULAR` + ReceiveToIdle + HT/TC/IDLE |
+| 主机单元测试 | 完成 | 26/26 通过，覆盖 UART DMA、通信编解码/序列号、RZ7889、MotorOutput、AB 解码、增量 PID、磁编码、MT6701、IMU、ToF 和升降杆服务 |
+| STM32H723 Debug 目标干净编译 | 完成 | 2026-08-24 UART8/25 MHz HSE/RAM_D2 MPU 配置编译通过；Flash 151,840 B，DTCM 43,704 B，RAM_D2 2,144 B |
+| 通信 UART RX DMA 模式 | 完成 | UART8/USART3 均具备 DMA；选中实例使用 `DMA_CIRCULAR` + ReceiveToIdle + HT/TC/IDLE |
 | 实板 CRC 与串口联调 | 未开始 | 需要硬件连接 |
 | VL53L0X/VL53L1X API、板级管理与避障服务编译 | 完成 | 驱动、板级生命周期和任务均已进入最终 ELF |
 | ToF 实板识别、初始化和连续测距 | 部分完成 | 1 路 L1X 和 1 路 L0X 已通过；其余 3 路 L0X 及五路同时运行仍待验证 |
@@ -220,7 +223,7 @@
 
 ## 遗留风险
 
-- D-cache 开启前必须将 `RAM_D2` 设为非缓存区，或实现严格的 cache 维护。
+- `RAM_D2` 0x30000000/32 KB 已由 MPU 配置为共享、不可缓存、禁止执行；新增 DMA 缓冲仍必须链接到该区域。
 - 两轮驱动接口已确认，但左右电机正方向、接插件实际左右对应、低占空比死区、
   刹车机械冲击和急停电气路径仍未实板确认。
 - PD10/PG4/PG2 XSHUT 为开漏且无内部上拉，必须在实板确认外部上拉接到正确的
@@ -333,9 +336,11 @@
 
 - `old` 分支继续保留 2026-07-27 旧板引脚用于历史实测；`main` 合并其升降杆、
   5 kHz 轮 PWM、方向标定和组合测试功能，但不继承旧板 SPI/UART 引脚。
-- 上位机协议改用板载 CH340 对应 USART3 PB10/PB11：RX DMA1_Stream3 circular，
-  TX DMA1_Stream4 normal；USART2 PD5/PD6 继续服务固定 921600 IMU。USART1
-  PA9/PA10 与 UART8 PE1/PE0 仅保留扩展初始化，不占 DMA/IRQ。
+- 上位机协议 UART 改为编译期可选：默认 UART8 PE1/PE0（DMA1 Stream5/6），
+  备用 USART3 PB10/PB11（DMA1 Stream3/4），两者均为 921600 8N1；USART2
+  PD5/PD6 继续服务固定 921600 IMU，USART1 PA9/PA10 仅保留扩展初始化。
+- 系统时钟改用板载 25 MHz HSE：PLL1 输出 550 MHz SYSCLK，PLL2 输出
+  32.25 MHz ADC 时钟；RAM_D2 32 KB 已通过 MPU 设为共享、不可缓存 DMA 区。
 - 两路 MT6701 按新图恢复为左轮 SPI1（PA5/PB4/PA4）和右轮 SPI2
   （PA12/PB14/PA11）；正式 App 默认选择
   `APP_WHEEL_FEEDBACK_SOURCE=APP_WHEEL_FEEDBACK_AB_HALL`，需要磁编码时再切换宏。
@@ -345,7 +350,7 @@
   右前 L0X、TOF4/I2C5 左侧 L0X、TOF5/I2C3 右侧 L0X，平台层注册五条总线；
   雷达过渡线路不连接 MCU。
 - 独立 `JINGFANG_motor_test` 已适配为两路 MT6701 反馈：升降杆上升 32 s 后，
-  双轮 40 rpm 弱参数 PID 直行 7 s；独立升降杆、传感器、USART3 文本/压力
+  双轮 40 rpm 弱参数 PID 直行 7 s；独立升降杆、传感器、通信 UART 文本/压力
   测试目标均完成编译。
 - `.ioc`、CubeMX 生成层、平台层、正式服务、测试固件和文档使用同一资源表；
   2026-08-17 主机测试 25/25，正式固件及全部相关实机测试目标编译通过。
@@ -376,10 +381,10 @@
     `APP_MOTION_OUTPUT_ENABLED=1`。
 11. 增加 IWDG、任务心跳、栈高水位与控制周期超时监测；链接脚本的 Flash
     段权限收紧已完成，后续只需在工具链升级后回归检查 ELF program headers。
-12. 使用 USART3 实测现有底盘协议命令、ACK、里程计/IMU/多路 ToF 遥测；协议
+12. 使用默认 UART8（或切换 USART3）实测现有底盘协议命令、ACK、里程计/IMU/多路 ToF 遥测；协议
     不包含图片字段，ROS 侧按轮速/速度闭环接口联调。
 13. 串口 IMU 已确认 921600 基本收包和接插件线序；继续验证
     250 Hz 长时间无 DMA 溢出和 `0x1F` 全字段。
 14. 单独烧录正式 `JINGFANG_robot` 做无外设系统级检查：确认运动输出编译门禁、
-    TIM2/TIM3 PWM 初始 0、FreeRTOS 任务调度/栈水位、USART3/USART2 DMA、I2C/SPI
+    TIM2/TIM3 PWM 初始 0、FreeRTOS 任务调度/栈水位、通信 UART/USART2 DMA、I2C/SPI
     初始化和传感器故障汇聚；未完成架空轮和急停验证前不得发送运动命令。

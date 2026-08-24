@@ -1,6 +1,6 @@
 /**
  * @file platform_uart_rx.h
- * @brief USART3 上位机通信的 DMA circular ring 和任务通知接口。
+ * @brief 可配置上位机通信 UART 的 DMA circular ring 和任务通知接口。
  *
  * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
  */
@@ -21,9 +21,9 @@ extern "C" {
 #define PLATFORM_UART_RX_SIGNAL_DATA   UINT32_C(0x00000001)
 #define PLATFORM_UART_RX_SIGNAL_ERROR  UINT32_C(0x00000002)
 
-/** @brief 启动 USART3 上位机通信的 DMA circular 接收环。 */
+/** @brief 启动当前选中上位机 UART 的 DMA circular 接收环。 */
 bool PlatformUartRx_Start(osThreadId_t owner_task);
-/** @brief 在任务上下文恢复 USART3 的 DMA 接收状态。 */
+/** @brief 在任务上下文恢复上位机 UART 的 DMA 接收状态。 */
 bool PlatformUartRx_Recover(void);
 /** @brief 返回上位机串口 ring 尚未消费的字节数。 */
 size_t PlatformUartRx_Available(void);
@@ -36,9 +36,9 @@ bool PlatformUartRx_GetSpans(size_t offset, size_t length,
 bool PlatformUartRx_Consume(size_t length);
 /** @brief 处理 ring overrun，丢弃最旧数据并报告丢弃量。 */
 bool PlatformUartRx_TrimOverrun(size_t *dropped_bytes);
-/** @brief 原子取出并清零 USART3 错误事件计数。 */
+/** @brief 原子取出并清零上位机 UART 错误事件计数。 */
 uint32_t PlatformUartRx_TakeErrors(void);
-/** @brief 判断 USART3 UART/DMA 错误是否需要执行接收恢复。 */
+/** @brief 判断上位机 UART/DMA 错误是否需要执行接收恢复。 */
 bool PlatformUartRx_ErrorRequiresRecovery(uint32_t errors);
 
 #ifdef __cplusplus

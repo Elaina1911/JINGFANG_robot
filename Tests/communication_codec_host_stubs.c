@@ -17,6 +17,7 @@
 UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart3;
 UART_HandleTypeDef huart2;
+UART_HandleTypeDef huart8;
 static int tx_semaphore_token;
 
 /** @brief 主机测试中不执行真实 UART 发送。 */

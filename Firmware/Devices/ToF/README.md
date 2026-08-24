@@ -48,7 +48,7 @@ failures instead of treating every failure as an obstacle.
 - I2C2 (PF1/PF0), 400 kHz: left-front VL53L0X at `0x29`, XSHUT PG4.
 - I2C4 (PF14/PF15), 400 kHz: front-center VL53L1X at `0x29`, XSHUT PD10.
 - I2C1 (PB6/PB7), 400 kHz: right-front VL53L0X at `0x29`, XSHUT PG2.
-- I2C3 (PA8/PC9), 400 kHz: right-side VL53L0X at `0x29`, XSHUT PD13.
+- I2C3 (PA8/PC9), 400 kHz: right-side VL53L0X at `0x29`, XSHUT PD15.
 - XSHUT is configured open-drain, no internal pull-up and initial output low.
   Each line requires an external pull-up to the sensor I/O voltage.
 

@@ -10,6 +10,11 @@ the application state machine owns the final permission to move.
 
 - `Core/` and `Drivers/`: generated startup, HAL and interrupt glue. Business
   logic must not be added outside CubeMX user-code regions.
+  `JINGFANG_robot.ioc` is the source of truth for clocks, pins, DMA and peripheral
+  parameters. Generated `MX_*_Init()` functions must keep CubeMX's native shape;
+  shared handwritten helpers must not replace generated peripheral assignments.
+  SPI1 and SPI2 therefore repeat their generated fields intentionally, so a
+  future Generate Code operation recreates equivalent initialization.
 - `Firmware/Platform/`: MCU/RTOS adaptation such as time, panic handling,
   watchdog and memory placement.
 - `Firmware/Devices/`: motor, AB Hall encoder, MT6701, IMU and
@@ -274,9 +279,9 @@ calibration before motion output is enabled.
 ## IMU receive path
 
 The current IMU wiring uses USART2 on PD5/PD6. `PlatformUartDmaRx` is the shared
-transport helper used by USART2 and USART3; it owns the DMA circular buffer, the
-producer/consumer cursors and the IRQ-to-task wakeup path, while the protocol
-layer stays HAL-independent.
+transport helper used by USART2 and the selected upper-computer UART; it owns the
+DMA circular buffer, producer/consumer cursors and IRQ-to-task wakeup path, while
+the protocol layer stays HAL-independent.
 
 The Hiwonder 10-axis UART parser recognizes `55 55` report frames and `55 AF`
 config frames. Checksum is the low 8 bits of the frame-wide sum. The IMU
@@ -289,20 +294,24 @@ publication. The app currently requests 250 Hz active reporting with
 
 | Function | Peripheral | MCU pins | DMA/role |
 | --- | --- | --- | --- |
-| Upper-computer protocol / onboard CH340 | USART3 | PB10 TX / PB11 RX | DMA1 Stream3 RX circular + Stream4 TX |
+| Upper-computer protocol (default) | UART8 | PE1 TX / PE0 RX | DMA1 Stream5 RX circular + Stream6 TX |
+| Upper-computer protocol (alternative) | USART3 | PB10 TX / PB11 RX | DMA1 Stream3 RX circular + Stream4 TX |
 | IMU | USART2 | PD5 TX / PD6 RX | DMA1 Stream2 RX circular; TX only for configuration |
 | Reserved extension | USART1 | PA9 TX / PA10 RX | Initialized without DMA or IRQ |
-| Reserved extension | UART8 | PE1 TX / PE0 RX | No formal service yet |
 
-The radar and CH340 first channel shown on the schematic are pass-through wiring
-and are intentionally not assigned to the MCU. The formal communication service
-uses USART3. USART1 and UART8 remain initialized as explicit extension pins but
-do not consume DMA streams or participate in the robot control path.
+`APP_COMMUNICATION_UART` selects exactly one upper-computer transport at compile
+time; RX, TX and completion callbacks all resolve through the same platform
+binding. Both candidates remain configured for 921600 8N1, but an inactive UART
+does not start a DMA transfer. The radar pass-through does not connect to the MCU.
 
 ## STM32H7 constraints
 
-- DMA1/2 cannot access DTCM. The USART2 and USART3 RX DMA rings are explicitly
-  placed in the `RAM_D2` `.dma_buffer` section.
+- The board clock source is the 25 MHz HSE. PLL1 generates 550 MHz SYSCLK and
+  PLL2P generates a 32.25 MHz ADC clock, below the 50 MHz limit; the `.ioc` and generated clock code
+  must be changed together.
+
+- DMA1/2 cannot access DTCM. IMU and both selectable communication UART DMA
+  buffers are explicitly placed in the `RAM_D2` `.dma_buffer` section.
 - I-cache/D-cache 在 `MPU_Config()` 后启用；`RAM_D2` 的 32 KB 区域被单独配置为
   共享、不可缓存、禁止执行的 DMA 区，所有 `.dma_buffer*` 缓冲必须放在这里，
   因而 UART DMA 路径不需要逐次 clean/invalidate。
@@ -319,11 +328,11 @@ do not consume DMA streams or participate in the robot control path.
 
 ## Data path and DMA policy
 
-- USART2 and USART3 use 1024-byte circular RX DMA rings. The rings are aligned
+- USART2 and the selected communication UART use 1024-byte circular RX DMA rings. The rings are aligned
   and placed in the MPU-marked, non-cacheable `RAM_D2` section, which is reachable
   by DMA1; DTCM is never used for DMA buffers. HT/TC/IDLE only advance producer
   cursors and wake the owner task. RX streams use HIGH DMA priority; the bounded
-  USART3 TX stream remains LOW so command ingress wins arbitration.
+  communication TX stream remains LOW so command ingress wins arbitration.
 - Protocol and IMU parsers consume one or two `ProtocolByteSpan`/IMU spans
   directly from the rings. They do not copy a complete frame; a consumer cursor
   advances only after checksum and callback processing succeed. Overrun recovery
@@ -334,7 +343,7 @@ do not consume DMA streams or participate in the robot control path.
   and the four ACC/GYRO range conversions use small read-only lookup tables as
   well; field-specific physical decoding remains a switch for clarity and bounds
   checking. The quadrature decoder already uses a 16-entry transition table.
-- USART3 TX uses the CubeMX DMA stream for bounded frame transmission. IMU TX is
+- The selected communication UART TX uses its CubeMX DMA stream for bounded frame transmission. IMU TX is
   configuration-only and remains a short task-context transfer, because it is not
   on the 250 Hz receive path.
 - MT6701 reads are fixed three-byte SPI transactions and ToF accesses are short
@@ -364,7 +373,7 @@ recovery. The current mapping is:
 | Left-front VL53L0X | I2C2 PF1/PF0 | `0x29` | PG4 |
 | Front-center VL53L1X | I2C4 PF14/PF15 | `0x29` | PD10 |
 | Right-front VL53L0X | I2C1 PB6/PB7 | `0x29` | PG2 |
-| Right-side VL53L0X | I2C3 PA8/PC9 | `0x29` | PD13 |
+| Right-side VL53L0X | I2C3 PA8/PC9 | `0x29` | PD15 |
 
 All XSHUT outputs are open-drain, power up low and require an external pull-up
 to the sensor I/O voltage. Every device owns one I2C bus, so all four VL53L0X

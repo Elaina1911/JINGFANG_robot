@@ -22,7 +22,7 @@ JINGFANG Robot 固件运行在 **STM32H723** 主控上，使用 FreeRTOS，主�
 - 管理命令超时、故障、急停和避障安全状态；
 - 驱动左右 RZ7889 电机；
 - 通过独立 TTL 串口命令控制 DRV3 升降杆，上电/断链/急停保持双低；
-- 通过 USART3 回传底盘状态、轮速里程计、IMU、ToF 和升降状态遥测。
+- 通过可配置通信 UART（默认 UART8）回传底盘状态、轮速里程计、IMU、ToF 和升降状态遥测。
 
 工程软件分层：
 
@@ -101,7 +101,7 @@ Releases/2026-08-24-mapping-ab-hall/
 1. 电机动力电源先断开；
 2. 确认 STM32 可以正常连接和烧录；
 3. 编译正式 Debug 固件；
-4. 烧录后只验证 USART3 通信和遥测；
+4. 烧录后只验证当前配置的通信 UART 和遥测；
 5. 独立验证编码器；
 6. 独立验证 IMU；
 7. 独立验证 ToF；
@@ -117,7 +117,7 @@ Releases/2026-08-24-mapping-ab-hall/
 正式运动链：
 
 ```text
-USART3 命令
+通信 UART 命令
    ↓
 Communication
    ↓
@@ -1102,7 +1102,7 @@ App_Run(argument);
 3. MotorOutput；
 4. ChassisController；
 5. AB 霍尔或 MT6701；
-6. USART3 通信；
+6. 通信 UART（默认 UART8）；
 7. USART2 IMU；
 8. 五路 ToF。
 
@@ -1135,7 +1135,7 @@ RobotState_Update
 底盘主通信：
 
 ```text
-USART3（PB10 TX、PB11 RX）
+UART8（默认：PE1 TX、PE0 RX；可切换 USART3 PB10/PB11）
 921600 baud
 8 data bits
 No parity
@@ -1205,7 +1205,7 @@ AA 55 VER TYPE SEQ FLAGS LEN_L LEN_H PAYLOAD... CRC_L CRC_H
 
 推荐顺序：
 
-1. USART3 建立连接；
+1. 当前配置的通信 UART 建立连接；
 2. 上位机开始解析基础遥测；
 3. 遥控建图先发送零轴、零按钮的 `CMD_MANUAL_CONTROL`；
 4. 再发送 `CMD_MODE = MANUAL`（正式运动门禁打开后才会使能）；
@@ -1399,7 +1399,8 @@ Firmware/App/Inc/app_config.h
 
 | 功能 | 外设与引脚 | 说明 |
 | --- | --- | --- |
-| 上位机协议 | USART3：PB10 TX、PB11 RX | 921600 8N1；RX/TX DMA |
+| 上位机协议（默认） | UART8：PE1 TX、PE0 RX | 921600 8N1；RX DMA1 Stream5、TX Stream6 |
+| 上位机协议（可切换） | USART3：PB10 TX、PB11 RX | 921600 8N1；RX DMA1 Stream3、TX Stream4 |
 | IMU | USART2：PD5 TX、PD6 RX | 固定 921600；RX DMA |
 | 扩展串口 | USART1：PA9 TX、PA10 RX | 仅保留初始化，不启用 DMA/IRQ |
 | 左轮 MT6701 | SPI1：PA5 SCK、PB4 MISO、PA4 CS | 可选轮速反馈 |
@@ -1412,9 +1413,9 @@ Firmware/App/Inc/app_config.h
 | 左前 VL53L0X | I2C2：PF1 SCL、PF0 SDA；PG4 XSHUT | TOF2，400 kHz |
 | 右前 VL53L0X | I2C1：PB6 SCL、PB7 SDA；PG2 XSHUT | TOF3，400 kHz |
 | 左侧 VL53L0X | I2C5：PC11 SCL、PC10 SDA；PD14 XSHUT | TOF4，400 kHz |
-| 右侧 VL53L0X | I2C3：PA8 SCL、PC9 SDA；PD13 XSHUT | TOF5，400 kHz |
+| 右侧 VL53L0X | I2C3：PA8 SCL、PC9 SDA；PD15 XSHUT | TOF5，400 kHz |
 
-USART DMA 环形缓冲放在 RAM_D2，不得迁入 DTCM。五颗 ToF 各自独占一条 I2C 总线并保留默认地址 `0x29`。当前装配映射假定 TOF2/3 为左前/右前、TOF4/5 为左侧/右侧；若机械装配编号不同，只调整 `tof_board.c` 的板级绑定表。雷达只在板上过渡，不连接 MCU。旧板的 CubeMX 和板级引脚绑定只保留在 `old` 分支。
+通信/IMU DMA 缓冲放在 RAM_D2，不得迁入 DTCM；该 32 KB 区域已通过 MPU 配置为共享、不可缓存、禁止执行。系统使用 25 MHz HSE，经 PLL1 输出 550 MHz SYSCLK。`APP_COMMUNICATION_UART` 统一选择上位机 RX/TX 和回调绑定，默认 UART8。五颗 ToF 各自独占一条 I2C 总线并保留默认地址 `0x29`。当前装配映射假定 TOF2/3 为左前/右前、TOF4/5 为左侧/右侧；若机械装配编号不同，只调整 `tof_board.c` 的板级绑定表。雷达只在板上过渡，不连接 MCU。旧板的 CubeMX 和板级引脚绑定只保留在 `old` 分支。
 
 ### 14.2 底盘尺寸
 
@@ -2451,7 +2452,7 @@ APP_ENCODER_COUNTS_PER_REVOLUTION = 1440
 
 检查：
 
-- 用的是 USART3，PB10 TX、PB11 RX；
+- 使用的 UART 与 `APP_COMMUNICATION_UART` 一致（默认 UART8：PE1 TX、PE0 RX）；
 - 921600；
 - 8N1；
 - TX/RX 交叉；
@@ -2604,7 +2605,7 @@ STM32 协议代码
 
 上位机至少需要：
 
-- [ ] USART3（PB10/PB11）921600 8N1；
+- [ ] 默认 UART8（PE1/PE0）921600 8N1，或与固件宏一致的 USART3（PB10/PB11）；
 - [ ] V2 帧打包；
 - [ ] CRC16-Modbus；
 - [ ] SEQ 递增和 255→0 回绕；
@@ -2820,7 +2821,7 @@ cmake --list-presets
 4. `APP_MOTION_OUTPUT_ENABLED` 当前值；
 5. 烧录文件完整文件名；
 6. 完整编译日志；
-7. USART3 参数和 PB10/PB11 接线；
+7. 通信 UART 宏、对应引脚和 921600 参数；
 8. `TELEM_BASE_STATE` 的 state/faults/inhibits/motion_allowed；
 9. 上位机最后发送的 TYPE/SEQ/payload；
 10. 如果是运动问题，说明是否已经做悬空轮测试；

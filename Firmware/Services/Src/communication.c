@@ -18,14 +18,14 @@
 #include "chassis_protocol.h"
 #include "communication_internal.h"
 #include "platform.h"
+#include "platform_communication_uart.h"
 #include "robot_state.h"
-#include "usart.h"
 
 #define COMMUNICATION_TASK_STACK_SIZE        4096U
 #define COMMUNICATION_TX_TIMEOUT_MS            10U
 
 #if defined(__GNUC__)
-__attribute__((section(".dma_buffer.usart3_tx"), aligned(32)))
+__attribute__((section(".dma_buffer.communication_tx"), aligned(32)))
 #endif
 static uint8_t communication_tx_buffer[CHASSIS_PROTOCOL_MAX_FRAME_LENGTH];
 static osSemaphoreId_t communication_tx_done;
@@ -110,7 +110,7 @@ int32_t Communication_RoundFloatToI32(float value, float scale)
 
 
 /**
- * @brief 分配一个遥测序号、编码完整协议帧并经 USART3 发送。
+ * @brief 分配一个遥测序号、编码完整协议帧并经选定通信 UART 发送。
  *
  * 发送使用任务上下文 10 ms 有限超时，避免链路异常永久阻塞通信任务。序号在
  * 每次编码尝试前递增，发送失败可能造成序号空洞，但不会复用旧遥测序号。
@@ -137,7 +137,8 @@ bool Communication_SendFrame(uint8_t type,
   while (osSemaphoreAcquire(communication_tx_done, 0U) == osOK)
   {
   }
-  if (HAL_UART_Transmit_DMA(&huart3, communication_tx_buffer,
+  if (HAL_UART_Transmit_DMA(PlatformCommunicationUart_Handle(),
+                            communication_tx_buffer,
                             (uint16_t)frame_length) != HAL_OK)
   {
     return false;
@@ -147,16 +148,17 @@ bool Communication_SendFrame(uint8_t type,
                          Platform_MillisecondsToKernelTicks(
                            COMMUNICATION_TX_TIMEOUT_MS)) != osOK)
   {
-    (void)HAL_UART_AbortTransmit(&huart3);
+    (void)HAL_UART_AbortTransmit(PlatformCommunicationUart_Handle());
     return false;
   }
   return true;
 }
 
-/** @brief USART3 TX DMA 完成回调；ISR 只释放发送完成信号量。 */
+/** @brief 通信 UART TX DMA 完成回调；ISR 只释放发送完成信号量。 */
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
-  if ((huart == &huart3) && (communication_tx_done != NULL))
+  if ((huart == PlatformCommunicationUart_Handle()) &&
+      (communication_tx_done != NULL))
   {
     (void)osSemaphoreRelease(communication_tx_done);
   }

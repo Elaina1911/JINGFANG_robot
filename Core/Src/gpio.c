@@ -101,7 +101,7 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : PD10 PD13 PD14 */
+  /*Configure GPIO pins : PD10 PD14 PD15 */
   GPIO_InitStruct.Pin = TOF1_XSHUT_Pin|TOF5_XSHUT_Pin|TOF4_XSHUT_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_OD;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
