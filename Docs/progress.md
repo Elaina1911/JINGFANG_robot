@@ -78,6 +78,7 @@
 | 2026-08-17 | 按新板原理图将避障扩为五路：中前 L1X、左右前和左右侧共四路 L0X；启用 I2C3/I2C5 与 TOF4/5，前方三路统一进入硬停车扇区；`TELEM_TOF` 从三路 20 B 草案更新为五路 26 B payload | 25/25 主机测试通过，正式固件与 `JINGFANG_tof_hw_test.elf/.hex` 编译通过；Flash 149,668 B，DTCM 43,576 B，RAM_D2 2,144 B |
 | 2026-08-19 | 新增 `CMD_MANUAL_CONTROL(0x15)`：支持归一化摇杆或前后左右方向键，统一转换到既有 Twist/latest-value 控制链；增加中位死区、MANUAL 模式约束、STANDBY 零速预装、序号/TTL/冲突按键校验和上位机完整帧示例 | 25/25 主机测试通过，正式固件编译通过；Flash 150,692 B，DTCM 43,576 B，RAM_D2 2,144 B |
 | 2026-08-19 | 正式 App 开启 `APP_MOTION_OUTPUT_ENABLED=1`；新增 `APP_WHEEL_FEEDBACK_SOURCE` 宏，在 `APP_WHEEL_FEEDBACK_MT6701` 与 `APP_WHEEL_FEEDBACK_AB_HALL` 间切换，控制、里程计和遥测统一跟随 | 主机测试、正式固件编译通过；运动仍受 RobotState、ToF、急停、命令超时和最终 PWM 安全闸门约束 |
+| 2026-08-24 | 增加建图调试运动策略：IMU/ToF 离线和 ToF 前方阻挡保留诊断与遥测但不再阻断人工遥控；急停、250 ms 命令超时、AB 霍尔反馈和硬件/控制故障继续强制生效 | 新增状态机策略回归；25/25 主机测试与正式固件构建通过；发布于 `Releases/2026-08-24-mapping-ab-hall/` |
 
 ## 已废弃：串口图片协议
 
@@ -104,7 +105,8 @@
   这是失电一致的安全默认。刹车接口已保留，但不会被故障路径自动使用。
 - 正式 App 当前已有 10 ms `systemTask` 验证闭环：命令邮箱 → 二选一轮速/IMU
   反馈 → `ChassisController` → `MotorOutput`。当前 `APP_MOTION_OUTPUT_ENABLED=1`，
-  但仍需满足新鲜命令、无故障、无 ToF/急停 inhibit 和反馈有效等最终安全条件。
+  建图策略下 IMU/ToF 故障和 ToF inhibit 仅诊断；运动仍需满足新鲜命令、无急停、
+  AB 霍尔反馈有效且无通信/调度/控制/硬件/内部故障等最终安全条件。
   左右方向反转配置暂为 false，必须悬空车轮实测后再定。
 - 后续 500-1000 Hz 独立控制任务必须整体迁移这条现有主链；不得新增第二个任务
   并行调用控制器或写 `MotorOutput`。迁移完成前，10 ms 循环是唯一控制执行者。
@@ -264,7 +266,8 @@
 - 历史无运动命令检查时 TIM2/TIM3 全部 CCR 为 0；当前完整版已将
   `APP_MOTION_OUTPUT_ENABLED=1`，实际输出仍需满足命令、反馈和安全闸门。
 - USART1/USART2 均为 921600，USART1 RX/USART2 RX circular DMA 的 NDTR 均为 1024，ring 分别位于 `0x30000000/0x30000400`；USART1 TX 缓冲位于 `0x30000800`。
-- 无外设时主线状态为 `FAULT`，当前故障位包含通信/ToF/IMU；ToF 运动禁止位有效，IMU 固定波特率配置保持故障可诊断；无 HardFault/BusFault。
+- 当前建图策略下，无 IMU/ToF 时对应故障位和 ToF 禁止位仍会出现在遥测中，但
+  不再把状态推入 FAULT，也不阻止人工遥控；无 HardFault/BusFault。
 - 主线任务栈最低剩余：system 1204 B、communication 3388 B、imu 1344 B、obstacle 3364 B，当前没有栈水位风险。
 - USART1 未接上位机时观察到少量 UART/DMA 错误计数，这是悬空 RX 线的预期抗干扰路径；接入 CH343 后应再次确认错误计数不持续增长。
 

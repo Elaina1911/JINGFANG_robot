@@ -51,6 +51,22 @@ typedef uint32_t RobotMotionInhibitMask;
 #define ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT      UINT32_C(0x00000001)
 #define ROBOT_MOTION_INHIBIT_OBSTACLE_SENSOR     UINT32_C(0x00000002)
 
+/**
+ * @brief 可选传感器安全项对运动闸门的阻断策略。
+ *
+ * 该策略只能放宽 IMU/ToF 这类可选传感器条件，不能绕过急停、命令超时、
+ * 调度、控制、通信、硬件或内部故障。传感器故障和禁止位仍保留在诊断快照中。
+ */
+typedef struct
+{
+  /** IMU 离线或数据超时是否阻止底盘运动。 */
+  bool imu_health_blocks_motion;
+  /** 任一路 ToF 离线或数据超时是否阻止底盘运动。 */
+  bool obstacle_health_blocks_motion;
+  /** 前方 ToF 检测到障碍物是否阻止底盘运动。 */
+  bool obstacle_front_blocks_motion;
+} RobotMotionSafetyPolicy;
+
 typedef struct
 {
   /** 当前状态机状态。 */
@@ -71,6 +87,8 @@ typedef struct
 
 /** @brief 复位状态机并进入 STANDBY。 */
 bool RobotState_Init(uint32_t command_timeout_ms);
+/** @brief 在服务启动前配置可选传感器对运动闸门的阻断策略。 */
+bool RobotState_ConfigureMotionSafety(const RobotMotionSafetyPolicy *policy);
 /** @brief 更新命令超时。 */
 bool RobotState_SetCommandTimeout(uint32_t command_timeout_ms);
 /** @brief 读取命令超时毫秒数。 */
@@ -79,11 +97,11 @@ uint32_t RobotState_GetCommandTimeout(void);
 void RobotState_Update(uint32_t now_ms);
 /** @brief 发布一条有效命令的时间戳。 */
 void RobotState_NotifyCommand(uint32_t now_ms);
-/** @brief 在安全前置条件满足时请求进入 ACTIVE。 */
+/** @brief 在无阻断型故障/禁止且命令新鲜时请求进入 ACTIVE。 */
 bool RobotState_RequestEnable(uint32_t now_ms);
 /** @brief 撤销运动使能并按故障进入 STANDBY/FAULT/ESTOP。 */
 void RobotState_RequestDisable(void);
-/** @brief 锁存故障并推进状态。 */
+/** @brief 锁存故障；仅阻断型故障会推进到 FAULT/ESTOP。 */
 void RobotState_RaiseFault(RobotFaultMask faults);
 /** @brief 清除指定故障并根据剩余故障重算状态。 */
 void RobotState_ClearFaults(RobotFaultMask faults);

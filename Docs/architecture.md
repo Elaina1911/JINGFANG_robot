@@ -130,8 +130,11 @@ current motor-output path gates every non-zero PWM update with
 `RobotState_IsMotionAllowed()`. In addition, the formal application has the
 compile-time `APP_MOTION_OUTPUT_ENABLED` gate, currently `1`: the formal App can
 accept ACTIVE/MANUAL/DOCK_ASSIST after the normal fresh-command and health checks.
-The final PWM gate remains independent, so faults, ToF inhibits, ESTOP and command
-timeouts still stop output even when the compile-time product gate is enabled.
+The final PWM gate remains independent. `RobotState` applies an App-selected
+optional-sensor policy: the current mapping profile keeps IMU/ToF faults and ToF
+inhibits in telemetry but does not use them as motion blockers. ESTOP, command
+timeouts, communication, scheduler, controller, hardware and internal faults remain
+mandatory blockers.
 
 ## Motor output path
 

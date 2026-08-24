@@ -528,6 +528,12 @@ AA 55 02 15 14 00 0C 00 00 00 00 00 F4 01 96 00 00 08 00 00 4F 48
 | 22 | `link_status` | `uint8` | 链路状态位 |
 | 23 | `reserved1` | `uint8` | 必须为 0 |
 
+`active_faults` 和 `motion_inhibits` 是完整诊断位图，不保证每个置位项都会阻断
+当前固件运动。2026-08-24 建图调试配置中，IMU/ToF 离线以及 ToF 前方阻挡仍会
+置诊断位，但不会阻止人工遥控。上位机判断底盘当前能否输出时应以
+`motion_allowed`/`control_active` 为准，同时仍展示这些传感器告警；急停、命令
+超时、通信、调度、控制、硬件和内部故障始终是阻断项。
+
 `link_status` 位定义：
 
 - bit0：`CMD_RX_ALIVE`

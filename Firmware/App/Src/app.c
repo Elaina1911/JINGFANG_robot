@@ -154,6 +154,11 @@ static void App_RunControlCycle(ChassisController *controller,
  */
 void App_Run(void *argument)
 {
+  static const RobotMotionSafetyPolicy motion_safety_policy = {
+    .imu_health_blocks_motion = APP_IMU_HEALTH_BLOCKS_MOTION,
+    .obstacle_health_blocks_motion = APP_TOF_HEALTH_BLOCKS_MOTION,
+    .obstacle_front_blocks_motion = APP_TOF_OBSTACLE_BLOCKS_MOTION
+  };
   static const ObstacleConfig obstacle_config = {
     .poll_period_ms = APP_OBSTACLE_POLL_PERIOD_MS,
     .sample_timeout_ms = APP_OBSTACLE_SAMPLE_TIMEOUT_MS,
@@ -210,6 +215,10 @@ void App_Run(void *argument)
 
   Platform_Init();
   if (!RobotState_Init(APP_COMMAND_TIMEOUT_MS))
+  {
+    Platform_Panic();
+  }
+  if (!RobotState_ConfigureMotionSafety(&motion_safety_policy))
   {
     Platform_Panic();
   }

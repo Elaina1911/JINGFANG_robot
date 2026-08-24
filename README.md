@@ -74,15 +74,24 @@ Core / Drivers / Middlewares
 Firmware/App/Inc/app_config.h
 ```
 
-`1U` 表示正式 App 允许在完成新鲜命令、模式、传感器健康和安全闸门检查后进入运动：
+`1U` 表示正式 App 允许在完成新鲜命令、模式和安全闸门检查后进入运动：
 
 - 可以启动系统；
 - 可以收发 UART；
 - 可以读取编码器、IMU、ToF；
 - 可以发送遥测；
-- **电机仍受 RobotState、ToF、急停、命令超时和最终 PWM 安全闸门约束。**
+- **当前建图调试配置不要求 IMU/ToF 在线，也不使用 ToF 自动停车；急停、命令
+  超时、AB 霍尔反馈、硬件/控制故障和最终 PWM 闸门仍然有效。**
 
 首次实车联调仍应架空车轮、限流供电，并准备好急停和断电手段。
+
+当前可直接交付客户的建图遥控固件位于：
+
+```text
+Releases/2026-08-24-mapping-ab-hall/
+```
+
+目录内包含带校验值和行为说明的 HEX/BIN，不要与 2026-08-19 完整传感器安全版混用。
 
 ### 2.2 推荐首次调试顺序
 
@@ -1377,7 +1386,7 @@ Firmware/App/Inc/app_config.h
 这是正式产品唯一的编译期配置入口。当前配置身份为：
 
 ```c
-#define APP_CONFIG_VERSION       4U
+#define APP_CONFIG_VERSION       5U
 #define APP_HARDWARE_REVISION    20260801U
 ```
 
@@ -1525,7 +1534,17 @@ ToF             50 ms
 #define APP_MOTION_OUTPUT_ENABLED 1U
 ```
 
-这是现场必须记录的配置；首次整车联调必须使用架空轮和限流电源。
+当前同时启用了建图调试策略：
+
+```c
+#define APP_IMU_HEALTH_BLOCKS_MOTION   false
+#define APP_TOF_HEALTH_BLOCKS_MOTION   false
+#define APP_TOF_OBSTACLE_BLOCKS_MOTION false
+```
+
+IMU/ToF 仍会初始化、采样、发送遥测并记录故障位，但离线或 ToF 检测到障碍物时
+不再阻止人工遥控。急停、250 ms 命令超时、编码器反馈、硬件/控制故障仍不可
+绕过；遥控端应持续发送控制帧，不能依靠延长超时掩盖断链。
 
 ---
 
@@ -2370,7 +2389,7 @@ cmake --build --preset Debug --parallel
 6. `motion_allowed`；
 7. ESTOP；
 8. 编码器反馈；
-9. ToF blocked/unavailable；
+9. 当前建图策略宏是否与预期一致；
 10. 电机电源。
 
 ## 21.15 一使能就停
@@ -2380,9 +2399,10 @@ cmake --build --preset Debug --parallel
 - 250 ms 命令超时；
 - 上位机只发了一帧速度；
 - 编码器反馈超时；
-- ToF 阻挡；
 - RobotState FAULT；
-- 传感器故障。
+- 编码器或硬件/通信故障。
+
+当前建图配置下，单纯的 IMU/ToF 离线或 ToF blocked 只用于诊断，不会造成停车。
 
 不要先把超时改成几秒掩盖问题。
 

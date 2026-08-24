@@ -14,7 +14,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                       4U /**< v4：正式运动输出开启并统一反馈源选择宏。 */
+#define APP_CONFIG_VERSION                       5U /**< v5：建图调试允许可选传感器离线运动。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -63,6 +63,14 @@
  * 不使用此门禁。
  */
 #define APP_MOTION_OUTPUT_ENABLED             1U
+
+/** @name 建图调试运动策略
+ * @brief 传感器仍初始化、采样、上报故障和遥测，但不阻断人工遥控运动。
+ * @{ */
+#define APP_IMU_HEALTH_BLOCKS_MOTION          false /**< IMU 离线仅诊断，不阻断运动。 */
+#define APP_TOF_HEALTH_BLOCKS_MOTION          false /**< ToF 离线仅诊断，不阻断运动。 */
+#define APP_TOF_OBSTACLE_BLOCKS_MOTION        false /**< ToF 障碍物仅上报，不自动停车。 */
+/** @} */
 
 /** @name 反馈源与方向
  * @{ */
@@ -113,7 +121,7 @@
 #define APP_TELEMETRY_TOF_PERIOD_MS            50U /**< ToF 遥测周期，单位 ms。 */
 /** @} */
 
-/** @name AB 霍尔备用反馈标定
+/** @name AB 霍尔反馈标定
  * @brief 仅在 APP_WHEEL_FEEDBACK_SOURCE 为 AB_HALL 时参与正式反馈。
  * @{ */
 #define APP_ENCODER_POLE_PAIRS                12U /**< AB 霍尔电机极对数。 */

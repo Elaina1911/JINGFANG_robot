@@ -138,6 +138,66 @@ static void Test_ClearAbsentFaultKeepsActive(void)
   assert(snapshot.motion_allowed);
 }
 
+/** @brief 建图策略允许 IMU/ToF 离线，但不能放过硬件故障和急停。 */
+static void Test_MappingPolicyOnlyBypassesOptionalSensors(void)
+{
+  const RobotMotionSafetyPolicy policy = {
+    .imu_health_blocks_motion = false,
+    .obstacle_health_blocks_motion = false,
+    .obstacle_front_blocks_motion = false
+  };
+  const RobotMotionSafetyPolicy strict_policy = {
+    .imu_health_blocks_motion = true,
+    .obstacle_health_blocks_motion = true,
+    .obstacle_front_blocks_motion = true
+  };
+  RobotStateSnapshot snapshot;
+
+  assert(RobotState_Init(250U));
+  assert(RobotState_ConfigureMotionSafety(&policy));
+  RobotState_RaiseFault(ROBOT_FAULT_IMU_SENSOR |
+                        ROBOT_FAULT_OBSTACLE_SENSOR);
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_SENSOR |
+                              ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT,
+                              true);
+  snapshot = RobotState_GetSnapshot(100U);
+  assert(snapshot.state == ROBOT_STATE_STANDBY);
+  assert((snapshot.active_faults & ROBOT_FAULT_IMU_SENSOR) != 0U);
+  assert((snapshot.active_faults & ROBOT_FAULT_OBSTACLE_SENSOR) != 0U);
+
+  RobotState_NotifyCommand(100U);
+  /* 收到命令后禁止运行时改写安全策略，且失败不能破坏已提交策略。 */
+  assert(!RobotState_ConfigureMotionSafety(&strict_policy));
+  assert(RobotState_RequestEnable(100U));
+  assert(RobotState_IsMotionAllowed(100U));
+
+  /* 传感器在 ACTIVE 期间掉线也只保留诊断，不得把状态推回 FAULT。 */
+  RobotState_ClearFaults(ROBOT_FAULT_IMU_SENSOR |
+                         ROBOT_FAULT_OBSTACLE_SENSOR);
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_SENSOR |
+                              ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT,
+                              false);
+  RobotState_RaiseFault(ROBOT_FAULT_IMU_SENSOR |
+                        ROBOT_FAULT_OBSTACLE_SENSOR);
+  RobotState_SetMotionInhibit(ROBOT_MOTION_INHIBIT_OBSTACLE_SENSOR |
+                              ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT,
+                              true);
+  snapshot = RobotState_GetSnapshot(105U);
+  assert(snapshot.state == ROBOT_STATE_ACTIVE);
+  assert(snapshot.motion_allowed);
+
+  RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);
+  snapshot = RobotState_GetSnapshot(110U);
+  assert(snapshot.state == ROBOT_STATE_FAULT);
+  assert(!snapshot.motion_allowed);
+
+  RobotState_ClearFaults(ROBOT_FAULT_HARDWARE);
+  RobotState_AssertEstop();
+  snapshot = RobotState_GetSnapshot(120U);
+  assert(snapshot.state == ROBOT_STATE_ESTOP);
+  assert(!snapshot.motion_allowed);
+}
+
 /** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
@@ -148,6 +208,7 @@ int main(void)
   Test_MotionInhibitBitsDoNotClearEachOther();
   Test_RecoveredObstacleFaultDoesNotAutoEnable();
   Test_ClearAbsentFaultKeepsActive();
+  Test_MappingPolicyOnlyBypassesOptionalSensors();
   puts("robot_state_test: PASS");
   return 0;
 }

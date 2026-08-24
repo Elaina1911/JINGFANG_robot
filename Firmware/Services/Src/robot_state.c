@@ -4,15 +4,17 @@
  *
  * 状态机为 BOOT/ STANDBY/ ACTIVE/ FAULT/ ESTOP。active_faults 与
  * motion_inhibits 使用原子位图，通信、IMU、ToF 和控制任务可并发更新；任何
- * 故障、禁止位、非 ACTIVE 状态或命令超时都会让 IsMotionAllowed 返回 false。
+ * 阻断型故障/禁止位、非 ACTIVE 状态或命令超时都会让 IsMotionAllowed 返回
+ * false；建图调试可将 IMU/ToF 配置为仅诊断，不影响其他安全条件。
  */
 #include "robot_state.h"
 
+#include <stddef.h>
 #include <stdatomic.h>
 
 /** 原子状态机值，允许通信/传感器/控制任务并发读取。 */
 static _Atomic uint32_t state_value = ROBOT_STATE_BOOT;
-/** 已锁存故障位图；任一非零位都会阻止电机运动。 */
+/** 已锁存故障位图；是否阻止运动由 motion_blocking_faults 策略决定。 */
 static _Atomic uint32_t active_faults = ROBOT_FAULT_NONE;
 /** 传感器或安全策略设置的运动禁止位图。 */
 static _Atomic uint32_t motion_inhibits = ROBOT_MOTION_INHIBIT_NONE;
@@ -22,6 +24,10 @@ static _Atomic uint32_t last_command_ms = 0U;
 static _Atomic uint32_t command_timeout_ms = 0U;
 /** 是否已经收到过有效命令；与 last_command_ms 配合避免初值误判。 */
 static _Atomic bool command_seen = false;
+/** 当前会阻断运动并推动状态机进入 FAULT 的故障位。 */
+static _Atomic uint32_t motion_blocking_faults = UINT32_MAX;
+/** 当前参与最终运动闸门判断的运动禁止位。 */
+static _Atomic uint32_t motion_blocking_inhibits = UINT32_MAX;
 
 /**
  * @brief 串行化 active_faults 与 state_value 的复合状态转换。
@@ -78,12 +84,62 @@ bool RobotState_Init(uint32_t timeout_ms)
   RobotState_Lock();
   atomic_store(&active_faults, ROBOT_FAULT_NONE);
   atomic_store(&motion_inhibits, ROBOT_MOTION_INHIBIT_NONE);
+  /* 每次初始化恢复最保守策略，必须由 App 在服务启动前显式放宽。 */
+  atomic_store(&motion_blocking_faults, UINT32_MAX);
+  atomic_store(&motion_blocking_inhibits, UINT32_MAX);
   atomic_store(&state_value, ROBOT_STATE_STANDBY);
   RobotState_Unlock();
   atomic_store(&last_command_ms, 0U);
   atomic_store(&command_timeout_ms, timeout_ms);
   atomic_store(&command_seen, false);
   return true;
+}
+
+/**
+ * @brief 配置可选传感器是否参与状态机和最终 PWM 运动闸门。
+ *
+ * 仅允许在刚完成 RobotState_Init、仍处于 STANDBY 且尚未收到命令时调用，避免
+ * 运行中放宽安全边界。未参与阻断的传感器仍正常采样、报故障并出现在遥测中。
+ */
+bool RobotState_ConfigureMotionSafety(const RobotMotionSafetyPolicy *policy)
+{
+  /** 默认阻断全部故障，再按显式策略移除可选传感器位。 */
+  uint32_t blocking_faults = UINT32_MAX;
+  /** 默认阻断全部禁止位，再按显式策略移除 ToF 相关位。 */
+  uint32_t blocking_inhibits = UINT32_MAX;
+  /** 是否在允许的初始化窗口内成功提交策略。 */
+  bool configured = false;
+
+  if (policy == NULL)
+  {
+    return false;
+  }
+
+  if (!policy->imu_health_blocks_motion)
+  {
+    blocking_faults &= ~ROBOT_FAULT_IMU_SENSOR;
+  }
+  if (!policy->obstacle_health_blocks_motion)
+  {
+    blocking_faults &= ~ROBOT_FAULT_OBSTACLE_SENSOR;
+    blocking_inhibits &= ~ROBOT_MOTION_INHIBIT_OBSTACLE_SENSOR;
+  }
+  if (!policy->obstacle_front_blocks_motion)
+  {
+    blocking_inhibits &= ~ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT;
+  }
+
+  RobotState_Lock();
+  if (((RobotState)atomic_load(&state_value) == ROBOT_STATE_STANDBY) &&
+      (atomic_load(&active_faults) == ROBOT_FAULT_NONE) &&
+      !atomic_load(&command_seen))
+  {
+    atomic_store(&motion_blocking_faults, blocking_faults);
+    atomic_store(&motion_blocking_inhibits, blocking_inhibits);
+    configured = true;
+  }
+  RobotState_Unlock();
+  return configured;
 }
 
 /** @brief 原子更新后续命令新鲜度判断使用的超时毫秒数。 */
@@ -135,7 +191,7 @@ void RobotState_NotifyCommand(uint32_t now_ms)
 }
 
 /**
- * @brief 在无故障、无禁止且命令新鲜时将 STANDBY 原子切换到 ACTIVE。
+ * @brief 在无阻断型故障/禁止且命令新鲜时将 STANDBY 切换到 ACTIVE。
  * @return 条件满足且没有并发状态抢先改变时返回 true。
  */
 bool RobotState_RequestEnable(uint32_t now_ms)
@@ -151,8 +207,11 @@ bool RobotState_RequestEnable(uint32_t now_ms)
       atomic_store(&state_value, ROBOT_STATE_FAULT);
     }
   }
-  else if ((atomic_load(&active_faults) == ROBOT_FAULT_NONE) &&
-           (atomic_load(&motion_inhibits) == ROBOT_MOTION_INHIBIT_NONE) &&
+  else if (((atomic_load(&active_faults) &
+             atomic_load(&motion_blocking_faults)) == ROBOT_FAULT_NONE) &&
+           ((atomic_load(&motion_inhibits) &
+             atomic_load(&motion_blocking_inhibits)) ==
+            ROBOT_MOTION_INHIBIT_NONE) &&
            ((RobotState)atomic_load(&state_value) == ROBOT_STATE_STANDBY))
   {
     atomic_store(&state_value, ROBOT_STATE_ACTIVE);
@@ -169,7 +228,7 @@ void RobotState_RequestDisable(void)
   RobotState next_state;
 
   RobotState_Lock();
-  faults = atomic_load(&active_faults);
+  faults = atomic_load(&active_faults) & atomic_load(&motion_blocking_faults);
   if ((faults & ROBOT_FAULT_ESTOP) != 0U)
   {
     next_state = ROBOT_STATE_ESTOP;
@@ -185,11 +244,14 @@ void RobotState_RequestDisable(void)
 }
 
 /**
- * @brief 原子置位故障并推进状态：ESTOP 优先进入 ESTOP，其余进入 FAULT。
+ * @brief 原子置位故障；ESTOP 或其他阻断型故障才推进状态。
  * @note 故障只增不减，清除必须走显式 ClearFaults/故障复位命令。
  */
 void RobotState_RaiseFault(RobotFaultMask faults)
 {
+  /** 置位后仍属于运动阻断范围的故障集合。 */
+  uint32_t blocking_faults;
+
   if (faults == ROBOT_FAULT_NONE)
   {
     return;
@@ -197,11 +259,14 @@ void RobotState_RaiseFault(RobotFaultMask faults)
 
   RobotState_Lock();
   atomic_fetch_or(&active_faults, faults);
-  if ((faults & ROBOT_FAULT_ESTOP) != 0U)
+  blocking_faults =
+    atomic_load(&active_faults) & atomic_load(&motion_blocking_faults);
+  if ((blocking_faults & ROBOT_FAULT_ESTOP) != 0U)
   {
     atomic_store(&state_value, ROBOT_STATE_ESTOP);
   }
-  else if ((RobotState)atomic_load(&state_value) != ROBOT_STATE_ESTOP)
+  else if ((blocking_faults != ROBOT_FAULT_NONE) &&
+           ((RobotState)atomic_load(&state_value) != ROBOT_STATE_ESTOP))
   {
     atomic_store(&state_value, ROBOT_STATE_FAULT);
   }
@@ -210,8 +275,9 @@ void RobotState_RaiseFault(RobotFaultMask faults)
 
 /**
  * @brief 清除指定故障位并按剩余位重新计算状态。
- * @note 未清除的 ESTOP 或其他故障始终保持 ESTOP/FAULT；全部清除时只有当前
- *       已处于 FAULT/ESTOP 才回 STANDBY，ACTIVE/STANDBY 不受健康回调影响。
+ * @note 未清除的 ESTOP 或其他阻断型故障保持 ESTOP/FAULT；阻断型故障全部
+ *       清除时只有当前已处于 FAULT/ESTOP 才回 STANDBY，ACTIVE/STANDBY
+ *       不受健康回调影响。仅诊断故障不参与状态转换。
  */
 void RobotState_ClearFaults(RobotFaultMask faults)
 {
@@ -224,7 +290,8 @@ void RobotState_ClearFaults(RobotFaultMask faults)
 
   RobotState_Lock();
   atomic_fetch_and(&active_faults, ~faults);
-  remaining_faults = atomic_load(&active_faults);
+  remaining_faults =
+    atomic_load(&active_faults) & atomic_load(&motion_blocking_faults);
   if ((remaining_faults & ROBOT_FAULT_ESTOP) != 0U)
   {
     atomic_store(&state_value, ROBOT_STATE_ESTOP);
@@ -286,8 +353,8 @@ void RobotState_SetMotionInhibit(RobotMotionInhibitMask inhibits,
 /**
  * @brief 计算电机输出前的最终运动闸门。
  *
- * 必须同时满足 ACTIVE、无任何 active_faults、无任何 motion_inhibits 且命令未
- * 超时；任一条件失败均返回 false，调用者必须输出安全停止而不是沿用旧 PWM。
+ * 必须同时满足 ACTIVE、无阻断型故障、无阻断型禁止位且命令未超时；配置为仅
+ * 诊断的可选传感器故障不影响输出，其余条件失败时调用者必须安全停止。
  */
 bool RobotState_IsMotionAllowed(uint32_t now_ms)
 {
@@ -295,8 +362,11 @@ bool RobotState_IsMotionAllowed(uint32_t now_ms)
 
   RobotState_Lock();
   allowed = ((RobotState)atomic_load(&state_value) == ROBOT_STATE_ACTIVE) &&
-            (atomic_load(&active_faults) == ROBOT_FAULT_NONE) &&
-            (atomic_load(&motion_inhibits) == ROBOT_MOTION_INHIBIT_NONE) &&
+            ((atomic_load(&active_faults) &
+              atomic_load(&motion_blocking_faults)) == ROBOT_FAULT_NONE) &&
+            ((atomic_load(&motion_inhibits) &
+              atomic_load(&motion_blocking_inhibits)) ==
+             ROBOT_MOTION_INHIBIT_NONE) &&
             RobotState_IsCommandFresh(now_ms);
   RobotState_Unlock();
   return allowed;
@@ -315,8 +385,10 @@ RobotStateSnapshot RobotState_GetSnapshot(uint32_t now_ms)
   snapshot.command_seen = atomic_load(&command_seen);
   snapshot.motion_allowed =
     (snapshot.state == ROBOT_STATE_ACTIVE) &&
-    (snapshot.active_faults == ROBOT_FAULT_NONE) &&
-    (snapshot.motion_inhibits == ROBOT_MOTION_INHIBIT_NONE) &&
+    ((snapshot.active_faults & atomic_load(&motion_blocking_faults)) ==
+     ROBOT_FAULT_NONE) &&
+    ((snapshot.motion_inhibits & atomic_load(&motion_blocking_inhibits)) ==
+     ROBOT_MOTION_INHIBIT_NONE) &&
     RobotState_IsCommandFresh(now_ms);
   snapshot.estop_latched =
     (snapshot.active_faults & ROBOT_FAULT_ESTOP) != 0U;

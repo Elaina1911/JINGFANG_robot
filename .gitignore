@@ -26,6 +26,8 @@
 *.map
 *.hex
 *.bin
+!Releases/**/*.hex
+!Releases/**/*.bin
 *.lst
 *.list
 
