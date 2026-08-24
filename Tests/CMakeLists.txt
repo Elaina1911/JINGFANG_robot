@@ -331,6 +331,19 @@ target_include_directories(motor_output_test PRIVATE
 
 add_test(NAME motor_output_test COMMAND motor_output_test)
 
+add_executable(lift_actuator_test
+    lift_actuator_test.c
+    lift_actuator_board_stub.c
+    ../Firmware/Services/Src/lift_actuator.c
+)
+
+target_include_directories(lift_actuator_test PRIVATE
+    ../Firmware/Devices/Motor/Inc
+    ../Firmware/Services/Inc
+)
+
+add_test(NAME lift_actuator_test COMMAND lift_actuator_test)
+
 add_executable(tb6612_test
     tb6612_test.c
     MotorTest/Src/tb6612.c

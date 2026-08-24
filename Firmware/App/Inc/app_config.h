@@ -11,10 +11,11 @@
 #define APP_CONFIG_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                       5U /**< v5：建图调试允许可选传感器离线运动。 */
+#define APP_CONFIG_VERSION                       6U /**< v6：正式接入带 TTL 的升降杆串口控制。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -63,6 +64,14 @@
  * 不使用此门禁。
  */
 #define APP_MOTION_OUTPUT_ENABLED             1U
+
+/** @name 升降杆控制
+ * @brief DRV3 使用 PA1/FI、PA0/BI；运行命令必须周期刷新，断链自动双低。
+ * @{ */
+#define APP_LIFT_DEFAULT_HOLD_MS              300U /**< hold_ms=0 时采用的默认有效期。 */
+#define APP_LIFT_MIN_HOLD_MS                   50U /**< 非停止命令最短有效期。 */
+#define APP_LIFT_MAX_HOLD_MS                 1000U /**< 非停止命令最长有效期，禁止单帧长时间保持。 */
+/** @} */
 
 /** @name 建图调试运动策略
  * @brief 传感器仍初始化、采样、上报故障和遥测，但不阻断人工遥控运动。
@@ -168,6 +177,13 @@
     ((APP_WHEEL_FEEDBACK_SOURCE != APP_WHEEL_FEEDBACK_AB_HALL) && \
      (APP_WHEEL_FEEDBACK_SOURCE != APP_WHEEL_FEEDBACK_MT6701))
 #error "APP feature selections must be 0 or 1"
+#endif
+
+#if (APP_LIFT_MIN_HOLD_MS == 0U) || \
+    (APP_LIFT_DEFAULT_HOLD_MS < APP_LIFT_MIN_HOLD_MS) || \
+    (APP_LIFT_DEFAULT_HOLD_MS > APP_LIFT_MAX_HOLD_MS) || \
+    (APP_LIFT_MAX_HOLD_MS > UINT16_MAX)
+#error "APP lift command hold range is invalid"
 #endif
 
 #if (APP_IMU_TARGET_BAUDRATE == 0U) || (APP_IMU_SAMPLE_TIMEOUT_MS == 0U) || \

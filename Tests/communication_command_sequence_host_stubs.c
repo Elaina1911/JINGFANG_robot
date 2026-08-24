@@ -7,6 +7,7 @@
  */
 #include "chassis_protocol.h"
 #include "communication_internal.h"
+#include "lift_actuator.h"
 #include "robot_state.h"
 
 #include <string.h>
@@ -18,6 +19,11 @@ uint32_t test_last_notify_ms;
 uint8_t test_last_sent_frame_type;
 ChassisCommand test_last_published_command;
 uint32_t test_clear_faults_count;
+uint32_t test_lift_submit_count;
+LiftActuatorAction test_lift_last_action;
+uint8_t test_lift_last_source;
+uint16_t test_lift_last_hold_ms;
+uint32_t test_lift_last_command_ms;
 
 uint32_t Platform_TimeMilliseconds(void)
 {
@@ -52,6 +58,19 @@ bool ChassisCommandMailbox_Publish(const ChassisCommand *command)
 
   test_command_publish_count++;
   test_last_published_command = *command;
+  return true;
+}
+
+bool LiftActuator_SubmitCommand(LiftActuatorAction action,
+                                uint8_t source,
+                                uint16_t hold_ms,
+                                uint32_t now_ms)
+{
+  test_lift_submit_count++;
+  test_lift_last_action = action;
+  test_lift_last_source = source;
+  test_lift_last_hold_ms = hold_ms;
+  test_lift_last_command_ms = now_ms;
   return true;
 }
 

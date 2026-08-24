@@ -1,6 +1,6 @@
 # JINGFANG 轮式机器人固件推进记录
 
-最后更新：2026-08-17
+最后更新：2026-08-24
 
 ## 使用方式
 
@@ -27,7 +27,8 @@
 - 任务优先级：系统安全任务 High；通信、避障和 IMU 任务 AboveNormal。
 - 底盘几何：两动力轮差速转向，轮径 130 mm，轮距 300 mm，控制和里程计按该基线换算。
 - 两轮电机：RZ7889，DRV1 左轮 PA7/PA6、DRV2 右轮 PA3/PA2，5 kHz 双输入 PWM；
-  DRV3 升降杆使用 PA1/PA0 GPIO，默认双低。
+  DRV3 升降杆使用 PA1/PA0 GPIO，默认双低；正式 App 通过 `CMD_LIFT_CONTROL(0x16)`
+  非阻塞控制，并以 50~1000 ms 独立 TTL 防止断链持续输出。
 - 两路 AB 霍尔为当前正式默认反馈：DRV1 `A=PC5/B=PC4`、DRV2
   `A=PC7/B=PC6`，由 `APP_WHEEL_FEEDBACK_SOURCE` 选择。
 - 新板保留两路 MT6701：左轮 SPI1 `SCK=PA5/DO=PB4/CSN=PA4`，右轮 SPI2
@@ -79,6 +80,7 @@
 | 2026-08-19 | 新增 `CMD_MANUAL_CONTROL(0x15)`：支持归一化摇杆或前后左右方向键，统一转换到既有 Twist/latest-value 控制链；增加中位死区、MANUAL 模式约束、STANDBY 零速预装、序号/TTL/冲突按键校验和上位机完整帧示例 | 25/25 主机测试通过，正式固件编译通过；Flash 150,692 B，DTCM 43,576 B，RAM_D2 2,144 B |
 | 2026-08-19 | 正式 App 开启 `APP_MOTION_OUTPUT_ENABLED=1`；新增 `APP_WHEEL_FEEDBACK_SOURCE` 宏，在 `APP_WHEEL_FEEDBACK_MT6701` 与 `APP_WHEEL_FEEDBACK_AB_HALL` 间切换，控制、里程计和遥测统一跟随 | 主机测试、正式固件编译通过；运动仍受 RobotState、ToF、急停、命令超时和最终 PWM 安全闸门约束 |
 | 2026-08-24 | 增加建图调试运动策略：IMU/ToF 离线和 ToF 前方阻挡保留诊断与遥测但不再阻断人工遥控；急停、250 ms 命令超时、AB 霍尔反馈和硬件/控制故障继续强制生效 | 新增状态机策略回归；25/25 主机测试与正式固件构建通过；发布于 `Releases/2026-08-24-mapping-ab-hall/` |
+| 2026-08-24 | 正式接入 DRV3 升降杆串口控制：新增 `CMD_LIFT_CONTROL(0x16)`、`TELEM_LIFT_STATE(0x89)`、PA1/PA0 板级驱动和非阻塞 latest-value 服务；上电双低，TTL/急停/关键故障停机，换向跨周期双低，安全解除不恢复旧命令 | `lift_actuator_test`、协议/命令边界测试；26/26 主机测试和正式固件编译通过 |
 
 ## 已废弃：串口图片协议
 

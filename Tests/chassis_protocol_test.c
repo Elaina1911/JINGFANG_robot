@@ -266,7 +266,7 @@ static void CaptureEvent(const ChassisProtocolEvent *event, void *context)
   }
 }
 
-/** @brief 验证协议描述表只把七类上位机请求标记为命令。 */
+/** @brief 验证协议描述表只把八类上位机请求标记为命令。 */
 static void TestTypeDirections(void)
 {
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST));
@@ -275,6 +275,7 @@ static void TestTypeDirections(void)
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_PARAM_GET));
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_TIME_SYNC));
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL));
+  assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_LIFT_CONTROL));
   assert(ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_CMD_ESTOP));
   assert(!ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_TELEM_IMU));
   assert(!ChassisProtocol_IsCommandType(CHASSIS_PROTOCOL_ACK));
@@ -324,6 +325,15 @@ static void TestEncodeKnownFrames(void)
                                      frame, sizeof(frame), &frame_length));
   assert(frame_length == 22U);
   assert(frame[6] == CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH);
+
+  assert(ChassisProtocol_EncodeFrame(CHASSIS_PROTOCOL_VERSION,
+                                     CHASSIS_PROTOCOL_CMD_LIFT_CONTROL,
+                                     0x24U,
+                                     CHASSIS_PROTOCOL_FLAG_ACK_REQ,
+                                     payload,
+                                     CHASSIS_PROTOCOL_LIFT_CONTROL_PAYLOAD_LENGTH,
+                                     frame, sizeof(frame), &frame_length));
+  assert(frame_length == 14U);
 
   assert(ChassisProtocol_EncodeFrame(CHASSIS_PROTOCOL_VERSION,
                                      CHASSIS_PROTOCOL_TELEM_BASE_STATE,
@@ -390,9 +400,18 @@ static void TestEncodeKnownFrames(void)
                                      frame, sizeof(frame), &frame_length));
   assert(frame_length == 22U);
 
+  assert(ChassisProtocol_EncodeFrame(CHASSIS_PROTOCOL_VERSION,
+                                     CHASSIS_PROTOCOL_TELEM_LIFT_STATE,
+                                     0x3BU,
+                                     CHASSIS_PROTOCOL_FLAG_RESPONSE,
+                                     payload,
+                                     CHASSIS_PROTOCOL_TELEM_LIFT_PAYLOAD_LENGTH,
+                                     frame, sizeof(frame), &frame_length));
+  assert(frame_length == 22U);
+
   assert(!ChassisProtocol_EncodeFrame(CHASSIS_PROTOCOL_VERSION,
                                       CHASSIS_PROTOCOL_CMD_PARAM_SET,
-                                      0x3BU,
+                                      0x3CU,
                                       0U,
                                       payload, 12U,
                                       frame, sizeof(frame), &frame_length));

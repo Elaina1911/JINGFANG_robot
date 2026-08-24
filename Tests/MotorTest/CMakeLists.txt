@@ -68,6 +68,7 @@ target_sources(JINGFANG_motor_test PRIVATE
     ../../Firmware/Devices/MT6701/Src/mt6701_board.c
     ../../Firmware/Devices/Motor/Src/rz7889.c
     ../../Firmware/Devices/Motor/Src/motor_board.c
+    ../../Firmware/Devices/Motor/Src/lift_board.c
 )
 target_include_directories(JINGFANG_motor_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../LiftTest/Inc

@@ -13,6 +13,7 @@
 #include "communication.h"
 #include "encoder.h"
 #include "imu.h"
+#include "lift_actuator.h"
 #include "magnetic_encoder.h"
 #include "motor_output.h"
 #include "obstacle.h"
@@ -63,6 +64,26 @@ static const ChassisControllerConfig app_chassis_controller_config = {
     .output_max = APP_HEADING_PID_OUTPUT_MAX
   }
 };
+
+/**
+ * @brief 判断哪些全局故障必须立即停止升降杆。
+ *
+ * IMU/ToF 与底盘命令超时不参与升降杆 TTL；升降杆有独立刷新超时。急停、调度、
+ * 控制、硬件、通信和内部故障仍然阻断，避免关键系统异常时保持 DRV3 输出。
+ */
+static bool App_LiftSafetyStopRequired(uint32_t now_ms)
+{
+  const RobotFaultMask blocking_faults =
+      ROBOT_FAULT_SCHEDULER |
+      ROBOT_FAULT_CONTROL_OVERRUN |
+      ROBOT_FAULT_HARDWARE |
+      ROBOT_FAULT_COMMUNICATION |
+      ROBOT_FAULT_INTERNAL;
+  RobotStateSnapshot snapshot = RobotState_GetSnapshot(now_ms);
+
+  return snapshot.estop_latched ||
+         ((snapshot.active_faults & blocking_faults) != 0U);
+}
 
 /** @brief 读取当前二选一轮速服务的统一快照。 */
 static bool App_GetWheelFeedback(WheelSpeedFeedbackSnapshot *feedback)
@@ -228,6 +249,11 @@ void App_Run(void *argument)
     RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);
     Platform_Panic();
   }
+  if (!LiftActuator_Init())
+  {
+    RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);
+    Platform_Panic();
+  }
   if (!ChassisController_Init(&chassis_controller,
                               &app_chassis_controller_config))
   {
@@ -271,6 +297,7 @@ void App_Run(void *argument)
     now_ms = Platform_TimeMilliseconds();
     /* 先推进故障状态，再采样反馈，执行唯一控制主链，最后复核安全闸门。 */
     RobotState_Update(now_ms);
+    LiftActuator_Update(now_ms, App_LiftSafetyStopRequired(now_ms));
 #if (APP_WHEEL_FEEDBACK_SOURCE == APP_WHEEL_FEEDBACK_MT6701)
     MagneticEncoder_Update(now_ms);
 #else

@@ -74,6 +74,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Services/Src/chassis_command_mailbox.c
     Firmware/Services/Src/encoder.c
     Firmware/Services/Src/imu.c
+    Firmware/Services/Src/lift_actuator.c
     Firmware/Services/Src/magnetic_encoder.c
     Firmware/Services/Src/robot_state.c
     Firmware/Services/Src/obstacle.c
@@ -86,6 +87,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Control/Src/wheel_speed_estimator.c
     Firmware/Devices/Motor/Src/rz7889.c
     Firmware/Devices/Motor/Src/motor_board.c
+    Firmware/Devices/Motor/Src/lift_board.c
     Firmware/Devices/Encoder/Src/quadrature_decoder.c
     Firmware/Devices/Encoder/Src/encoder_board.c
     Firmware/Devices/IMU/Src/hiwonder_imu.c

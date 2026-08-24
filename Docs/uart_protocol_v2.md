@@ -63,6 +63,7 @@
 | `0x13` | `CMD_PARAM_GET` | 运行参数查询 |
 | `0x14` | `CMD_TIME_SYNC` | 可选时间同步 |
 | `0x15` | `CMD_MANUAL_CONTROL` | 遥控摇杆/方向键速度 |
+| `0x16` | `CMD_LIFT_CONTROL` | 升降杆停止/上升/下降 latest-value 控制 |
 | `0x1F` | `CMD_ESTOP` | 急停/急停释放，最高优先级 |
 
 ### STM32H7 → 上位机
@@ -77,6 +78,8 @@
 | `0x85` | `EVENT_FAULT` | 故障/恢复事件 |
 | `0x86` | `ACK` | 仅用于模式/参数/急停等低频命令确认 |
 | `0x87` | `NACK` | 命令拒绝或解析失败 |
+| `0x88` | `PARAM_VALUE` | 参数查询/校验结果 |
+| `0x89` | `TELEM_LIFT_STATE` | 升降杆请求、实际输出和停机原因 |
 
 ## 命令语义
 
@@ -243,6 +246,7 @@ payload 固定 12 字节。摇杆轴和方向键二选一：当 `buttons != 0` �
 - `cmd_vel` → `CMD_CHASSIS_TWIST`
 - 手动/自动模式切换 → `CMD_MODE`
 - 急停按钮 → `CMD_ESTOP`
+- 升降按钮/摇杆 → `CMD_LIFT_CONTROL`（运行期间持续刷新）
 
 ### 回传
 
@@ -251,6 +255,7 @@ payload 固定 12 字节。摇杆轴和方向键二选一：当 `buttons != 0` �
 - `TELEM_TOF` → 近距离避障与回仓策略
 - `TELEM_BATTERY` → 电量与告警
 - `EVENT_FAULT` → 故障弹窗和日志
+- `TELEM_LIFT_STATE` → 升降方向、命令 TTL 和停机原因；不能当作高度反馈
 
 ## 实现版帧定义
 
@@ -485,7 +490,61 @@ AA 55 02 15 14 00 0C 00 00 00 00 00 F4 01 96 00 00 08 00 00 4F 48
 - 模式错误、STANDBY 中非零控制、运动门禁关闭均返回 `BAD_STATE`；
 - 收到模式 ACK 之前不得发送非零速度，收到 NACK 时保持持续发送零速或停止发送。
 
-#### 2.7 `CMD_ESTOP` `0x1F`
+#### 2.7 `CMD_LIFT_CONTROL` `0x16`
+
+升降杆 DRV3 的 latest-value 控制命令，payload 固定 4 字节。正式硬件输出为
+`PA1/DRV3_FI`、`PA0/DRV3_BI`；上位机只发送动作，不直接控制 GPIO。
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `action` | `uint8` | `0=STOP`、`1=UP`、`2=DOWN` |
+| 1 | `source` | `uint8` | 来源编号，与 MODE 的 source 建议值相同 |
+| 2 | `hold_ms` | `uint16` | UP/DOWN 有效期；STOP 必须为 0 |
+
+`UP/DOWN` 的 `hold_ms=0` 会使用固件默认值 300 ms；显式值必须为 50~1000 ms。
+上位机建议每 100 ms 刷新一次运行命令，每帧使用整个命令流中递增的新 `SEQ`。
+重复 `SEQ` 只视为重传，不会刷新升降 TTL。松开按键必须立即发送 `STOP`，不能
+只等待超时。
+
+输出映射：
+
+| action | PA1/FI | PA0/BI | 含义 |
+| --- | --- | --- | --- |
+| `STOP` | 低 | 低 | coast/停止 |
+| `UP` | 高 | 低 | 上升 |
+| `DOWN` | 低 | 高 | 下降 |
+
+固件禁止 FI/BI 同时为高。UP 与 DOWN 直接换向时，先保持一个 10 ms App 周期的
+双低，再应用反方向。上电默认双低；TTL 到期、急停、调度/控制/硬件/通信/内部
+故障都会双低。安全条件解除后不会恢复旧命令，必须收到新的升降命令。
+
+该命令不刷新底盘 `CMD_CHASSIS_TWIST` 的 250 ms 看门狗，也不要求底盘处于
+ACTIVE，因此在 STANDBY 可独立操作升降杆。IMU/ToF 离线不阻断升降杆。
+
+若请求 ACK，成功响应的 `detail` 布局为：bit0..7=实际接受的 action、
+bit8..15=source、bit16..31=实际 hold_ms（可用于确认默认值展开结果）。ACK 只
+表示命令已被接收；是否因安全条件保持 STOP 必须读取 `TELEM_LIFT_STATE`。
+
+Python payload 打包：
+
+```python
+payload = struct.pack('<BBH', action, source, hold_ms)
+```
+
+可直接用于串口助手核对的完整帧：
+
+```text
+# 上升，REMOTE(6)，300 ms，SEQ=0x20，ACK_REQ
+AA 55 02 16 20 01 04 00 01 06 2C 01 18 0C
+
+# 停止，REMOTE(6)，SEQ=0x21，ACK_REQ
+AA 55 02 16 21 01 04 00 00 06 00 00 05 3C
+
+# 下降，REMOTE(6)，300 ms，SEQ=0x22，不请求逐帧 ACK
+AA 55 02 16 22 00 04 00 02 06 2C 01 89 51
+```
+
+#### 2.8 `CMD_ESTOP` `0x1F`
 
 | 偏移 | 字段 | 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -763,6 +822,33 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 - bit2：`READ_ONLY`
 - bit3..7：保留
 
+#### 3.9 `TELEM_LIFT_STATE` `0x89`
+
+固定 12 字节，与 `TELEM_BASE_STATE` 一起按基础状态周期发送。升降杆没有外部
+位置或限位输入，`actual_action` 只表示 MCU 当前写入 DRV3 的方向，不能据此
+断言已经到顶、到底或处于某个高度。
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `stamp_ms` | `uint32` | 本地单调时基 |
+| 4 | `actual_action` | `uint8` | 当前实际 GPIO 输出动作 |
+| 5 | `requested_action` | `uint8` | 最近一次上位机请求动作 |
+| 6 | `source` | `uint8` | 最近命令来源 |
+| 7 | `status_flags` | `uint8` | 状态与停机原因位图 |
+| 8 | `command_age_ms` | `uint16` | 最近命令年龄；未收到过命令为 65535 |
+| 10 | `hold_ms` | `uint16` | 最近运行命令的实际有效期 |
+
+`status_flags`：
+
+- bit0 `INITIALIZED`：升降服务和双低初始化完成；
+- bit1 `COMMAND_SEEN`：至少收到过一条合法升降命令；
+- bit2 `COMMAND_FRESH`：UP/DOWN 命令仍在 TTL 内；
+- bit3 `TIMEOUT_STOP`：因升降 TTL 到期停止；
+- bit4 `SAFETY_STOP`：因急停/关键故障停止，旧命令已作废；
+- bit5 `DRIVER_ERROR`：板级写入失败并执行双低兜底；
+- bit6 `MAILBOX_ERROR`：无锁命令快照连续读取失败并执行双低兜底；
+- bit7：保留。
+
 ### 4. 参数 ID 建议
 
 | ID | 名称 | 类型 | 说明 |
@@ -794,8 +880,8 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 1. 帧头必须是 `AA 55`；
 2. `LEN` 必须等于对应 `TYPE` 的固定长度；
 3. `CRC` 错误直接丢弃；
-4. `CMD_CHASSIS_TWIST` 或 `CMD_MANUAL_CONTROL` 到达后覆盖上一条最新值；
-5. `CMD_MODE`、`CMD_PARAM_SET`、`CMD_MANUAL_CONTROL`、`CMD_ESTOP` 和 `CMD_TIME_SYNC` 可以回 `ACK/NACK`；
+4. `CMD_CHASSIS_TWIST`、`CMD_MANUAL_CONTROL` 和 `CMD_LIFT_CONTROL` 分别覆盖各自执行器的 latest-value；
+5. `CMD_MODE`、`CMD_PARAM_SET`、`CMD_MANUAL_CONTROL`、`CMD_LIFT_CONTROL`、`CMD_ESTOP` 和 `CMD_TIME_SYNC` 可以回 `ACK/NACK`；
 6. 遥测帧不需要对方确认；
 7. 任何超过 `LEN_MAX` 的帧直接丢弃并重同步。
 
@@ -807,10 +893,12 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 | --- | --- | --- | --- |
 | `CMD_CHASSIS_TWIST` | 22 B | 20~50 Hz | 3.5~8.8 kbps |
 | `CMD_MANUAL_CONTROL` | 22 B | 20~50 Hz | 3.5~8.8 kbps |
+| `CMD_LIFT_CONTROL` | 14 B | 运行时建议 10 Hz | 1.1 kbps |
 | `TELEM_WHEEL_ODOM` | 46 B | 20~50 Hz | 7.4~18.4 kbps |
 | `TELEM_IMU` | 56 B | 20~50 Hz | 9.0~22.4 kbps |
 | `TELEM_TOF` | 36 B | 10~20 Hz | 2.9~5.8 kbps |
 | `TELEM_BASE_STATE` | 34 B | 5~10 Hz | 1.4~2.7 kbps |
+| `TELEM_LIFT_STATE` | 22 B | 5~10 Hz | 0.9~1.8 kbps |
 | `TELEM_BATTERY` | 26 B | 暂不发送 | 0 |
 
 当前 USART3 固定为 921600、8N1；若临时降到 115200，只应保留紧凑状态和低频遥测，
@@ -824,6 +912,7 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 4. 故障恢复后不得自动恢复旧速度，只能重新下发命令；
 5. 直行航向保持只做“修正”，不替代轮速闭环；
 6. 图像传输完全不属于这条底盘链路，底盘串口只承载控制、遥测、事件和参数。
+7. 升降杆运行命令最长只保持 1000 ms；上位机失联、急停或关键故障后自动双低，解除后不恢复旧动作。
 
 ## 迁移建议
 

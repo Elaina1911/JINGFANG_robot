@@ -201,6 +201,8 @@ bool Communication_SendWheelOdom(uint32_t now_ms);
 bool Communication_SendImu(uint32_t now_ms);
 /** @brief 发送从左侧到右侧五路 ToF 样本及可用位。 */
 bool Communication_SendTof(uint32_t now_ms);
+/** @brief 发送升降杆请求、实际输出、TTL 和停机原因。 */
+bool Communication_SendLiftState(uint32_t now_ms);
 /** @brief 按各路 deadline 批量发送到期遥测，随后推进下一截止时间。 */
 void Communication_SendDueTelemetry(uint32_t now_ms);
 /** @brief 计算距离下一路遥测 deadline 的等待毫秒数。 */

@@ -4,6 +4,7 @@
 
 #include "app_config.h"
 #include "chassis_command_mailbox.h"
+#include "lift_actuator.h"
 #include "platform.h"
 #include "robot_state.h"
 
@@ -377,6 +378,88 @@ static bool Communication_HandleManualControl(
 }
 
 /**
+ * @brief 校验并发布升降杆 STOP/UP/DOWN latest-value 命令。
+ *
+ * UP/DOWN 的 hold_ms=0 使用产品默认值，其余必须位于编译期安全范围。该命令
+ * 只刷新升降杆自己的 TTL，不调用 RobotState_NotifyCommand，因此不能意外延长
+ * 正在运行的底盘速度命令。ACK detail 回显实际 action/source/hold_ms。
+ */
+static bool Communication_HandleLiftControl(
+    const ChassisProtocolEvent *event,
+    uint32_t now_ms,
+    uint8_t *response_status)
+{
+  uint8_t action_raw = 0U;
+  uint8_t source = 0U;
+  uint16_t hold_ms = 0U;
+  LiftActuatorAction action;
+  uint32_t ack_detail;
+
+  if ((event == NULL) || (response_status == NULL))
+  {
+    return false;
+  }
+
+  if (!Communication_ReadU8(&event->frame, 0U, &action_raw) ||
+      !Communication_ReadU8(&event->frame, 1U, &source) ||
+      !Communication_ReadU16(&event->frame, 2U, &hold_ms))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_LENGTH;
+    return false;
+  }
+
+  if (action_raw > (uint8_t)LIFT_ACTUATOR_ACTION_DOWN)
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
+    return false;
+  }
+  action = (LiftActuatorAction)action_raw;
+
+  if (action == LIFT_ACTUATOR_ACTION_STOP)
+  {
+    if (hold_ms != 0U)
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
+      return false;
+    }
+  }
+  else
+  {
+    if (hold_ms == 0U)
+    {
+      hold_ms = APP_LIFT_DEFAULT_HOLD_MS;
+    }
+    if ((hold_ms < APP_LIFT_MIN_HOLD_MS) ||
+        (hold_ms > APP_LIFT_MAX_HOLD_MS))
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
+      return false;
+    }
+  }
+
+  if (!LiftActuator_SubmitCommand(action, source, hold_ms, now_ms))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_STATE;
+    return false;
+  }
+
+  Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
+  ack_detail = (uint32_t)action_raw |
+               ((uint32_t)source << 8U) |
+               ((uint32_t)hold_ms << 16U);
+  if (Communication_FrameHasAckRequest(&event->frame) &&
+      !Communication_SendAck(event->frame.type, event->frame.sequence,
+                             CHASSIS_PROTOCOL_STATUS_OK, ack_detail))
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_INTERNAL;
+    return false;
+  }
+
+  *response_status = CHASSIS_PROTOCOL_STATUS_OK;
+  return true;
+}
+
+/**
  * @brief 执行底盘运行模式切换和使能申请。
  *
  * ACTIVE/MANUAL/DOCK_ASSIST 必须已有新鲜速度命令，避免一条孤立使能命令恢复
@@ -484,6 +567,9 @@ static bool Communication_HandleMode(const ChassisProtocolEvent *event,
       communication_context.motion_armed = false;
       communication_context.current_mode = mode;
       communication_context.current_source = source;
+      /* 覆盖仍在 TTL 内的升降动作，急停解除后不得恢复旧方向。 */
+      (void)LiftActuator_SubmitCommand(LIFT_ACTUATOR_ACTION_STOP,
+                                       source, 0U, now_ms);
       RobotState_AssertEstop();
       RobotState_RequestDisable();
       accepted = true;
@@ -562,6 +648,9 @@ static bool Communication_HandleEstop(const ChassisProtocolEvent *event,
   {
     case 0U:
       communication_context.current_mode = COMMUNICATION_MODE_ESTOP_ASSERT;
+      /* 即使急停与释放都发生在一个 App 周期内，也先作废旧升降动作。 */
+      (void)LiftActuator_SubmitCommand(LIFT_ACTUATOR_ACTION_STOP,
+                                       source, 0U, now_ms);
       RobotState_AssertEstop();
       RobotState_RequestDisable();
       break;
@@ -701,6 +790,18 @@ bool Communication_HandleCommandFrame(const ChassisProtocolEvent *event,
 
     case CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL:
       if (!Communication_HandleManualControl(event, now_ms, &status))
+      {
+        if (Communication_FrameHasAckRequest(&event->frame))
+        {
+          (void)Communication_SendNack(event->frame.type, event->frame.sequence,
+                                       status, 0U);
+        }
+        return false;
+      }
+      return true;
+
+    case CHASSIS_PROTOCOL_CMD_LIFT_CONTROL:
+      if (!Communication_HandleLiftControl(event, now_ms, &status))
       {
         if (Communication_FrameHasAckRequest(&event->frame))
         {

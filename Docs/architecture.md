@@ -157,15 +157,24 @@ current FI/BI mapping is FI=PA1 and BI=PA0, both configured as low-speed GPIO
 outputs with a safe low boot state. Bench testing confirmed that FI=1/BI=0
 raises the lift. The actuator provides its own end-of-travel protection, so the
 MCU does not need external limit-switch or endpoint-position handling. The
-formal lift service must still provide command validation, FI/BI mutual
-exclusion, a command timeout and an explicit FI=BI=0 stop state;
-it is intentionally excluded from chassis kinematics, wheel PID and odometry.
-Before that formal service is connected, `Tests/LiftTest/` provides a separate
-one-shot bring-up firmware. It drives DRV3 with mutually-exclusive GPIO high/
-low levels. The standalone target applies one 32-second FI-direction raising run
-and then coasts forever. The RZ7889 motor-test target reuses the same bounded
-lift step and only after it finishes runs the two-wheel PID for 7 seconds. Both
-targets stay outside the formal chassis App. Because no
+formal App now owns DRV3 through `LiftBoard` and the non-blocking
+`LiftActuator` service. `CMD_LIFT_CONTROL(0x16)` publishes a latest-value
+STOP/UP/DOWN request with a bounded 50..1000 ms TTL; the App task is the only
+normal hardware writer. A direction reversal first holds FI=BI=0 for one full
+10 ms App period. Timeout, estop and critical system faults force double-low,
+and a safety-stopped command is invalidated so it cannot resume after fault
+release. Lift commands do not refresh the chassis Twist watchdog. The service
+is intentionally excluded from chassis kinematics, wheel PID and odometry.
+`TELEM_LIFT_STATE(0x89)` reports the requested and applied direction plus the
+stop reason, but never claims a physical height because no position feedback is
+available.
+
+`Tests/LiftTest/` remains a separate one-shot pin/direction bring-up firmware.
+It drives DRV3 with mutually-exclusive GPIO high/low levels. The standalone
+target applies one 32-second FI-direction raising run and then coasts forever.
+The RZ7889 motor-test target reuses the same bounded lift step and only after it
+finishes runs the two-wheel PID for 7 seconds. Both test targets stay outside
+the formal chassis App. Because no
 endpoint feedback is exposed to the MCU, the test reports direction but does
 not infer whether the mechanism is currently at an endpoint.
 

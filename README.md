@@ -21,7 +21,8 @@ JINGFANG Robot 固件运行在 **STM32H723** 主控上，使用 FreeRTOS，主�
 - 可选执行 IMU 航向保持；
 - 管理命令超时、故障、急停和避障安全状态；
 - 驱动左右 RZ7889 电机；
-- 通过 USART3 回传底盘状态、轮速里程计、IMU 和 ToF 遥测。
+- 通过独立 TTL 串口命令控制 DRV3 升降杆，上电/断链/急停保持双低；
+- 通过 USART3 回传底盘状态、轮速里程计、IMU、ToF 和升降状态遥测。
 
 工程软件分层：
 
@@ -30,7 +31,7 @@ App
   启动、总配置、固定周期主控制链
 
 Services
-  通信、状态机、编码器、IMU、ToF、命令邮箱
+  通信、状态机、编码器、IMU、ToF、升降杆、命令邮箱
 
 Control
   运动学、PID、轮速闭环、电机输出
@@ -39,7 +40,7 @@ Protocol
   UART V2 帧编解码
 
 Devices
-  电机、编码器、IMU、ToF 具体器件驱动
+  电机、升降杆 GPIO、编码器、IMU、ToF 具体器件驱动
 
 Platform
   STM32 HAL、I2C、UART DMA、CRC、系统时间
@@ -105,7 +106,7 @@ Releases/2026-08-24-mapping-ab-hall/
 6. 独立验证 IMU；
 7. 独立验证 ToF；
 8. 车轮悬空后运行电机测试；
-9. 如使用升降杆，单独运行 `LiftTest`；
+9. 首次接线用独立 `LiftTest` 核对方向，随后用正式协议 `CMD_LIFT_CONTROL(0x16)` 验证超时与急停；
 10. 检查电机方向和编码器正负号；
 11. 验证急停和命令超时；
 12. 最后才允许开启正式运动门禁；

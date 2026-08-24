@@ -12,6 +12,7 @@
 
 #include "app_config.h"
 #include "communication_internal.h"
+#include "lift_actuator.h"
 
 /** @brief 通信命令模块导出的共享上下文定义。 */
 CommunicationContext communication_context;
@@ -23,6 +24,11 @@ extern uint32_t test_last_notify_ms;
 extern uint8_t test_last_sent_frame_type;
 extern ChassisCommand test_last_published_command;
 extern uint32_t test_clear_faults_count;
+extern uint32_t test_lift_submit_count;
+extern LiftActuatorAction test_lift_last_action;
+extern uint8_t test_lift_last_source;
+extern uint16_t test_lift_last_hold_ms;
+extern uint32_t test_lift_last_command_ms;
 
 /** @brief 测试断言失败时打印具体条件。 */
 #define CHECK(condition)                                                        \
@@ -244,6 +250,102 @@ static int TestManualInputValidation(void)
 }
 
 /**
+ * @brief 验证升降命令使用独立 TTL，且不会刷新底盘运动命令看门狗。
+ */
+static int TestLiftControlCommand(void)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_LIFT_CONTROL_PAYLOAD_LENGTH] = {
+    LIFT_ACTUATOR_ACTION_UP, 6U, 0U, 0U
+  };
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  test_lift_submit_count = 0U;
+  test_command_notify_count = 0U;
+  test_sent_frame_count = 0U;
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_LIFT_CONTROL;
+  event.frame.sequence = 60U;
+  event.frame.flags = CHASSIS_PROTOCOL_FLAG_ACK_REQ;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleCommandFrame(&event, 500U));
+  CHECK(test_lift_submit_count == 1U);
+  CHECK(test_lift_last_action == LIFT_ACTUATOR_ACTION_UP);
+  CHECK(test_lift_last_source == 6U);
+  CHECK(test_lift_last_hold_ms == APP_LIFT_DEFAULT_HOLD_MS);
+  CHECK(test_lift_last_command_ms == 500U);
+  CHECK(test_command_notify_count == 0U);
+  CHECK(test_sent_frame_count == 1U);
+  CHECK(test_last_sent_frame_type == CHASSIS_PROTOCOL_ACK);
+
+  /* 同一序号重传只补 ACK，不能延长升降 TTL。 */
+  CHECK(Communication_HandleCommandFrame(&event, 700U));
+  CHECK(test_lift_submit_count == 1U);
+  return 0;
+}
+
+/** @brief 验证非法动作、超长 TTL 和 STOP 非零 TTL 均无业务副作用。 */
+static int TestLiftControlValidation(void)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_LIFT_CONTROL_PAYLOAD_LENGTH] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  test_lift_submit_count = 0U;
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_LIFT_CONTROL;
+  event.frame.sequence = 70U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  payload[0] = 3U;
+  CHECK(!Communication_HandleCommandFrame(&event, 800U));
+  CHECK(test_lift_submit_count == 0U);
+  CHECK(!communication_context.last_command_frame_valid);
+
+  payload[0] = LIFT_ACTUATOR_ACTION_UP;
+  WriteU16Le(&payload[2], (uint16_t)(APP_LIFT_MAX_HOLD_MS + 1U));
+  CHECK(!Communication_HandleCommandFrame(&event, 800U));
+  CHECK(test_lift_submit_count == 0U);
+
+  payload[0] = LIFT_ACTUATOR_ACTION_STOP;
+  WriteU16Le(&payload[2], 1U);
+  CHECK(!Communication_HandleCommandFrame(&event, 800U));
+  CHECK(test_lift_submit_count == 0U);
+  return 0;
+}
+
+/** @brief 验证急停命令会同步覆盖仍在 TTL 内的升降方向。 */
+static int TestEstopCancelsLiftCommand(void)
+{
+  uint8_t payload[4] = {0U, 2U, 6U, 0U};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  test_lift_submit_count = 0U;
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_ESTOP;
+  event.frame.sequence = 80U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleCommandFrame(&event, 900U));
+  CHECK(test_lift_submit_count == 1U);
+  CHECK(test_lift_last_action == LIFT_ACTUATOR_ACTION_STOP);
+  CHECK(test_lift_last_source == 2U);
+  CHECK(test_lift_last_hold_ms == 0U);
+  return 0;
+}
+
+/**
  * @brief 验证重复 Twist 只补发 ACK，不重复发布命令或刷新运动 TTL。
  */
 static int TestDuplicateTwistDoesNotRefreshTtl(void)
@@ -370,6 +472,9 @@ int main(void)
   CHECK(TestManualStandbyNeutralStaging() == 0);
   CHECK(TestManualButtonConflict() == 0);
   CHECK(TestManualInputValidation() == 0);
+  CHECK(TestLiftControlCommand() == 0);
+  CHECK(TestLiftControlValidation() == 0);
+  CHECK(TestEstopCancelsLiftCommand() == 0);
   CHECK(TestMotionOutputGate() == 0);
   CHECK(TestInvalidModeHasNoClearFaultSideEffect() == 0);
   puts("communication_command_sequence_test: PASS");

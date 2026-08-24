@@ -6,13 +6,14 @@
 #include "chassis_kinematics.h"
 #include "encoder.h"
 #include "imu.h"
+#include "lift_actuator.h"
 #include "magnetic_encoder.h"
 #include "obstacle.h"
 #include "robot_state.h"
 
 /**
  * @file communication_telemetry.c
- * @brief 底盘状态、里程计、IMU、ToF 和电池遥测组包与调度。
+ * @brief 底盘状态、里程计、IMU、ToF 和升降杆遥测组包与调度。
  *
  * 该模块只读取各服务的 latest snapshot 并编码发送，不改变控制状态。
  */
@@ -417,6 +418,36 @@ bool Communication_SendTof(uint32_t now_ms)
                                  payload, sizeof(payload));
 }
 
+/**
+ * @brief 发送升降杆指令、实际输出、命令年龄和停机原因。
+ *
+ * 升降杆没有位置或限位反馈，因此 actual_action 只表示 MCU 当前写入 DRV3 的
+ * 方向，不代表杆体已经到达目标高度。命令年龄未建立时编码为 65535 ms。
+ */
+bool Communication_SendLiftState(uint32_t now_ms)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_TELEM_LIFT_PAYLOAD_LENGTH] = {0};
+  LiftActuatorSnapshot snapshot = {0};
+  uint16_t command_age_ms = UINT16_MAX;
+
+  if (LiftActuator_GetSnapshot(now_ms, &snapshot))
+  {
+    command_age_ms = (uint16_t)Communication_ClampElapsedToU16(
+        snapshot.command_age_ms);
+  }
+
+  Communication_WriteU32Le(&payload[0], now_ms);
+  payload[4] = (uint8_t)snapshot.actual_action;
+  payload[5] = (uint8_t)snapshot.requested_action;
+  payload[6] = snapshot.source;
+  payload[7] = snapshot.status_flags;
+  Communication_WriteU16Le(&payload[8], command_age_ms);
+  Communication_WriteU16Le(&payload[10], snapshot.hold_ms);
+  return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_LIFT_STATE,
+                                  CHASSIS_PROTOCOL_FLAG_RESPONSE,
+                                  payload, sizeof(payload));
+}
+
 /** @brief 按 uint32_t tick 回绕安全地计算距离截止时间的剩余毫秒数。 */
 static uint32_t Communication_TimeUntil(uint32_t now_ms, uint32_t deadline_ms)
 {
@@ -440,6 +471,8 @@ void Communication_SendDueTelemetry(uint32_t now_ms)
   if ((int32_t)(now_ms - communication_context.next_base_state_ms) >= 0)
   {
     (void)Communication_SendBaseState(now_ms);
+    /* 升降状态是低频执行器诊断，沿用基础状态周期，不增加独立 deadline。 */
+    (void)Communication_SendLiftState(now_ms);
     communication_context.next_base_state_ms = now_ms +
         communication_context.telemetry_base_period_ms;
   }

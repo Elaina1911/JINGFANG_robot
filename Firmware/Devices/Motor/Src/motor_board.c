@@ -6,6 +6,8 @@
  */
 #include "motor_board.h"
 
+#include "lift_board.h"
+
 #include <stddef.h>
 
 #include "platform.h"
@@ -129,6 +131,7 @@ static void MotorBoard_StopPwm(void)
 void Platform_PanicStopOutputs(void)
 {
   MotorBoard_StopPwm();
+  LiftBoard_EmergencyStop();
 }
 
 /** @brief 启动左右 PWM、注入 RZ7889 回调并确保初始为 coast。 */
