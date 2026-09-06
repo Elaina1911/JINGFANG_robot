@@ -1,20 +1,18 @@
 /**
  * @file motor_test.c
- * @brief RZ7889/AB 霍尔电机实机测试与持续串口诊断。
+ * @brief RZ7889/AB 霍尔电机实机测试、在线 PID 调参和精简遥测。
  *
  * 这个文件只服务于 Tests/MotorTest，不进入正式产品固件。设计目标不是“发现
  * 一点异常就自动停机”，而是尽量把现场信息持续暴露出来，方便测试人员判断：
  *
- * 1. RobotState 到底有没有允许输出；
- * 2. AB 霍尔有没有真实边沿、计数和速度；
- * 3. PID 或 fallback 到底请求了多少 duty；
- * 4. TIM2/TIM3 的 CCR 是否真的写进去了；
- * 5. 问题是在 MCU 软件以前，还是 RZ7889/电机硬件以后。
+ * 1. AB 霍尔有没有真实边沿、计数和速度；
+ * 2. PID 或 fallback 到底请求了多少 duty；
+ * 3. 通过 USART3 在线修改目标轮速和 PID 参数。
  *
  * 运行期的方向反、反馈超速、反馈暂不可用、疑似堵转、MotorOutput 某周期拒绝
- * 等都只通过 USART3 打印 WARN，不因为这些诊断项自动结束测试。只有测试任务
- * 自身已经无法可靠继续（例如配置非法、控制器初始化失败、RTOS delay 失败）
- * 才返回 false。
+ * 等诊断项不会自动结束测试。周期日志只保留速度、霍尔计数/相位、PID 输出和
+ * 诊断位，避免重复打印状态机、PWM 寄存器和同一告警文本。只有测试任务自身
+ * 已经无法可靠继续时才返回 false。
  */
 #include "motor_test.h"
 
@@ -47,13 +45,34 @@
 #define MOTOR_TEST_LOG_BUFFER_SIZE        512U
 /** 阻塞串口发送超时；MotorTest 只用于调试，因此允许短阻塞。 */
 #define MOTOR_TEST_UART_TIMEOUT_MS         30U
+/** USART3 文本命令最大长度（不含结尾 NUL）。 */
+#define MOTOR_TEST_COMMAND_MAX_LENGTH       95U
+/** 单个 10 ms 周期最多读取的串口字节数，避免连续输入挤占控制周期。 */
+#define MOTOR_TEST_COMMAND_MAX_BYTES_PER_CYCLE 64U
+/** 在线目标轮速绝对值上限，单位 rpm。 */
+#define MOTOR_TEST_COMMAND_MAX_ABS_RPM      100L
+/** 在线 PID 原始增益上限；实际增益为原始值除以 10000。 */
+#define MOTOR_TEST_COMMAND_MAX_PID_GAIN  100000L
 
 /** 编码器独立日志的下一次输出时间；主要供 settle/TB6612 路径使用。 */
 static uint32_t encoder_next_log_ms;
 
 #if defined(MOTOR_TEST_RZ7889)
-/** 运行期 STATE/ENC/CTRL/PWM/WARN 下一次成组输出时间。 */
+/** 运行期 PID/HALL 精简遥测下一次输出时间。 */
 static uint32_t diagnostic_next_log_ms;
+
+/**
+ * @brief USART3 行命令接收状态。
+ *
+ * 命令在控制任务中轮询接收并立即执行，不跨任务共享，因此不需要锁或队列。
+ * 当一行超过缓冲区时进入丢弃状态，直到收到换行再报告一次错误。
+ */
+typedef struct
+{
+  char line[MOTOR_TEST_COMMAND_MAX_LENGTH + 1U];
+  uint32_t length;
+  bool discarding;
+} MotorTestConsole;
 
 /**
  * @brief 运行期诊断位。
@@ -314,32 +333,6 @@ static void MotorTest_LogRobotState(uint32_t now_ms, const char *tag)
     (unsigned long)command_age_ms);
 }
 
-/**
- * @brief 直接读取 TIM2/TIM3 关键寄存器，证明 PWM 到底有没有真正写进去。
- *
- * 左轮：PA7=FI=TIM3_CH2，PA6=BI=TIM3_CH1。
- * 右轮：PA3=FI=TIM2_CH4，PA2=BI=TIM2_CH3。
- */
-static void MotorTest_LogPwm(uint32_t now_ms, const char *tag)
-{
-  MotorTest_Log(
-    "%s PWM t=%lu "
-    "L/TIM3[cen=%lu ccer=0x%08lX arr=%lu FI_PA7_CH2=%lu BI_PA6_CH1=%lu] "
-    "R/TIM2[cen=%lu ccer=0x%08lX arr=%lu FI_PA3_CH4=%lu BI_PA2_CH3=%lu]\r\n",
-    (tag != NULL) ? tag : "DIAG",
-    (unsigned long)now_ms,
-    (unsigned long)((TIM3->CR1 & TIM_CR1_CEN) != 0U),
-    (unsigned long)TIM3->CCER,
-    (unsigned long)__HAL_TIM_GET_AUTORELOAD(&htim3),
-    (unsigned long)__HAL_TIM_GET_COMPARE(&htim3, TIM_CHANNEL_2),
-    (unsigned long)__HAL_TIM_GET_COMPARE(&htim3, TIM_CHANNEL_1),
-    (unsigned long)((TIM2->CR1 & TIM_CR1_CEN) != 0U),
-    (unsigned long)TIM2->CCER,
-    (unsigned long)__HAL_TIM_GET_AUTORELOAD(&htim2),
-    (unsigned long)__HAL_TIM_GET_COMPARE(&htim2, TIM_CHANNEL_4),
-    (unsigned long)__HAL_TIM_GET_COMPARE(&htim2, TIM_CHANNEL_3));
-}
-
 /** @brief int32 速度安全取绝对值，用 int64 避免最小负数溢出。 */
 static int64_t MotorTest_AbsSpeed(int32_t value)
 {
@@ -401,7 +394,7 @@ static uint32_t MotorTest_GetFeedbackDiagnostics(
 }
 
 /**
- * @brief 把 PID 内部状态恢复到 45% 起步前馈。
+ * @brief 按当前目标方向恢复 PID 起步前馈；零速目标保持零输出。
  *
  * fallback 期间不用 PID。反馈恢复后再次进入闭环前，先把 PID 历史重置到较温和
  * 的 45%，避免从 90% fallback 的历史状态直接接回闭环。
@@ -418,10 +411,305 @@ static void MotorTest_ResetControllerForStart(
   WheelSpeedController_Reset(controller);
   for (uint32_t index = 0U; index < (uint32_t)WHEEL_ID_COUNT; ++index)
   {
-    int32_t start_duty = (setpoint->rpm_milli[index] >= 0)
-                           ? (int32_t)MOTOR_TEST_PID_START_DUTY
-                           : -(int32_t)MOTOR_TEST_PID_START_DUTY;
+    int32_t start_duty = 0;
+
+    if (setpoint->rpm_milli[index] > 0)
+    {
+      start_duty = (int32_t)MOTOR_TEST_PID_START_DUTY;
+    }
+    else if (setpoint->rpm_milli[index] < 0)
+    {
+      start_duty = -(int32_t)MOTOR_TEST_PID_START_DUTY;
+    }
     IncrementalPid_Reset(&controller->pid[index], start_duty);
+  }
+}
+
+/**
+ * @brief 非阻塞读取一个 USART3 字节，并清除会阻塞后续接收的串口错误标志。
+ * @param[out] byte 收到的字节。
+ * @return RX FIFO 中存在一个可读字节时返回 true，否则返回 false。
+ */
+static bool MotorTestConsole_ReadByte(uint8_t *byte)
+{
+  uint32_t status;
+
+  if ((byte == NULL) || (huart3.Instance == NULL))
+  {
+    return false;
+  }
+
+  status = READ_REG(huart3.Instance->ISR);
+  if ((status & (USART_ISR_PE | USART_ISR_FE | USART_ISR_NE | USART_ISR_ORE)) != 0U)
+  {
+    WRITE_REG(huart3.Instance->ICR,
+              USART_ICR_PECF | USART_ICR_FECF |
+              USART_ICR_NECF | USART_ICR_ORECF);
+  }
+
+  if ((READ_REG(huart3.Instance->ISR) & USART_ISR_RXNE_RXFNE) == 0U)
+  {
+    return false;
+  }
+
+  *byte = (uint8_t)READ_REG(huart3.Instance->RDR);
+  return true;
+}
+
+/** @brief 输出当前双轮目标和两路共用的 PID 原始增益。 */
+static void MotorTestConsole_Show(const WheelSpeedController *controller,
+                                  const WheelSpeedSetpoint *setpoint)
+{
+  if ((controller == NULL) || (setpoint == NULL))
+  {
+    return;
+  }
+
+  MotorTest_Log(
+    "CFG speed_rpm=%ld/%ld pid_raw=%ld/%ld/%ld gain_scale=10000\r\n",
+    (long)(setpoint->rpm_milli[WHEEL_ID_LEFT] / 1000),
+    (long)(setpoint->rpm_milli[WHEEL_ID_RIGHT] / 1000),
+    (long)controller->config.pid[WHEEL_ID_LEFT].kp,
+    (long)controller->config.pid[WHEEL_ID_LEFT].ki,
+    (long)controller->config.pid[WHEEL_ID_LEFT].kd);
+}
+
+/** @brief 输出紧凑命令帮助；命令均在回车或换行后生效。 */
+static void MotorTestConsole_Help(void)
+{
+  MotorTest_Log(
+    "CMD speed <rpm> | speed <left_rpm> <right_rpm> | "
+    "pid <kp> <ki> <kd> | stop | show | help\r\n"
+    "RANGE speed=-100..100 rpm, pid_raw=0..100000, actual_gain=raw/10000\r\n");
+}
+
+/**
+ * @brief 修改双轮 PID 参数并原子式重新初始化控制器运行状态。
+ *
+ * 新配置先在局部副本中校验。WheelSpeedController_Init 只有全部有效时才提交，
+ * 因此非法命令不会留下单轮已更新、另一轮未更新的半配置状态。
+ */
+static bool MotorTestConsole_ApplyPid(WheelSpeedController *controller,
+                                      const WheelSpeedSetpoint *setpoint,
+                                      long kp,
+                                      long ki,
+                                      long kd)
+{
+  WheelSpeedControllerConfig config;
+
+  if ((controller == NULL) || (setpoint == NULL) ||
+      (kp < 0L) || (kp > MOTOR_TEST_COMMAND_MAX_PID_GAIN) ||
+      (ki < 0L) || (ki > MOTOR_TEST_COMMAND_MAX_PID_GAIN) ||
+      (kd < 0L) || (kd > MOTOR_TEST_COMMAND_MAX_PID_GAIN))
+  {
+    return false;
+  }
+
+  config = controller->config;
+  for (uint32_t index = 0U; index < (uint32_t)WHEEL_ID_COUNT; ++index)
+  {
+    config.pid[index].kp = (int32_t)kp;
+    config.pid[index].ki = (int32_t)ki;
+    config.pid[index].kd = (int32_t)kd;
+  }
+
+  if (!WheelSpeedController_Init(controller, &config))
+  {
+    return false;
+  }
+
+  MotorTest_ResetControllerForStart(controller, setpoint);
+  return true;
+}
+
+/**
+ * @brief 解析并执行一行 USART3 命令。
+ *
+ * speed 支持单值（双轮同速）和双值（左右轮独立）两种格式；pid 的参数采用
+ * 控制器原始定点单位。任何带多余字段、越界值或非整数参数的命令均不生效。
+ */
+static void MotorTestConsole_Execute(char *line,
+                                     WheelSpeedController *controller,
+                                     WheelSpeedSetpoint *setpoint)
+{
+  char *command = line;
+  char *end;
+  char extra;
+  long first;
+  long second;
+  long third;
+  int parsed;
+
+  if ((line == NULL) || (controller == NULL) || (setpoint == NULL))
+  {
+    return;
+  }
+
+  while ((*command == ' ') || (*command == '\t'))
+  {
+    ++command;
+  }
+  end = command + strlen(command);
+  while ((end > command) && ((end[-1] == ' ') || (end[-1] == '\t')))
+  {
+    --end;
+  }
+  *end = '\0';
+
+  for (char *cursor = command; *cursor != '\0'; ++cursor)
+  {
+    if ((*cursor >= 'A') && (*cursor <= 'Z'))
+    {
+      *cursor = (char)(*cursor - 'A' + 'a');
+    }
+  }
+
+  if (*command == '\0')
+  {
+    return;
+  }
+
+  if ((strcmp(command, "help") == 0) || (strcmp(command, "?") == 0))
+  {
+    MotorTestConsole_Help();
+    return;
+  }
+  if (strcmp(command, "show") == 0)
+  {
+    MotorTestConsole_Show(controller, setpoint);
+    return;
+  }
+  if (strcmp(command, "stop") == 0)
+  {
+    setpoint->rpm_milli[WHEEL_ID_LEFT] = 0;
+    setpoint->rpm_milli[WHEEL_ID_RIGHT] = 0;
+    MotorTest_ResetControllerForStart(controller, setpoint);
+    MotorTest_Log("OK speed_rpm=0/0\r\n");
+    return;
+  }
+
+  if ((strncmp(command, "speed", 5U) == 0) &&
+      ((command[5] == ' ') || (command[5] == '\t')))
+  {
+    parsed = sscanf(command, "speed %ld %ld %c",
+                    &first, &second, &extra);
+    if (parsed == 1)
+    {
+      int single_parsed = sscanf(command, "speed %ld %c", &first, &extra);
+
+      if (single_parsed == 1)
+      {
+        second = first;
+      }
+      else
+      {
+        parsed = -1;
+      }
+    }
+
+    if ((parsed != 1) && (parsed != 2))
+    {
+      MotorTest_Log("ERR usage: speed <rpm> | speed <left_rpm> <right_rpm>\r\n");
+      return;
+    }
+    if ((first < -MOTOR_TEST_COMMAND_MAX_ABS_RPM) ||
+        (first > MOTOR_TEST_COMMAND_MAX_ABS_RPM) ||
+        (second < -MOTOR_TEST_COMMAND_MAX_ABS_RPM) ||
+        (second > MOTOR_TEST_COMMAND_MAX_ABS_RPM))
+    {
+      MotorTest_Log("ERR speed range is -100..100 rpm\r\n");
+      return;
+    }
+
+    setpoint->rpm_milli[WHEEL_ID_LEFT] = (int32_t)(first * 1000L);
+    setpoint->rpm_milli[WHEEL_ID_RIGHT] = (int32_t)(second * 1000L);
+    MotorTest_ResetControllerForStart(controller, setpoint);
+    MotorTest_Log("OK speed_rpm=%ld/%ld\r\n", first, second);
+    return;
+  }
+
+  if ((strncmp(command, "pid", 3U) == 0) &&
+      ((command[3] == ' ') || (command[3] == '\t')))
+  {
+    parsed = sscanf(command, "pid %ld %ld %ld %c",
+                    &first, &second, &third, &extra);
+    if (parsed != 3)
+    {
+      MotorTest_Log("ERR usage: pid <kp> <ki> <kd>\r\n");
+      return;
+    }
+    if (!MotorTestConsole_ApplyPid(controller, setpoint,
+                                   first, second, third))
+    {
+      MotorTest_Log("ERR pid range is 0..100000\r\n");
+      return;
+    }
+
+    MotorTest_Log("OK pid_raw=%ld/%ld/%ld gain_scale=10000\r\n",
+                  first, second, third);
+    return;
+  }
+
+  MotorTest_Log("ERR unknown command; send help\r\n");
+}
+
+/**
+ * @brief 在每个控制周期内限量抽取 USART3 字节并组装回车结束的命令行。
+ */
+static void MotorTestConsole_Poll(MotorTestConsole *console,
+                                  WheelSpeedController *controller,
+                                  WheelSpeedSetpoint *setpoint)
+{
+  uint32_t processed = 0U;
+  uint8_t byte;
+
+  if ((console == NULL) || (controller == NULL) || (setpoint == NULL))
+  {
+    return;
+  }
+
+  while ((processed < MOTOR_TEST_COMMAND_MAX_BYTES_PER_CYCLE) &&
+         MotorTestConsole_ReadByte(&byte))
+  {
+    ++processed;
+
+    if ((byte == '\r') || (byte == '\n'))
+    {
+      if (console->discarding)
+      {
+        MotorTest_Log("ERR command too long\r\n");
+      }
+      else if (console->length != 0U)
+      {
+        console->line[console->length] = '\0';
+        MotorTestConsole_Execute(console->line, controller, setpoint);
+      }
+      console->length = 0U;
+      console->discarding = false;
+      continue;
+    }
+
+    if ((byte == 0x08U) || (byte == 0x7FU))
+    {
+      if (!console->discarding && (console->length != 0U))
+      {
+        --console->length;
+      }
+      continue;
+    }
+
+    if ((byte < 0x20U) || (byte > 0x7EU) || console->discarding)
+    {
+      continue;
+    }
+
+    if (console->length >= MOTOR_TEST_COMMAND_MAX_LENGTH)
+    {
+      console->length = 0U;
+      console->discarding = true;
+      continue;
+    }
+    console->line[console->length++] = (char)byte;
   }
 }
 
@@ -446,9 +734,18 @@ static void MotorTest_BuildFallbackOutput(
 
   for (uint32_t index = 0U; index < (uint32_t)WHEEL_ID_COUNT; ++index)
   {
-    output->duty[index] = (setpoint->rpm_milli[index] >= 0)
-                            ? (int16_t)MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY
-                            : -(int16_t)MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY;
+    if (setpoint->rpm_milli[index] > 0)
+    {
+      output->duty[index] = (int16_t)MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY;
+    }
+    else if (setpoint->rpm_milli[index] < 0)
+    {
+      output->duty[index] = -(int16_t)MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY;
+    }
+    else
+    {
+      output->duty[index] = 0;
+    }
 
     if (feedback != NULL)
     {
@@ -529,69 +826,11 @@ static uint32_t MotorTest_UpdateStallDiagnostics(
   return flags;
 }
 
-/** @brief 把诊断位翻译成现场人员可以直接搜索的 WARN 文本。 */
-static void MotorTest_LogDiagnosticWarnings(uint32_t flags)
-{
-  if ((flags & MOTOR_TEST_DIAG_FEEDBACK_UNAVAILABLE) != 0U)
-  {
-    MotorTest_Log("[WARN] feedback_unavailable; continue with 90%% fallback\r\n");
-  }
-  if ((flags & MOTOR_TEST_DIAG_FEEDBACK_INVALID) != 0U)
-  {
-    MotorTest_Log("[WARN] feedback_invalid_mask; continue with 90%% fallback\r\n");
-  }
-  if ((flags & MOTOR_TEST_DIAG_FEEDBACK_STALE) != 0U)
-  {
-    MotorTest_Log("[WARN] feedback_stale; continue with 90%% fallback\r\n");
-  }
-  if ((flags & MOTOR_TEST_DIAG_LEFT_DIRECTION) != 0U)
-  {
-    MotorTest_Log("[WARN] left_feedback_direction; check motor/hall direction macros; continue\r\n");
-  }
-  if ((flags & MOTOR_TEST_DIAG_RIGHT_DIRECTION) != 0U)
-  {
-    MotorTest_Log("[WARN] right_feedback_direction; check motor/hall direction macros; continue\r\n");
-  }
-  if ((flags & MOTOR_TEST_DIAG_LEFT_OVERSPEED) != 0U)
-  {
-    MotorTest_Log("[WARN] left_feedback_overspeed; diagnostic continues\r\n");
-  }
-  if ((flags & MOTOR_TEST_DIAG_RIGHT_OVERSPEED) != 0U)
-  {
-    MotorTest_Log("[WARN] right_feedback_overspeed; diagnostic continues\r\n");
-  }
-  if ((flags & MOTOR_TEST_DIAG_CONTROL_FALLBACK) != 0U)
-  {
-    MotorTest_Log(
-      "[WARN] control_fallback fixed_duty=%u/10000 (90%%); continue\r\n",
-      (unsigned int)MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY);
-  }
-  if ((flags & MOTOR_TEST_DIAG_OUTPUT_REJECTED) != 0U)
-  {
-    MotorTest_Log("[WARN] motor_output_rejected; inspect STATE/PWM; loop continues\r\n");
-  }
-  if ((flags & MOTOR_TEST_DIAG_LEFT_STALL) != 0U)
-  {
-    MotorTest_Log("[WARN] left_possible_stall; inspect PWM/motor/hall; continue\r\n");
-  }
-  if ((flags & MOTOR_TEST_DIAG_RIGHT_STALL) != 0U)
-  {
-    MotorTest_Log("[WARN] right_possible_stall; inspect PWM/motor/hall; continue\r\n");
-  }
-  if ((flags & MOTOR_TEST_DIAG_LEFT_STALL_PERSIST) != 0U)
-  {
-    MotorTest_Log("[WARN] left_persistent_stall over=%u ms; NO auto stop\r\n",
-                  (unsigned int)MOTOR_TEST_PID_STALL_TIMEOUT_MS);
-  }
-  if ((flags & MOTOR_TEST_DIAG_RIGHT_STALL_PERSIST) != 0U)
-  {
-    MotorTest_Log("[WARN] right_persistent_stall over=%u ms; NO auto stop\r\n",
-                  (unsigned int)MOTOR_TEST_PID_STALL_TIMEOUT_MS);
-  }
-}
-
 /**
- * @brief 每 100 ms 成组输出 STATE + ENC + CTRL + PWM + WARN。
+ * @brief 周期输出一行 PID、速度和 AB 霍尔关键数据。
+ *
+ * 不再重复打印 RobotState、PWM 寄存器和逐条 WARN。诊断异常统一保留在 diag
+ * 位图中，既能判断当前是否 fallback，也不会淹没调参所需的速度曲线。
  */
 static void MotorTest_LogRuntime(
   uint32_t now_ms,
@@ -601,37 +840,59 @@ static void MotorTest_LogRuntime(
   bool closed_loop)
 {
   EncoderSnapshot encoder;
+  const char *mode;
 
-  MotorTest_LogRobotState(now_ms, "DIAG");
-
-  if (Encoder_GetSnapshot(&encoder))
+  if ((setpoint != NULL) &&
+      (setpoint->rpm_milli[WHEEL_ID_LEFT] == 0) &&
+      (setpoint->rpm_milli[WHEEL_ID_RIGHT] == 0))
   {
-    MotorTest_LogEncoderSnapshot(now_ms, &encoder);
+    mode = "STOP";
   }
   else
   {
-    MotorTest_LogEncoderSnapshot(now_ms, NULL);
+    mode = closed_loop ? "PID" : "FALLBACK";
   }
 
-  if ((setpoint != NULL) && (output != NULL))
+  if ((setpoint != NULL) && (output != NULL) &&
+      Encoder_GetSnapshot(&encoder))
   {
     MotorTest_Log(
-      "DIAG CTRL t=%lu mode=%s diag=0x%08lX "
-      "Ltgt=%ld Lrpm=%ld Lduty=%d Rtgt=%ld Rrpm=%ld Rduty=%d feedback_ok=%u\r\n",
+      "PID t=%lu mode=%s target_rpm_milli=%ld/%ld rpm_milli=%ld/%ld "
+      "duty=%d/%d hall=L[ab=%u cnt=%ld edge=%lu bad=%lu] "
+      "R[ab=%u cnt=%ld edge=%lu bad=%lu] diag=0x%08lX\r\n",
       (unsigned long)now_ms,
-      closed_loop ? "PID" : "FALLBACK",
-      (unsigned long)diagnostic_flags,
+      mode,
       (long)setpoint->rpm_milli[WHEEL_ID_LEFT],
-      (long)output->measured_rpm_milli[WHEEL_ID_LEFT],
-      (int)output->duty[WHEEL_ID_LEFT],
       (long)setpoint->rpm_milli[WHEEL_ID_RIGHT],
+      (long)output->measured_rpm_milli[WHEEL_ID_LEFT],
       (long)output->measured_rpm_milli[WHEEL_ID_RIGHT],
+      (int)output->duty[WHEEL_ID_LEFT],
       (int)output->duty[WHEEL_ID_RIGHT],
-      output->feedback_valid ? 1U : 0U);
+      (unsigned int)encoder.phase_state[WHEEL_ID_LEFT],
+      (long)encoder.count[WHEEL_ID_LEFT],
+      (unsigned long)encoder.edge_count[WHEEL_ID_LEFT],
+      (unsigned long)encoder.invalid_transition_count[WHEEL_ID_LEFT],
+      (unsigned int)encoder.phase_state[WHEEL_ID_RIGHT],
+      (long)encoder.count[WHEEL_ID_RIGHT],
+      (unsigned long)encoder.edge_count[WHEEL_ID_RIGHT],
+      (unsigned long)encoder.invalid_transition_count[WHEEL_ID_RIGHT],
+      (unsigned long)diagnostic_flags);
   }
-
-  MotorTest_LogPwm(now_ms, "DIAG");
-  MotorTest_LogDiagnosticWarnings(diagnostic_flags);
+  else if ((setpoint != NULL) && (output != NULL))
+  {
+    MotorTest_Log(
+      "PID t=%lu mode=%s target_rpm_milli=%ld/%ld rpm_milli=%ld/%ld "
+      "duty=%d/%d hall=unavailable diag=0x%08lX\r\n",
+      (unsigned long)now_ms,
+      mode,
+      (long)setpoint->rpm_milli[WHEEL_ID_LEFT],
+      (long)setpoint->rpm_milli[WHEEL_ID_RIGHT],
+      (long)output->measured_rpm_milli[WHEEL_ID_LEFT],
+      (long)output->measured_rpm_milli[WHEEL_ID_RIGHT],
+      (int)output->duty[WHEEL_ID_LEFT],
+      (int)output->duty[WHEEL_ID_RIGHT],
+      (unsigned long)diagnostic_flags);
+  }
 }
 
 /**
@@ -647,6 +908,7 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
   WheelSpeedSetpoint setpoint = {
     .rpm_milli = { left_target_rpm_milli, right_target_rpm_milli }
   };
+  MotorTestConsole console = {0};
   uint32_t start_ms = Platform_TimeMilliseconds();
   uint32_t stall_since_ms[WHEEL_ID_COUNT] = {0U};
 
@@ -654,13 +916,15 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
   diagnostic_next_log_ms = start_ms;
 
   MotorTest_Log(
-    "[OK] motor diagnostic start target=%ld/%ld milli-rpm "
+    "[OK] motor PID start target=%ld/%ld milli-rpm "
     "pid_start=%u/10000 fallback=%u/10000 limit=%u/10000\r\n",
     (long)left_target_rpm_milli,
     (long)right_target_rpm_milli,
     (unsigned int)MOTOR_TEST_PID_START_DUTY,
     (unsigned int)MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY,
     (unsigned int)MOTOR_TEST_DUTY);
+  MotorTestConsole_Help();
+  MotorTestConsole_Show(controller, &setpoint);
 
   while ((duration_ms == 0U) ||
          ((uint32_t)(Platform_TimeMilliseconds() - start_ms) < duration_ms))
@@ -672,6 +936,9 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
     bool closed_loop = false;
     uint32_t diagnostic_flags = MOTOR_TEST_DIAG_NONE;
     uint32_t now_ms = Platform_TimeMilliseconds();
+
+    /* 命令与控制更新在同一任务串行执行，调参生效时不会产生并发半配置。 */
+    MotorTestConsole_Poll(&console, controller, &setpoint);
 
     /* 第一步：永远先刷新霍尔。即使 Encoder 未启动，也只是得到 unavailable。 */
     MotorTest_UpdateEncoder(now_ms, false);
@@ -700,7 +967,15 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
          MOTOR_TEST_DIAG_LEFT_OVERSPEED |
          MOTOR_TEST_DIAG_RIGHT_OVERSPEED)) == 0U);
 
-    if (feedback_usable &&
+    if ((setpoint.rpm_milli[WHEEL_ID_LEFT] == 0) &&
+        (setpoint.rpm_milli[WHEEL_ID_RIGHT] == 0))
+    {
+      /* stop 是明确的滑行停机命令，不允许 PID 或 fallback 再产生反向占空比。 */
+      MotorTest_BuildFallbackOutput(&setpoint,
+                                    feedback_available ? &feedback : NULL,
+                                    &output);
+    }
+    else if (feedback_usable &&
         WheelSpeedController_Update(controller,
                                     &setpoint,
                                     &feedback,

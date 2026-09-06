@@ -3,9 +3,9 @@
  * @brief 独立电机测试固件的可调参数。
  *
  * 当前主线 `JINGFANG_motor_test` = RZ7889 + AB 相霍尔 + 轮速 PID。
- * MotorTest 以现场诊断为优先：运行过程中发现霍尔方向异常、反馈超速、疑似
- * 堵转或反馈短暂不可用时，只从 USART3 输出警告并继续测试，不因这些诊断项
- * 自动结束运行。
+ * MotorTest 以现场调参和诊断为优先：运行过程中发现霍尔方向异常、反馈超速、
+ * 疑似堵转或反馈短暂不可用时，将异常压缩进周期 PID 行的 diag 位图，不因这些
+ * 诊断项自动结束运行。USART3 同时接受速度和 PID 在线调节命令。
  *
  * 这里把“PID 起步前馈”和“诊断 fallback”明确拆开：正常闭环起步仍使用较温和
  * 的 45% 前馈；当霍尔/闭环暂时不可用时，为了验证 PWM、RZ7889 和电机后级，
@@ -39,7 +39,8 @@
  *
  * 目的不是让控制更稳，而是让现场能明确验证：CTRL 已请求高占空比以后，TIM2/
  * TIM3 CCR、PA7/PA6/PA3/PA2、RZ7889 FI/BI 和电机后级到底有没有动作。
- * 进入 fallback 后仍持续输出 STATE/ENC/CTRL/PWM/WARN，不自动停机。
+ * 进入 fallback 后仍持续输出精简 PID/速度/霍尔遥测，不自动停机。目标为零时
+ * fallback 也输出零，保证 stop 命令不会因反馈异常重新驱动电机。
  */
 #define MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY 9000U
 /**
@@ -108,8 +109,8 @@
 #define MOTOR_TEST_ENCODER_STOP_TIMEOUT_MS          1000U
 /** @brief 窗口测速至少需要的计数差。 */
 #define MOTOR_TEST_ENCODER_WINDOW_MIN_COUNTS        2U
-/** @brief STATE/ENC/CTRL/PWM 周期诊断输出间隔，单位 ms。 */
-#define MOTOR_TEST_ENCODER_LOG_PERIOD_MS             100U
+/** @brief PID/速度/霍尔精简遥测输出间隔，单位 ms；200 ms 即 5 Hz。 */
+#define MOTOR_TEST_ENCODER_LOG_PERIOD_MS             200U
 /** @brief RobotState 命令新鲜度超时，测试循环会持续刷新。 */
 #define MOTOR_TEST_COMMAND_TIMEOUT_MS                250U
 

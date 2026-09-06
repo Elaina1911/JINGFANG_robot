@@ -268,8 +268,9 @@ void App_Run(void *argument)
   MotorTestApp_Log("[OK] lift sequence finished\r\n");
 #endif
 
-  /* 6. 默认 segment=0，所以正常情况会一直停留在持续诊断循环。 */
-  MotorTestApp_Log("[STEP] entering motor test; continuous STATE/ENC/CTRL/PWM follows\r\n");
+  /* 6. 默认 segment=0，持续运行并接受 USART3 在线调速/PID 命令。 */
+  MotorTestApp_Log(
+    "[STEP] entering motor test; compact PID/HALL telemetry and command console ready\r\n");
   if (!MotorTest_RunBlocking(&config))
   {
     MotorTestApp_Log(
