@@ -22,7 +22,7 @@ endif()
 set(CMAKE_PROJECT_NAME JINGFANG_robot)
 
 option(BUILD_MOTOR_TEST_FIRMWARE
-       "构建独立的无编码器电机实机测试固件"
+       "构建独立电机实机测试固件（RZ7889+AB霍尔闭环主线，另保留TB6612兼容目标）"
        OFF)
 
 option(BUILD_HARDWARE_TEST_FIRMWARES
