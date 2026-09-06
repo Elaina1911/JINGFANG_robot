@@ -2,8 +2,14 @@
  * @file motor_test_config.h
  * @brief 独立电机测试固件的可调参数。
  *
- * 当前主线目标 `JINGFANG_motor_test` 固定按 RZ7889 + AB 相霍尔反馈理解；
- * TB6612 仅为独立兼容测试目标。
+ * 当前主线 `JINGFANG_motor_test` = RZ7889 + AB 相霍尔 + 轮速 PID。
+ * MotorTest 以现场诊断为优先：运行过程中发现霍尔方向异常、反馈超速、疑似
+ * 堵转或反馈短暂不可用时，只从 USART3 输出警告并继续测试，不因这些诊断项
+ * 自动结束运行。
+ *
+ * 这里把“PID 起步前馈”和“诊断 fallback”明确拆开：正常闭环起步仍使用较温和
+ * 的 45% 前馈；当霍尔/闭环暂时不可用时，为了验证 PWM、RZ7889 和电机后级，
+ * fallback 使用 90% 的固定诊断占空比。90% 同时也是当前 MotorTest 的总输出上限。
  */
 #ifndef MOTOR_TEST_CONFIG_H
 #define MOTOR_TEST_CONFIG_H
@@ -11,83 +17,122 @@
 #include <stdbool.h>
 
 #if defined(MOTOR_TEST_RZ7889)
-/**
- * @brief 是否跳过 DRV3 升降杆动作，1 表示升降杆始终保持双低。
- * @note 当前主线保持为 1；置 0 仅用于恢复“升降杆上升 32 秒后再启动底盘 PID”的备用组合测试。
- */
+/** @brief 1=跳过 DRV3 升降杆；当前底盘主线测试保持为 1。 */
 #define MOTOR_TEST_RZ7889_SKIP_LIFT          1U
-/** @brief RZ7889 + AB 霍尔闭环测试的 PID 输出上限为 70%。 */
-#define MOTOR_TEST_DUTY                    7000U
-/** @brief 当前 RZ7889 主线闭环测试目标转速，单位 milli-rpm，即 40 rpm。 */
+/** @brief RZ7889/PID 允许的总输出绝对上限；10000=100%，当前 9000=90%。 */
+#define MOTOR_TEST_DUTY                    9000U
+/** @brief 左右轮目标速度，单位 milli-rpm；40000=40 rpm。 */
 #define MOTOR_TEST_TARGET_RPM_MILLI       40000
-/** @brief 偏弱的轮速 PI 参数，实际增益为字段值除以 10000。 */
+/** @brief 增量式 PID 参数，实际增益按控制器约定除以 10000。 */
 #define MOTOR_TEST_PID_KP                   500
 #define MOTOR_TEST_PID_KI                    10
 #define MOTOR_TEST_PID_KD                     0
-/** @brief 直行开始时的 PID 启动前馈，占输出上限的 45%，用于克服静摩擦。 */
-#define MOTOR_TEST_PID_START_DUTY          4500U
-/** @brief AB 霍尔轮速反馈超过此年龄即撤销双轮输出，单位 ms。 */
-#define MOTOR_TEST_PID_FEEDBACK_TIMEOUT_MS  100U
-/** @brief 超过 5 rpm 才执行反馈方向一致性检查，避免零速噪声误判。 */
-#define MOTOR_TEST_PID_DIRECTION_CHECK_RPM_MILLI 5000
-/** @brief 初测机械转速保护阈值，超过 100 rpm 立即停止。 */
-#define MOTOR_TEST_PID_OVERSPEED_RPM_MILLI 100000
 /**
- * @brief 是否启用“高占空比且无轮速反馈”堵转保护。
+ * @brief PID 正常起步前馈，4500=45%。
  *
- * 当前 RZ7889 主线测试要求连接两路电机和两路 AB 相霍尔编码器。任一路在较高
- * 输出下持续无转速都会中止测试，避免编码器脱落或机械堵转时维持大占空比。
+ * 这个宏只负责“反馈正常、准备进入 PID”时的初始输出，不再兼任 fallback。
+ * 这样可以避免正常闭环刚起步就直接给到 90%。
  */
-#define MOTOR_TEST_PID_STALL_PROTECTION_ENABLED 1
-/** @brief 输出较高但编码器无转速时判定堵转的超时，单位 ms。 */
+#define MOTOR_TEST_PID_START_DUTY          4500U
+/**
+ * @brief 反馈异常/闭环不可用时的固定诊断输出，9000=90%。
+ *
+ * 目的不是让控制更稳，而是让现场能明确验证：CTRL 已请求高占空比以后，TIM2/
+ * TIM3 CCR、PA7/PA6/PA3/PA2、RZ7889 FI/BI 和电机后级到底有没有动作。
+ * 进入 fallback 后仍持续输出 STATE/ENC/CTRL/PWM/WARN，不自动停机。
+ */
+#define MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY 9000U
+/**
+ * @brief PID 反馈新鲜度阈值，单位 ms。
+ * @note 超过该时间会进入诊断 fallback 并报警，但 MotorTest 不因此自动结束。
+ */
+#define MOTOR_TEST_PID_FEEDBACK_TIMEOUT_MS  100U
+/** @brief 速度绝对值超过 5 rpm 后才判断并报告反馈方向异常。 */
+#define MOTOR_TEST_PID_DIRECTION_CHECK_RPM_MILLI 5000
+/**
+ * @brief 反馈超速诊断阈值；100000=100 rpm。
+ * @note 这是串口诊断阈值，不是 MotorTest 的自动停机阈值。
+ */
+#define MOTOR_TEST_PID_OVERSPEED_RPM_MILLI 100000
+/** @brief 1=启用疑似堵转诊断；只报警，不自动结束测试。 */
+#define MOTOR_TEST_PID_STALL_DIAGNOSTIC_ENABLED 1
+/** @brief 疑似堵转持续多久后升级为 persistent_stall 报警，单位 ms。 */
 #define MOTOR_TEST_PID_STALL_TIMEOUT_MS     1000U
-/** @brief 堵转检测的最小 PID 输出绝对值。 */
+/** @brief 疑似堵转判断使用的最小输出绝对值，6000=60%。 */
 #define MOTOR_TEST_PID_STALL_DUTY_THRESHOLD 6000U
-/** @brief 底盘轮速 PID 运行时长；0 表示持续运行，直到复位、断电或保护触发。 */
+/** @brief RZ7889 测试时长；0=持续运行，直到人工复位/断电。 */
 #define MOTOR_TEST_SEGMENT_MS                 0U
-/** @brief 当前默认跳过升降杆，底盘 PID 前不再额外等待。 */
+/** @brief PID 开始前 coast 等待时间；当前默认 0。 */
 #define MOTOR_TEST_SETTLE_MS                  0U
 #else
-/** @brief TB6612 兼容测试目标使用 50% 占空比。 */
+/** @brief TB6612 兼容目标使用 50% 开环占空比。 */
 #define MOTOR_TEST_DUTY                    5000U
 #define MOTOR_TEST_TARGET_RPM_MILLI           0
-/** @brief TB6612 各开环动作持续 6 秒。 */
 #define MOTOR_TEST_SEGMENT_MS              6000U
-/** @brief TB6612 各动作切换前保持 coast 1 秒。 */
 #define MOTOR_TEST_SETTLE_MS               1000U
 #endif
-/** @brief DRV1 实际安装方向相反，仅在 RZ7889 动作测试中交换 FI/BI。 */
+
+/* ========================================================================== */
+/* 现场最常改的 4 个方向宏：测试人员只想改方向时优先看这里。                 */
+/* ========================================================================== */
+
+/**
+ * @brief 电机物理方向反相。
+ *
+ * 轮子实际转反时改这里。它改变 RZ7889 FI/BI 的逻辑方向，不改变霍尔计数方向。
+ */
 #if defined(MOTOR_TEST_RZ7889)
 #define MOTOR_TEST_LEFT_DIRECTION_INVERTED  true
 #else
 #define MOTOR_TEST_LEFT_DIRECTION_INVERTED  false
 #endif
 #define MOTOR_TEST_RIGHT_DIRECTION_INVERTED false
+
 /**
- * @brief AB 霍尔编码器计数方向反相配置，必须与对应电机逻辑正方向保持一致。
- * 左侧 DRV1 输出已反相，因此左侧 AB 反馈也同步反相。
+ * @brief AB 霍尔反馈方向反相。
+ *
+ * 轮子物理方向已经正确、但串口 rpm 正负号相反时改这里。不要为了消除日志报警
+ * 同时把电机方向和霍尔方向一起反相，否则可能掩盖真实物理方向问题。
  */
 #define MOTOR_TEST_ENCODER_LEFT_DIRECTION_INVERTED  true
 #define MOTOR_TEST_ENCODER_RIGHT_DIRECTION_INVERTED false
-/** @brief 电机轴到车轮轴的减速比，按 30:1 计算。 */
+
+/** @brief 电机轴到车轮轴减速比，当前按 30:1。 */
 #define MOTOR_TEST_ENCODER_GEAR_RATIO               30U
+/** @brief 电机霍尔磁极对数，当前按 12 极对。 */
 #define MOTOR_TEST_ENCODER_POLE_PAIRS               12U
-/** @brief AB 霍尔每车轮机械圈计数：12 极对 × 四倍频 × 减速比 = 1440。 */
+/** @brief 每车轮机械圈四倍频计数：12 × 4 × 30 = 1440。 */
 #define MOTOR_TEST_ENCODER_COUNTS_PER_REVOLUTION \
   (MOTOR_TEST_ENCODER_POLE_PAIRS * 4U * MOTOR_TEST_ENCODER_GEAR_RATIO)
-/** @brief 编码器无边沿后归零的超时，单位 ms。 */
+/** @brief 无新边沿后速度估算归零时间，单位 ms。 */
 #define MOTOR_TEST_ENCODER_STOP_TIMEOUT_MS          1000U
 /** @brief 窗口测速至少需要的计数差。 */
 #define MOTOR_TEST_ENCODER_WINDOW_MIN_COUNTS        2U
-/** @brief 编码器诊断串口输出周期，单位 ms。 */
-#define MOTOR_TEST_ENCODER_LOG_PERIOD_MS            100U
-/** @brief 测试状态机使用的命令安全超时，单位 ms。 */
-#define MOTOR_TEST_COMMAND_TIMEOUT_MS       250U
+/** @brief STATE/ENC/CTRL/PWM 周期诊断输出间隔，单位 ms。 */
+#define MOTOR_TEST_ENCODER_LOG_PERIOD_MS             100U
+/** @brief RobotState 命令新鲜度超时，测试循环会持续刷新。 */
+#define MOTOR_TEST_COMMAND_TIMEOUT_MS                250U
 
 #if defined(MOTOR_TEST_RZ7889) && \
     (MOTOR_TEST_RZ7889_SKIP_LIFT != 0U) && \
     (MOTOR_TEST_RZ7889_SKIP_LIFT != 1U)
 #error "MOTOR_TEST_RZ7889_SKIP_LIFT must be 0 or 1"
+#endif
+
+#if defined(MOTOR_TEST_RZ7889) && \
+    (MOTOR_TEST_PID_STALL_DIAGNOSTIC_ENABLED != 0) && \
+    (MOTOR_TEST_PID_STALL_DIAGNOSTIC_ENABLED != 1)
+#error "MOTOR_TEST_PID_STALL_DIAGNOSTIC_ENABLED must be 0 or 1"
+#endif
+
+#if defined(MOTOR_TEST_RZ7889) && \
+    (MOTOR_TEST_PID_START_DUTY > MOTOR_TEST_DUTY)
+#error "MOTOR_TEST_PID_START_DUTY must not exceed MOTOR_TEST_DUTY"
+#endif
+
+#if defined(MOTOR_TEST_RZ7889) && \
+    (MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY > MOTOR_TEST_DUTY)
+#error "MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY must not exceed MOTOR_TEST_DUTY"
 #endif
 
 #endif /* MOTOR_TEST_CONFIG_H */

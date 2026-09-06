@@ -1,11 +1,14 @@
 /**
  * @file motor_test.h
- * @brief 独立带轮速反馈诊断的电机测试接口。
+ * @brief 独立电机测试接口。
  *
- * 当前 MotorTest 主线是 RZ7889：`JINGFANG_motor_test` 使用 5 kHz PWM 和
- * 左右两路 AB 相霍尔反馈执行轮速 PID 闭环，默认跳过 DRV3 并持续直行。
- * TB6612 仅保留为独立兼容/历史硬件测试目标，执行前进、后退、左转、右转
- * 开环动作，不代表当前产品主线。运行 RZ7889 测试前必须抬高底盘并准备断电手段。
+ * 当前主线目标 `JINGFANG_motor_test` 使用 RZ7889 + 左右 AB 相霍尔 + 轮速 PID。
+ * 它是“诊断固件”，不是正式运行控制：默认持续运行并从 USART3 周期输出
+ * STATE / ENC / CTRL / PWM。
+ *
+ * 运行期发现霍尔方向反、反馈超速、疑似堵转、反馈不可用或 MotorOutput 拒绝
+ * 时，MotorTest 只记录 WARN 并继续诊断，不因为这些现场问题自动结束测试。
+ * 测试人员应抬高底盘，确保轮子悬空，并随时具备人工复位/断电条件。
  */
 #ifndef MOTOR_TEST_SEQUENCE_H
 #define MOTOR_TEST_SEQUENCE_H
@@ -19,18 +22,27 @@ extern "C" {
 
 typedef struct
 {
-  uint16_t duty; /**< 开环占空比或闭环 PID 输出绝对上限，10000 表示 100%。 */
-  int32_t target_rpm_milli; /**< 闭环目标转速绝对值，单位 milli-rpm。 */
-  uint32_t segment_ms; /**< RZ7889 直行及其他目标每个动作持续时间；0 表示持续运行。 */
-  uint32_t settle_ms; /**< 动作切换前滑行停止时间，单位 ms。 */
+  /** 开环占空比或闭环 PID 输出绝对上限；10000 表示 100%。 */
+  uint16_t duty;
+  /** RZ7889 闭环目标速度，单位 milli-rpm；40000 表示 40 rpm。 */
+  int32_t target_rpm_milli;
+  /** RZ7889 运行时长；0 表示持续运行，非 0 表示到时后正常 coast。 */
+  uint32_t segment_ms;
+  /** 动作前 coast 等待时间，单位 ms。 */
+  uint32_t settle_ms;
 } MotorTestConfig;
 
 /**
- * @brief 在独立电机测试固件中执行所选测试动作。
- * @note RZ7889 主线目标使用 AB 霍尔轮速 PID；会在 settle_ms 后以
- *       target_rpm_milli 直行，segment_ms 为 0 时持续运行，否则到时后自动
- *       coast。TB6612 兼容目标执行四动作开环点动序列。
- * @return 测试正常完成并安全 coast 返回 true；任一安全/硬件步骤失败返回 false。
+ * @brief 执行所选 MotorTest。
+ *
+ * RZ7889 主线：
+ * - 反馈正常时使用 PID；
+ * - 反馈暂时不能用于 PID 时使用受限 fallback duty，并继续打印诊断；
+ * - 方向/超速/堵转等只报警，不自动结束；
+ * - segment_ms=0 时持续运行到人工复位/断电。
+ *
+ * @return true 表示有限时长测试正常结束；false 仅表示配置非法或测试任务本身已
+ *         无法可靠继续（例如 RTOS delay 失败），不是普通霍尔/方向诊断告警。
  */
 bool MotorTest_RunBlocking(const MotorTestConfig *config);
 

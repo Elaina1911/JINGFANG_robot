@@ -1,10 +1,13 @@
 /**
  * @file app.c
- * @brief 独立电机测试固件的启动编排与启动阶段串口诊断。
+ * @brief 独立 MotorTest 的启动编排和启动阶段串口诊断。
  *
- * 该应用不启动正式底盘通信、IMU、ToF，也不执行与电机测试无关的 I2C/CRC
- * 平台初始化。当前 RZ7889 主线使用两路 AB 霍尔轮速反馈和 PID 持续驱动双轮，
- * USART3 会逐级报告 RobotState、编码器、PWM 和 MotorOutput 初始化结果。
+ * 这不是正式产品 App。它只初始化 MotorTest 真正需要的资源，然后把每一步结果
+ * 通过 USART3 输出，方便现场人员按日志顺序定位问题。
+ *
+ * 当前 RZ7889 主线强调“持续诊断”：Encoder 启动失败不会阻止电机/PWM 测试；
+ * 运行期霍尔方向、反馈超速、疑似堵转等也只报警。只有 RobotState/MotorOutput
+ * 等基础资源根本无法建立，或测试任务自身已经无法继续时，才进入 Panic。
  */
 #include "app.h"
 
@@ -28,10 +31,14 @@
 #include "lift_test.h"
 #endif
 
-#define MOTOR_TEST_APP_LOG_BUFFER_SIZE 320U
+#define MOTOR_TEST_APP_LOG_BUFFER_SIZE 384U
 #define MOTOR_TEST_APP_UART_TIMEOUT_MS 50U
 
-/** @brief USART3 启动阶段诊断输出；任何失败进入 Panic 前都先打印最后成功阶段。 */
+/**
+ * @brief USART3 启动日志统一出口。
+ *
+ * 串口固定为 USART3 / PB10 TX / PB11 RX / 921600 / 8N1。
+ */
 static void MotorTestApp_Log(const char *format, ...)
 {
   char buffer[MOTOR_TEST_APP_LOG_BUFFER_SIZE];
@@ -46,6 +53,7 @@ static void MotorTestApp_Log(const char *format, ...)
   va_start(arguments, format);
   length = vsnprintf(buffer, sizeof(buffer), format, arguments);
   va_end(arguments);
+
   if (length <= 0)
   {
     return;
@@ -61,7 +69,13 @@ static void MotorTestApp_Log(const char *format, ...)
                           MOTOR_TEST_APP_UART_TIMEOUT_MS);
 }
 
-/** @brief 读取当前左右 AB 霍尔 GPIO 电平，bit0=A、bit1=B。 */
+/**
+ * @brief 直接读一组 AB 霍尔 GPIO 当前电平。
+ * @return 0~3，bit0=A，bit1=B。
+ *
+ * 上电瞬间一个 AB 值不能判断霍尔好坏；真正判断要看运行后 AB 是否变化、edge
+ * 是否增加、cnt/rpm 是否跟着变化。
+ */
 static uint8_t MotorTestApp_ReadHallState(GPIO_TypeDef *a_port,
                                           uint16_t a_pin,
                                           GPIO_TypeDef *b_port,
@@ -77,11 +91,17 @@ static uint8_t MotorTestApp_ReadHallState(GPIO_TypeDef *a_port,
   {
     state |= 0x02U;
   }
+
   return state;
 }
 
 #if defined(MOTOR_TEST_RZ7889)
-/** @brief 输出 RZ7889 两组 PWM 定时器的真实寄存器状态。 */
+/**
+ * @brief 打印 TIM2/TIM3 真正的 PWM 寄存器状态。
+ *
+ * 左轮 DRV1：PA7=FI=TIM3_CH2，PA6=BI=TIM3_CH1。
+ * 右轮 DRV2：PA3=FI=TIM2_CH4，PA2=BI=TIM2_CH3。
+ */
 static void MotorTestApp_LogPwmRegisters(const char *tag)
 {
   MotorTestApp_Log(
@@ -105,7 +125,7 @@ static void MotorTestApp_LogPwmRegisters(const char *tag)
 }
 #endif
 
-/** @brief 输出故障前 RobotState 快照，确认是否被状态机/故障闸门挡住。 */
+/** @brief 打印当前 RobotState，主要用于 FATAL 前保留最后现场。 */
 static void MotorTestApp_LogRobotState(const char *tag)
 {
   uint32_t now_ms = Platform_TimeMilliseconds();
@@ -125,7 +145,7 @@ static void MotorTestApp_LogRobotState(const char *tag)
     (unsigned long)command_age_ms);
 }
 
-/** @brief 初始化独立 MotorTest 所需的最小资源并执行当前测试目标。 */
+/** @brief 初始化最小资源并进入 MotorTest 持续诊断循环。 */
 void App_Run(void *argument)
 {
   static const MotorTestConfig config = {
@@ -143,37 +163,49 @@ void App_Run(void *argument)
   };
   uint8_t left_hall;
   uint8_t right_hall;
+  bool encoder_started;
 
   (void)argument;
 
+  /* 1. 先打印固件身份和关键参数，避免现场烧错固件后继续排查。 */
   MotorTestApp_Log("\r\n[JINGFANG MotorTest boot]\r\n");
 #if defined(MOTOR_TEST_RZ7889)
   MotorTestApp_Log(
-    "MODE RZ7889 + AB Hall closed-loop, target=%ld milli-rpm, "
-    "duty_limit=%u/10000, start_duty=%u/10000\r\n",
+    "MODE RZ7889 + AB Hall closed-loop diagnostic, target=%ld milli-rpm, "
+    "limit=%u/10000, pid_start=%u/10000, fallback=%u/10000\r\n",
     (long)MOTOR_TEST_TARGET_RPM_MILLI,
     (unsigned int)MOTOR_TEST_DUTY,
-    (unsigned int)MOTOR_TEST_PID_START_DUTY);
+    (unsigned int)MOTOR_TEST_PID_START_DUTY,
+    (unsigned int)MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY);
 #else
   MotorTestApp_Log(
     "MODE TB6612 compatibility open-loop, duty=%u/10000\r\n",
     (unsigned int)MOTOR_TEST_DUTY);
 #endif
+
   MotorTestApp_Log(
     "UART USART3 PB10_TX/PB11_RX 921600 8N1\r\n"
     "HALL L:PC5=A PC4=B, R:PC7=A PC6=B, CPR=%u\r\n",
     (unsigned int)MOTOR_TEST_ENCODER_COUNTS_PER_REVOLUTION);
   MotorTestApp_Log(
-    "[INFO] isolated MotorTest skips unrelated Platform_Init I2C/CRC setup\r\n");
+    "[INFO] runtime feedback/direction/overspeed/stall WARN does NOT auto stop\r\n");
+#if defined(MOTOR_TEST_RZ7889)
+  MotorTestApp_Log(
+    "[INFO] normal PID start=45%%, diagnostic fallback=90%%, total limit=90%%\r\n");
+#endif
+  MotorTestApp_Log(
+    "[INFO] MotorTest skips unrelated Platform_Init I2C/CRC setup\r\n");
 
+  /* 2. RobotState 是 MotorOutput 的最终运动闸门，必须能够建立。 */
   if (!RobotState_Init(MOTOR_TEST_COMMAND_TIMEOUT_MS))
   {
-    MotorTestApp_Log("[FATAL] RobotState_Init failed\r\n");
+    MotorTestApp_Log("[FATAL] RobotState_Init failed; cannot build motion gate\r\n");
     Platform_Panic();
   }
   MotorTestApp_Log("[OK] RobotState initialized, command_timeout=%u ms\r\n",
                    (unsigned int)MOTOR_TEST_COMMAND_TIMEOUT_MS);
 
+  /* 3. 先读原始 AB 电平，再尝试启动 TIM7 霍尔采样。 */
   left_hall = MotorTestApp_ReadHallState(DRV1_A_GPIO_Port, DRV1_A_Pin,
                                          DRV1_B_GPIO_Port, DRV1_B_Pin);
   right_hall = MotorTestApp_ReadHallState(DRV2_A_GPIO_Port, DRV2_A_Pin,
@@ -182,26 +214,35 @@ void App_Run(void *argument)
                    (unsigned int)left_hall,
                    (unsigned int)right_hall);
 
-  if (!Encoder_Start(&encoder_config))
+  encoder_started = Encoder_Start(&encoder_config);
+  if (encoder_started)
   {
     MotorTestApp_Log(
-      "[FATAL] Encoder_Start failed: TIM7 state=%u CR1=0x%08lX "
-      "DIER=0x%08lX CNT=%lu\r\n",
+      "[OK] Encoder started: TIM7 cen=%lu dier=0x%08lX\r\n",
+      (unsigned long)((TIM7->CR1 & TIM_CR1_CEN) != 0U),
+      (unsigned long)TIM7->DIER);
+  }
+  else
+  {
+    /*
+     * 故意不 Panic：编码器失败时更需要继续给电机明确的 90% fallback，观察
+     * PWM 和 RZ7889 后级，把“霍尔问题”和“电机驱动问题”拆开定位。
+     */
+    MotorTestApp_Log(
+      "[WARN] Encoder_Start failed: TIM7 state=%u CR1=0x%08lX DIER=0x%08lX CNT=%lu\r\n",
       (unsigned int)htim7.State,
       (unsigned long)TIM7->CR1,
       (unsigned long)TIM7->DIER,
       (unsigned long)TIM7->CNT);
-    Platform_Panic();
+    MotorTestApp_Log(
+      "[WARN] continue without closed-loop feedback; 90%% fallback diagnostic will run\r\n");
   }
-  MotorTestApp_Log(
-    "[OK] Encoder started: TIM7 cen=%lu dier=0x%08lX\r\n",
-    (unsigned long)((TIM7->CR1 & TIM_CR1_CEN) != 0U),
-    (unsigned long)TIM7->DIER);
 
+  /* 4. MotorOutput/RZ7889/PWM 是电机动作诊断的必要资源。 */
   if (!MotorOutput_Init(MOTOR_TEST_LEFT_DIRECTION_INVERTED,
                         MOTOR_TEST_RIGHT_DIRECTION_INVERTED))
   {
-    MotorTestApp_Log("[FATAL] MotorOutput_Init failed\r\n");
+    MotorTestApp_Log("[FATAL] MotorOutput_Init failed; PWM path cannot be built\r\n");
 #if defined(MOTOR_TEST_RZ7889)
     MotorTestApp_LogPwmRegisters("[FAIL]");
 #endif
@@ -212,6 +253,7 @@ void App_Run(void *argument)
   MotorTestApp_LogPwmRegisters("[INIT]");
 #endif
 
+  /* 5. 默认跳过升降杆，并明确把 DRV3 保持安全双低。 */
 #if defined(MOTOR_TEST_RZ7889) && MOTOR_TEST_RZ7889_SKIP_LIFT
   LiftBoard_EmergencyStop();
   MotorTestApp_Log("[OK] DRV3 lift skipped and forced FI/BI low\r\n");
@@ -226,10 +268,12 @@ void App_Run(void *argument)
   MotorTestApp_Log("[OK] lift sequence finished\r\n");
 #endif
 
-  MotorTestApp_Log("[STEP] entering motor test; runtime DIAG follows\r\n");
+  /* 6. 默认 segment=0，所以正常情况会一直停留在持续诊断循环。 */
+  MotorTestApp_Log("[STEP] entering motor test; continuous STATE/ENC/CTRL/PWM follows\r\n");
   if (!MotorTest_RunBlocking(&config))
   {
-    MotorTestApp_Log("[FATAL] MotorTest_RunBlocking failed\r\n");
+    MotorTestApp_Log(
+      "[FATAL] MotorTest task itself cannot continue; runtime WARN is not the cause\r\n");
     MotorTestApp_LogRobotState("[FAIL]");
 #if defined(MOTOR_TEST_RZ7889)
     MotorTestApp_LogPwmRegisters("[FAIL]");
@@ -237,7 +281,8 @@ void App_Run(void *argument)
     Platform_Panic();
   }
 
-  MotorTestApp_Log("[OK] motor test sequence finished\r\n");
+  /* 只有设置了有限时长测试，才会正常走到这里。 */
+  MotorTestApp_Log("[OK] configured motor test duration finished\r\n");
   for (;;)
   {
 #if defined(MOTOR_TEST_RZ7889) && !MOTOR_TEST_RZ7889_SKIP_LIFT
