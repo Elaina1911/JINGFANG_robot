@@ -111,3 +111,25 @@ add_hardware_test_target(JINGFANG_uart_text_hw_test 6
 
 # PF12 电池检测原始 ADC 值测试；ADC 初始化代码由 stm32cubemx 目标提供。
 add_hardware_test_target(JINGFANG_adc_pf12_hw_test 7)
+
+# 三路回仓红外接收独立测试。该目标不走通用 Hardware app，避免启动与红外
+# 无关的平台、机器人状态机和传感器服务；只依赖 CubeMX、USART3 和 DockIr。
+add_executable(JINGFANG_dock_ir_hw_test)
+target_sources(JINGFANG_dock_ir_hw_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Src/dock_ir_app.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/DockIr/Src/dock_ir.c
+)
+target_include_directories(JINGFANG_dock_ir_hw_test BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Inc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/DockIr/Inc
+)
+target_link_libraries(JINGFANG_dock_ir_hw_test PRIVATE stm32cubemx)
+
+add_custom_command(TARGET JINGFANG_dock_ir_hw_test POST_BUILD
+    COMMAND ${HARDWARE_TEST_OBJCOPY}
+            -O ihex
+            $<TARGET_FILE:JINGFANG_dock_ir_hw_test>
+            $<TARGET_FILE_DIR:JINGFANG_dock_ir_hw_test>/$<TARGET_FILE_BASE_NAME:JINGFANG_dock_ir_hw_test>.hex
+    COMMENT "Generating JINGFANG_dock_ir_hw_test.hex"
+    VERBATIM
+)
