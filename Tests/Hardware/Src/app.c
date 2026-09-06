@@ -3,9 +3,8 @@
  * @brief 传感器实机测试固件的统一诊断入口。
  *
  * 该文件通过 HARDWARE_TEST_CASE 编译为多个独立 ELF 目标。每个目标只启动
- * 对应的传感器服务，不启动正式底盘控制、电机输出或上位机协议业务；诊断
- * 文本默认从 USART3 PB10/PB11 以 921600 发送；PF12 ADC 测试改用
- * UART8 PE1/PE0，便于按当前调试接线直接观察。
+ * 对应的传感器服务，不启动正式底盘控制、电机输出或上位机协议业务；所有
+ * 诊断文本统一从 USART3 PB10/PB11 以 921600 发送，现场只需保留一套接线。
  */
 #include "app.h"
 
@@ -47,23 +46,13 @@
 #endif
 
 /**
- * @brief 将诊断文本以有限超时发送到当前测试指定的串口。
- *
- * PF12 ADC 测试使用 UART8/PE1 输出，其他既有测试继续使用 USART3/PB10，
- * 避免改变已经实测通过的测试固件接线。
+ * @brief 将诊断文本以有限超时发送到统一测试串口 USART3。
  */
 static void HardwareTest_Log(const char *format, ...)
 {
   char buffer[256];
-  UART_HandleTypeDef *log_uart;
   va_list arguments;
   int length;
-
-#if HARDWARE_TEST_CASE == HARDWARE_TEST_CASE_ADC_RAW
-  log_uart = &huart8;
-#else
-  log_uart = &huart3;
-#endif
 
   va_start(arguments, format);
   length = vsnprintf(buffer, sizeof(buffer), format, arguments);
@@ -76,7 +65,7 @@ static void HardwareTest_Log(const char *format, ...)
   {
     length = (int)sizeof(buffer) - 1;
   }
-  (void)HAL_UART_Transmit(log_uart, (uint8_t *)buffer,
+  (void)HAL_UART_Transmit(&huart3, (uint8_t *)buffer,
                           (uint16_t)length, 20U);
 }
 
@@ -305,7 +294,7 @@ static void HardwareTest_RunAdcRaw(void)
   }
 
   HardwareTest_Log(
-    "[OK] PF12 ADC1_INP6 raw test, 16-bit, UART8 921600 8N1\r\n");
+    "[OK] PF12 ADC1_INP6 raw test, 16-bit, USART3 921600 8N1\r\n");
   for (;;)
   {
     cycle_started_ms = Platform_TimeMilliseconds();
@@ -592,7 +581,7 @@ static void HardwareTest_RunTof(void)
 /**
  * @brief 初始化测试所需的公共服务，并进入编译期选择的实机测试。
  *
- * PF12 ADC 单测仅依赖 CubeMX 已初始化的 ADC1、UART8 和 RTOS 时基，
+ * PF12 ADC 单测仅依赖 CubeMX 已初始化的 ADC1、USART3 和 RTOS 时基，
  * 不需要 I2C 总线注册、硬件 CRC 自检或机器人状态机。该用例跳过完整
  * Platform_Init()，避免无关外设异常在第一条串口诊断信息输出前触发静默
  * Panic，从而提升独立测试固件的可诊断性。

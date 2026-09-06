@@ -12,8 +12,8 @@
 - MCU：STM32H723ZGTx，CubeMX + HAL + CMake/Ninja。
 - RTOS：FreeRTOS，使用 CMSIS-RTOS2 接口。
 - HAL 时基：TIM6；SysTick 留给 FreeRTOS。
-- 主机通信：由 `APP_COMMUNICATION_UART` 选择，默认 UART8（PE1/PE0），备用
-  USART3（PB10/PB11）；两者均为 921600、8N1、无硬件流控，分别使用 DMA1
+- 主机通信：由 `APP_COMMUNICATION_UART` 选择，默认 USART3（PB10/PB11），备用
+  UART8（PE1/PE0）；两者均为 921600、8N1、无硬件流控，分别使用 DMA1
   Stream5/6 与 Stream3/4，未选中的实例不启动通信 DMA。
 - 串口 IMU：USART2（PD5/PD6），固定 921600，250 Hz 主动上报，`RETURNSET=0x1F`，
   DMA circular + idle/HT/TC + ring cursor 零拷贝解析。
@@ -84,6 +84,8 @@
 | 2026-08-24 | 正式接入 DRV3 升降杆串口控制：新增 `CMD_LIFT_CONTROL(0x16)`、`TELEM_LIFT_STATE(0x89)`、PA1/PA0 板级驱动和非阻塞 latest-value 服务；上电双低，TTL/急停/关键故障停机，换向跨周期双低，安全解除不恢复旧命令 | `lift_actuator_test`、协议/命令边界测试；26/26 主机测试和正式固件编译通过 |
 | 2026-08-24 | 上位机通信 UART 改为 `APP_COMMUNICATION_UART` 可选，默认 UART8 PE1/PE0 921600，保留 USART3 PB10/PB11 921600；补齐 UART8 DMA1 Stream5/6；系统时钟改为 25 MHz HSE；RAM_D2 32 KB MPU 非缓存配置同步到生成代码 | 26/26 主机测试；正式固件 Flash 151,952 B、DTCM 43,704 B、RAM_D2 2,144 B；发布于 `Releases/2026-08-24-mapping-ab-hall-uart8-hse25/` |
 | 2026-08-24 | 清理 SPI 生成层维护风险：删除 CubeMX 无法重建的 `SPI_CommonInit()`，SPI1/SPI2 恢复为各自完整的标准 `MX_SPIx_Init()`，长期说明仅放在 `USER CODE` 区；`.ioc` 继续作为模式、时序、分频和引脚的唯一配置源 | 默认 UART8 与备用 USART3 正式固件均编译通过；26/26 主机测试通过；发布 HEX/BIN 已重生成 |
+| 2026-09-06 | 将 PF13 电池采样 ADC2、PF10 充电采样 ADC3 和 PG6 充电 MOS 使能全部迁入 CubeMX 配置；PG6 上电默认低，ADC 校准成功后由 ADC 测试拉高；测试不再手写 RCC/GPIO/ADC 初始化，并修正旧 `.ioc` 中 ADC1 转换数量字段以兼容当前 CubeMX 再生成 | CubeMX 命令行再生成核对、ADC 实机测试固件与正式固件编译、主机回归测试 |
+| 2026-09-06 | 统一正式 App 和全部独立实机测试的诊断/协议串口为 USART3 PB10/PB11、921600 8N1；UART8 继续保留 CubeMX 初始化和 DMA 资源，仅作为显式切换时的备用链路 | 主线、全部硬件测试固件编译和主机回归测试 |
 
 ## 已废弃：串口图片协议
 
@@ -186,7 +188,7 @@
 
 当前底盘串口协议与 RX 框架事实如下：
 
-- 上位机通信 UART 由 `APP_COMMUNICATION_UART` 选择，默认 UART8；RX 使用 1024 字节循环 DMA，DMA 区位于 `RAM_D2`，ISR 不复制数据。
+- 上位机通信 UART 由 `APP_COMMUNICATION_UART` 选择，默认 USART3；RX 使用 1024 字节循环 DMA，DMA 区位于 `RAM_D2`，ISR 不复制数据。
 - HT、TC、IDLE 回调只推进生产游标并唤醒通信任务；RX DMA HT 中断不能关闭。
 - 解析器可直接读取 DMA 环形区，跨尾部时使用两个只读 span；span 只在同步
   回调期间有效。
@@ -336,8 +338,8 @@
 
 - `old` 分支继续保留 2026-07-27 旧板引脚用于历史实测；`main` 合并其升降杆、
   5 kHz 轮 PWM、方向标定和组合测试功能，但不继承旧板 SPI/UART 引脚。
-- 上位机协议 UART 改为编译期可选：默认 UART8 PE1/PE0（DMA1 Stream5/6），
-  备用 USART3 PB10/PB11（DMA1 Stream3/4），两者均为 921600 8N1；USART2
+- 上位机协议 UART 可在编译期选择：默认 USART3 PB10/PB11（DMA1 Stream3/4），
+  备用 UART8 PE1/PE0（DMA1 Stream5/6），两者均为 921600 8N1；USART2
   PD5/PD6 继续服务固定 921600 IMU，USART1 PA9/PA10 仅保留扩展初始化。
 - 系统时钟改用板载 25 MHz HSE：PLL1 输出 550 MHz SYSCLK，PLL2 输出
   32.25 MHz ADC 时钟；RAM_D2 32 KB 已通过 MPU 设为共享、不可缓存 DMA 区。
@@ -381,7 +383,7 @@
     `APP_MOTION_OUTPUT_ENABLED=1`。
 11. 增加 IWDG、任务心跳、栈高水位与控制周期超时监测；链接脚本的 Flash
     段权限收紧已完成，后续只需在工具链升级后回归检查 ELF program headers。
-12. 使用默认 UART8（或切换 USART3）实测现有底盘协议命令、ACK、里程计/IMU/多路 ToF 遥测；协议
+12. 使用默认 USART3（或显式切换备用 UART8）实测现有底盘协议命令、ACK、里程计/IMU/多路 ToF 遥测；协议
     不包含图片字段，ROS 侧按轮速/速度闭环接口联调。
 13. 串口 IMU 已确认 921600 基本收包和接插件线序；继续验证
     250 Hz 长时间无 DMA 溢出和 `0x1F` 全字段。

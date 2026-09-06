@@ -22,7 +22,7 @@ JINGFANG Robot 固件运行在 **STM32H723** 主控上，使用 FreeRTOS，主�
 - 管理命令超时、故障、急停和避障安全状态；
 - 驱动左右 RZ7889 电机；
 - 通过独立 TTL 串口命令控制 DRV3 升降杆，上电/断链/急停保持双低；
-- 通过可配置通信 UART（默认 UART8）回传底盘状态、轮速里程计、IMU、ToF 和升降状态遥测。
+- 通过可配置通信 UART（默认 USART3）回传底盘状态、轮速里程计、IMU、ToF 和升降状态遥测。
 
 工程软件分层：
 
@@ -1102,7 +1102,7 @@ App_Run(argument);
 3. MotorOutput；
 4. ChassisController；
 5. AB 霍尔或 MT6701；
-6. 通信 UART（默认 UART8）；
+6. 通信 UART（默认 USART3）；
 7. USART2 IMU；
 8. 五路 ToF。
 
@@ -1135,7 +1135,7 @@ RobotState_Update
 底盘主通信：
 
 ```text
-UART8（默认：PE1 TX、PE0 RX；可切换 USART3 PB10/PB11）
+USART3（默认：PB10 TX、PB11 RX；UART8 PE1/PE0 仅保留备用）
 921600 baud
 8 data bits
 No parity
@@ -1399,8 +1399,8 @@ Firmware/App/Inc/app_config.h
 
 | 功能 | 外设与引脚 | 说明 |
 | --- | --- | --- |
-| 上位机协议（默认） | UART8：PE1 TX、PE0 RX | 921600 8N1；RX DMA1 Stream5、TX Stream6 |
-| 上位机协议（可切换） | USART3：PB10 TX、PB11 RX | 921600 8N1；RX DMA1 Stream3、TX Stream4 |
+| 上位机协议（默认） | USART3：PB10 TX、PB11 RX | 921600 8N1；RX DMA1 Stream3、TX Stream4 |
+| 上位机协议（备用） | UART8：PE1 TX、PE0 RX | 921600 8N1；RX DMA1 Stream5、TX Stream6；默认不承载业务 |
 | IMU | USART2：PD5 TX、PD6 RX | 固定 921600；RX DMA |
 | 扩展串口 | USART1：PA9 TX、PA10 RX | 仅保留初始化，不启用 DMA/IRQ |
 | 左轮 MT6701 | SPI1：PA5 SCK、PB4 MISO、PA4 CS | 可选轮速反馈 |
@@ -1415,7 +1415,7 @@ Firmware/App/Inc/app_config.h
 | 左侧 VL53L0X | I2C5：PC11 SCL、PC10 SDA；PD14 XSHUT | TOF4，400 kHz |
 | 右侧 VL53L0X | I2C3：PA8 SCL、PC9 SDA；PD15 XSHUT | TOF5，400 kHz |
 
-通信/IMU DMA 缓冲放在 RAM_D2，不得迁入 DTCM；该 32 KB 区域已通过 MPU 配置为共享、不可缓存、禁止执行。系统使用 25 MHz HSE，经 PLL1 输出 550 MHz SYSCLK。`APP_COMMUNICATION_UART` 统一选择上位机 RX/TX 和回调绑定，默认 UART8。五颗 ToF 各自独占一条 I2C 总线并保留默认地址 `0x29`。当前装配映射假定 TOF2/3 为左前/右前、TOF4/5 为左侧/右侧；若机械装配编号不同，只调整 `tof_board.c` 的板级绑定表。雷达只在板上过渡，不连接 MCU。旧板的 CubeMX 和板级引脚绑定只保留在 `old` 分支。
+通信/IMU DMA 缓冲放在 RAM_D2，不得迁入 DTCM；该 32 KB 区域已通过 MPU 配置为共享、不可缓存、禁止执行。系统使用 25 MHz HSE，经 PLL1 输出 550 MHz SYSCLK。`APP_COMMUNICATION_UART` 统一选择上位机 RX/TX 和回调绑定，默认 USART3；UART8 仅保留为备用硬件资源。五颗 ToF 各自独占一条 I2C 总线并保留默认地址 `0x29`。当前装配映射假定 TOF2/3 为左前/右前、TOF4/5 为左侧/右侧；若机械装配编号不同，只调整 `tof_board.c` 的板级绑定表。雷达只在板上过渡，不连接 MCU。旧板的 CubeMX 和板级引脚绑定只保留在 `old` 分支。
 
 ### 14.2 底盘尺寸
 
@@ -2452,7 +2452,7 @@ APP_ENCODER_COUNTS_PER_REVOLUTION = 1440
 
 检查：
 
-- 使用的 UART 与 `APP_COMMUNICATION_UART` 一致（默认 UART8：PE1 TX、PE0 RX）；
+- 使用的 UART 与 `APP_COMMUNICATION_UART` 一致（默认 USART3：PB10 TX、PB11 RX）；
 - 921600；
 - 8N1；
 - TX/RX 交叉；
@@ -2605,7 +2605,7 @@ STM32 协议代码
 
 上位机至少需要：
 
-- [ ] 默认 UART8（PE1/PE0）921600 8N1，或与固件宏一致的 USART3（PB10/PB11）；
+- [ ] 默认 USART3（PB10/PB11）921600 8N1；若明确修改固件宏，才使用备用 UART8（PE1/PE0）；
 - [ ] V2 帧打包；
 - [ ] CRC16-Modbus；
 - [ ] SEQ 递增和 255→0 回绕；

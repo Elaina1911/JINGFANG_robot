@@ -39,11 +39,11 @@
 
 ## 2. 串口接线
 
-ADC 测试日志使用 UART8：
+ADC 测试日志统一使用 USART3：
 
 ```text
-STM32 PE1 / UART8_TX  -> USB转串口 RX
-STM32 PE0 / UART8_RX  -> USB转串口 TX（只看日志时可以不接）
+STM32 PB10 / USART3_TX -> USB转串口 RX
+STM32 PB11 / USART3_RX -> USB转串口 TX（只看日志时可以不接）
 STM32 GND             -> USB转串口 GND
 ```
 
@@ -78,13 +78,13 @@ build/Debug/Tests/Hardware/JINGFANG_adc_voltage_hw_test.hex
 
 ## 4. 正常启动日志
 
-烧录后 UART8 应先看到类似：
+烧录后 USART3 应先看到类似：
 
 ```text
 [JINGFANG ADC voltage hardware test]
 BAT: PF13=ADC2_INP2 16-bit divider=100k/33k
 CHG: PF10=ADC3_INP6 12-bit divider=150k/33k
-UART8 PE1_TX/PE0_RX 921600 8N1, VDDA assumed 3.300V
+USART3 PB10_TX/PB11_RX 921600 8N1, VDDA assumed 3.300V
 [OK] ADC2/ADC3 calibrated, start sampling
 ```
 
@@ -138,7 +138,7 @@ Vpf10 = Vcharge × 33 / 183
 
 ### 串口完全没有输出
 
-先查 UART8，不要先查 ADC：PE1 是否接到 USB 转串口 RX、是否共地、串口是否 921600 8N1。
+先查 USART3，不要先查 ADC：PB10 是否接到 USB 转串口 RX、是否共地、串口是否 921600 8N1。
 
 ### BAT 正常、CHG 一直为 0
 

@@ -15,7 +15,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                       7U /**< v7：通信 UART 可选并启用 HSE/RAM_D2 DMA 一致性配置。 */
+#define APP_CONFIG_VERSION                       8U /**< v8：正式通信默认统一为 USART3，UART8 仅保留备用。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -29,7 +29,7 @@
 #define APP_COMMUNICATION_UART_USART3            3U /**< USART3：PB10/TX、PB11/RX。 */
 #define APP_COMMUNICATION_UART_UART8              8U /**< UART8：PE1/TX、PE0/RX。 */
 #ifndef APP_COMMUNICATION_UART
-#define APP_COMMUNICATION_UART APP_COMMUNICATION_UART_UART8 /**< 默认使用实测通过的 UART8。 */
+#define APP_COMMUNICATION_UART APP_COMMUNICATION_UART_USART3 /**< 正式通信统一使用 USART3。 */
 #endif
 /** @} */
 
@@ -69,9 +69,9 @@
 /**
  * @brief 正式应用自动运动输出门禁。
  *
- * 1 表示正式 App 接受 ACTIVE、MANUAL 和 DOCK_ASSIST 使能请求；运动仍受
- * RobotState、ToF、急停、命令超时和最终 PWM 安全闸门约束。独立 Tests/MotorTest
- * 不使用此门禁。
+ * 1 表示正式 App 接受 ACTIVE、MANUAL 和 DOCK_ASSIST 使能请求。当前建图调试
+ * 配置不因 ToF 离线或探测到障碍自动停车，但急停、命令超时、关键故障和最终
+ * PWM 安全闸门仍不可绕过。独立 Tests/MotorTest 不使用此门禁。
  */
 #define APP_MOTION_OUTPUT_ENABLED             1U
 

@@ -110,14 +110,17 @@ add_hardware_test_target(JINGFANG_uart_text_hw_test 6
 )
 
 # 电池/充电双路 ADC 独立测试。
-# PF13 使用已经由 CubeMX 初始化的 ADC2_INP2；PF10 在测试入口内单独初始化为
-# ADC3_INP6。这样可以先把硬件采样链验证清楚，不改变正式产品 ADC 初始化流程。
+# PF13/ADC2_INP2 与 PF10/ADC3_INP6 均由 JINGFANG_robot.ioc 和 CubeMX 生成层
+# 初始化；测试入口只负责校准、采样、滤波、电压换算和 USART3 日志。
 add_executable(JINGFANG_adc_voltage_hw_test)
 target_sources(JINGFANG_adc_voltage_hw_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Src/adc_voltage_app.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Encoder/Src/encoder_board.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Encoder/Src/quadrature_decoder.c
 )
 target_include_directories(JINGFANG_adc_voltage_hw_test BEFORE PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Inc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Encoder/Inc
 )
 target_link_libraries(JINGFANG_adc_voltage_hw_test PRIVATE stm32cubemx)
 
@@ -131,15 +134,20 @@ add_custom_command(TARGET JINGFANG_adc_voltage_hw_test POST_BUILD
 )
 
 # 三路回仓红外接收独立测试。该目标不走通用 Hardware app，避免启动与红外
-# 无关的平台、机器人状态机和传感器服务；只依赖 CubeMX、USART3 和 DockIr。
+# 无关的平台、机器人状态机和传感器服务。CubeMX main.c 的 TIM7 回调固定调用
+# EncoderBoard_SampleFromISR()，因此仍需链接最小编码器板级依赖，但测试任务不会
+# 启动 TIM7 或编码器服务。
 add_executable(JINGFANG_dock_ir_hw_test)
 target_sources(JINGFANG_dock_ir_hw_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Src/dock_ir_app.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/DockIr/Src/dock_ir.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Encoder/Src/encoder_board.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Encoder/Src/quadrature_decoder.c
 )
 target_include_directories(JINGFANG_dock_ir_hw_test BEFORE PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Inc
     ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/DockIr/Inc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Encoder/Inc
 )
 target_link_libraries(JINGFANG_dock_ir_hw_test PRIVATE stm32cubemx)
 

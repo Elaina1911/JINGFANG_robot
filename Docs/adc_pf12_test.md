@@ -3,18 +3,18 @@
 ## 测试目的
 
 JINGFANG_adc_pf12_hw_test 是独立硬件测试固件，读取 PF12 上 ADC1_INP6 的
-16 位原始值，并按 100 kΩ/33 kΩ 分压换算电池端估算电压，通过 UART8 输出。
+16 位原始值，并按 100 kΩ/33 kΩ 分压换算电池端估算电压，通过 USART3 输出。
 它不启动正式 App、底盘电机、升降杆、ToF、IMU 或上位机二进制协议。
 本用例也不会执行与 ADC 无关的 I2C 总线注册、硬件 CRC 自检和机器人状态机
-初始化，避免其他外设未连接或公共平台初始化异常时，在第一条 UART8 诊断信息
+初始化，避免其他外设未连接或公共平台初始化异常时，在第一条 USART3 诊断信息
 发出前进入静默 Panic。
 
 ## 接线
 
 - 电池检测电路的分压输出：PF12。
 - 检测电路地：开发板 GND。
-- CH343 RX：PE1（UART8 TX）。
-- CH343 TX：PE0（UART8 RX，本测试不需要接收，可不接）。
+- CH343 RX：PB10（USART3 TX）。
+- CH343 TX：PB11（USART3 RX，本测试不需要接收，可不接）。
 - CH343 GND：开发板 GND。
 
 当前分压连接为：电池正极连接 100 kΩ，100 kΩ 下端连接 33 kΩ，33 kΩ
@@ -56,7 +56,7 @@ build/Debug/Tests/Hardware/JINGFANG_adc_pf12_hw_test.hex
 IIR 滤波，新值权重为 1/8：
 
 ~~~text
-[OK] PF12 ADC1_INP6 raw test, 16-bit, UART8 921600 8N1
+[OK] PF12 ADC1_INP6 raw test, 16-bit, USART3 921600 8N1
 ADC PF12 raw=32770 avg=32768 iir=32766 spread=12 battery=6.650V
 ~~~
 

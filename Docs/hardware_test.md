@@ -19,7 +19,8 @@ cmake --build build-hardware-test `
             JINGFANG_imu_hw_test `
             JINGFANG_tof_hw_test `
             JINGFANG_uart_stress_hw_test `
-            JINGFANG_uart_text_hw_test -j 8
+            JINGFANG_uart_text_hw_test `
+            JINGFANG_adc_voltage_hw_test -j 8
 ```
 
 生成文件位于构建目录的 `build-hardware-test/Tests/Hardware/`：
@@ -32,6 +33,7 @@ cmake --build build-hardware-test `
 | `JINGFANG_tof_hw_test.elf` | 一路 VL53L1X 加两路 VL53L0X 的初始化、测距和安全状态 |
 | `JINGFANG_uart_stress_hw_test.elf` | USART3 PB10/PB11 DMA 收发回环和压力统计 |
 | `JINGFANG_uart_text_hw_test.elf` | USART3 可读 ASCII 文本发送和可选回环接收 |
+| `JINGFANG_adc_voltage_hw_test.elf` | PG6 拉高导通充电 MOS，PF13 电池电压和 PF10 充电输入电压采样、滤波与换算 |
 
 使用 STM32CubeProgrammer、J-Link、ST-LINK 或项目现有下载工具烧录对应 ELF/HEX。测试目标与正式固件使用同一链接地址；下载前确认目标板型号和供电电压正确。每个硬件测试目标在链接后都会同时生成同名 `.hex`，位于 `build-hardware-test/Tests/Hardware/`。
 
@@ -41,6 +43,13 @@ cmake --build build-hardware-test `
 - 参数：921600 baud，8 数据位、无校验、1 停止位（8N1）。
 - 日志周期：100 ms；任务轮询周期：20 ms。
 - 测试固件不会主动输出电机 PWM；仅 `Tests/MotorTest/JINGFANG_motor_test` 用于电机实机测试。
+
+ADC 电压测试也通过统一的 USART3 输出日志，使用 `PB10 = TX`、
+`PB11 = RX`、921600 baud、8N1。PF13/ADC2_INP2 和 PF10/ADC3_INP6 的
+引脚、通道、分辨率和长采样时间都由 `JINGFANG_robot.ioc` 维护并由 CubeMX
+生成，测试代码不再重复初始化 GPIO 或 ADC 外设。PG6 也由 CubeMX 配置为
+`CHARGE_MOS_EN` 推挽输出并默认拉低；只有 ADC2/ADC3 校准成功后，测试任务才
+把 PG6 拉高并在整个采样期间保持高电平。若任一路 ADC 校准失败，PG6 保持低电平。
 
 USART3 压力测试是独立例外：它以 512 字节二进制 DMA 帧持续发送，每 2 s
 暂停在安全窗口输出一行统计，因此不要用普通串口助手的文本回显功能替代原始

@@ -294,8 +294,8 @@ publication. The app currently requests 250 Hz active reporting with
 
 | Function | Peripheral | MCU pins | DMA/role |
 | --- | --- | --- | --- |
-| Upper-computer protocol (default) | UART8 | PE1 TX / PE0 RX | DMA1 Stream5 RX circular + Stream6 TX |
-| Upper-computer protocol (alternative) | USART3 | PB10 TX / PB11 RX | DMA1 Stream3 RX circular + Stream4 TX |
+| Upper-computer protocol (default) | USART3 | PB10 TX / PB11 RX | DMA1 Stream3 RX circular + Stream4 TX |
+| Upper-computer protocol (standby) | UART8 | PE1 TX / PE0 RX | DMA1 Stream5 RX circular + Stream6 TX; no business traffic by default |
 | IMU | USART2 | PD5 TX / PD6 RX | DMA1 Stream2 RX circular; TX only for configuration |
 | Reserved extension | USART1 | PA9 TX / PA10 RX | Initialized without DMA or IRQ |
 

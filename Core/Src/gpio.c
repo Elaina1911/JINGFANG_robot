@@ -71,8 +71,10 @@ void MX_GPIO_Init(void)
                     TOF1_XSHUT_Pin|TOF5_XSHUT_Pin|TOF4_XSHUT_Pin,
                     GPIO_PIN_RESET);
 
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOG, TOF2_XSHUT_Pin|TOF3_XSHUT_Pin, GPIO_PIN_RESET);
+  /*Configure GPIO pins Output Level */
+  HAL_GPIO_WritePin(GPIOG,
+                    TOF2_XSHUT_Pin|TOF3_XSHUT_Pin|CHARGE_MOS_EN_Pin,
+                    GPIO_PIN_RESET);
 
   /*Configure GPIO pin : PtPin */
   GPIO_InitStruct.Pin = LEDPWR_EN_Pin;
@@ -114,6 +116,13 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOG, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : CHARGE_MOS_EN_Pin */
+  GPIO_InitStruct.Pin = CHARGE_MOS_EN_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(CHARGE_MOS_EN_GPIO_Port, &GPIO_InitStruct);
 
 }
 

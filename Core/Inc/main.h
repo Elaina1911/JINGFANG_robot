@@ -87,6 +87,8 @@ void Error_Handler(void);
 #define TOF3_XSHUT_GPIO_Port GPIOG
 #define TOF2_XSHUT_Pin GPIO_PIN_4
 #define TOF2_XSHUT_GPIO_Port GPIOG
+#define CHARGE_MOS_EN_Pin GPIO_PIN_6
+#define CHARGE_MOS_EN_GPIO_Port GPIOG
 #define DRV2_B_Pin GPIO_PIN_6
 #define DRV2_B_GPIO_Port GPIOC
 #define DRV2_A_Pin GPIO_PIN_7
