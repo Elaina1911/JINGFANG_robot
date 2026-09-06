@@ -8,6 +8,11 @@
 #include <stdbool.h>
 
 #if defined(MOTOR_TEST_RZ7889)
+/**
+ * @brief 是否跳过 DRV3 升降杆动作，1 表示升降杆始终保持双低。
+ * @note 置 0 可恢复“升降杆上升 32 秒后再启动底盘 PID”的组合测试。
+ */
+#define MOTOR_TEST_RZ7889_SKIP_LIFT          1U
 /** @brief RZ7889 闭环测试的 PID 输出上限为 70%。 */
 #define MOTOR_TEST_DUTY                    7000U
 /** @brief 第一轮闭环测试目标转速，单位 milli-rpm，即 40 rpm。 */
@@ -27,7 +32,7 @@
 /**
  * @brief 是否启用“高占空比且无轮速反馈”堵转保护。
  *
- * 当前组合实测要求连接两路电机和两路 MT6701。任一路在较高输出下持续无
+ * 当前组合实测要求连接两路电机和两路 AB 相霍尔编码器。任一路在较高输出下持续无
  * 转速都会中止测试，避免编码器脱落或机械堵转时维持大占空比。
  */
 #define MOTOR_TEST_PID_STALL_PROTECTION_ENABLED 1
@@ -35,8 +40,8 @@
 #define MOTOR_TEST_PID_STALL_TIMEOUT_MS     1000U
 /** @brief 堵转检测的最小 PID 输出绝对值。 */
 #define MOTOR_TEST_PID_STALL_DUTY_THRESHOLD 6000U
-/** @brief 升降杆完成后，底盘轮速 PID 直行 7 秒。 */
-#define MOTOR_TEST_SEGMENT_MS              7000U
+/** @brief 底盘轮速 PID 运行时长；0 表示持续运行，直到复位、断电或保护触发。 */
+#define MOTOR_TEST_SEGMENT_MS                 0U
 /** @brief 升降杆已提供启动准备时间，底盘 PID 前不再额外等待。 */
 #define MOTOR_TEST_SETTLE_MS                  0U
 #else
@@ -73,10 +78,13 @@
 #define MOTOR_TEST_ENCODER_WINDOW_MIN_COUNTS        2U
 /** @brief 编码器诊断串口输出周期，单位 ms。 */
 #define MOTOR_TEST_ENCODER_LOG_PERIOD_MS            100U
-/** @brief 新板两路 MT6701 的安装方向；实车确认前保持原始方向。 */
-#define MOTOR_TEST_MAGNETIC_LEFT_DIRECTION_INVERTED  false
-#define MOTOR_TEST_MAGNETIC_RIGHT_DIRECTION_INVERTED false
 /** @brief 测试状态机使用的命令安全超时，单位 ms。 */
 #define MOTOR_TEST_COMMAND_TIMEOUT_MS       250U
+
+#if defined(MOTOR_TEST_RZ7889) && \
+    (MOTOR_TEST_RZ7889_SKIP_LIFT != 0U) && \
+    (MOTOR_TEST_RZ7889_SKIP_LIFT != 1U)
+#error "MOTOR_TEST_RZ7889_SKIP_LIFT must be 0 or 1"
+#endif
 
 #endif /* MOTOR_TEST_CONFIG_H */

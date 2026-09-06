@@ -11,8 +11,7 @@ find_program(MOTOR_TEST_OBJCOPY
     REQUIRED
 )
 
-# 为独立电机实机目标加入共享测试序列、安全闸门和 CubeMX 资源；RZ7889 目标
-# 追加 MT6701，TB6612 旧板目标继续使用 AB 编码器服务。
+# 为独立电机实机目标加入共享测试序列、安全闸门、AB 编码器和 CubeMX 资源。
 # 驱动型号源文件由各目标单独追加；不链接正式 App、通信和底盘控制任务。
 function(configure_motor_hardware_test target_name)
     target_sources(${target_name} PRIVATE
@@ -36,7 +35,6 @@ function(configure_motor_hardware_test target_name)
         ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Control/Inc
         ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Motor/Inc
         ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/Encoder/Inc
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Devices/MT6701/Inc
         ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Services/Inc
     )
 
@@ -53,7 +51,8 @@ function(configure_motor_hardware_test target_name)
     )
 endfunction()
 
-# RZ7889 目标使用已验证的 5 kHz PWM，并应用实测得到的 DRV1 方向反相。
+# RZ7889 目标使用已验证的 5 kHz PWM，并应用实测得到的 DRV1 方向反相；当前
+# 默认测试模式跳过升降杆，以两路 AB 霍尔反馈执行 40 rpm 持续 PID 直行。
 add_executable(JINGFANG_motor_test)
 configure_motor_hardware_test(JINGFANG_motor_test)
 target_compile_definitions(JINGFANG_motor_test PRIVATE
@@ -63,9 +62,6 @@ target_sources(JINGFANG_motor_test PRIVATE
     ../LiftTest/Src/lift_test.c
     ../../Firmware/Control/Src/incremental_pid.c
     ../../Firmware/Control/Src/wheel_speed_controller.c
-    ../../Firmware/Services/Src/magnetic_encoder.c
-    ../../Firmware/Devices/MT6701/Src/mt6701.c
-    ../../Firmware/Devices/MT6701/Src/mt6701_board.c
     ../../Firmware/Devices/Motor/Src/rz7889.c
     ../../Firmware/Devices/Motor/Src/motor_board.c
     ../../Firmware/Devices/Motor/Src/lift_board.c

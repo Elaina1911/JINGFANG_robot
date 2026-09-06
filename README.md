@@ -1574,7 +1574,7 @@ cmake --build --preset Debug --target JINGFANG_motor_test --parallel
 
 构建后会自动生成 `.elf` 和 `.hex`。
 
-当前 `JINGFANG_motor_test` 是新板组合实测流程：先让 DRV3 升降杆上升 32 秒并双低停止，再读取当前选择的轮速反馈，以弱参数 PID 驱动底盘直行 7 秒。烧录前必须悬空左右轮、确认升降杆有完整安全行程，并连接电机动力电源。任何反馈方向、超速、反馈超时或堵转检查失败都会停止输出。
+当前 `JINGFANG_motor_test` 默认是底盘持续 PID 前进测试：不启动升降杆，DRV3 保持双低，两路 AB 相霍尔编码器提供轮速反馈，左右轮使用 40 rpm 目标和增量式 PID 持续向前，输出上限为 70%。霍尔接线为左轮 PC5(A)/PC4(B)、右轮 PC7(A)/PC6(B)。烧录前必须悬空左右轮、连接霍尔编码器和电机动力电源，并准备立即断电。将 `Tests/MotorTest/Inc/motor_test_config.h` 中的 `MOTOR_TEST_RZ7889_SKIP_LIFT` 改为 0，同时把 `MOTOR_TEST_SEGMENT_MS` 改为 7000，才会恢复“升降杆上升 32 秒 + PID 直行 7 秒”的组合流程。
 
 通常在：
 

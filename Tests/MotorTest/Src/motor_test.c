@@ -10,11 +10,7 @@
 #include <string.h>
 
 #include "cmsis_os2.h"
-#if !defined(MOTOR_TEST_RZ7889)
 #include "encoder.h"
-#else
-#include "magnetic_encoder.h"
-#endif
 #include "motor_output.h"
 #include "motor_test_config.h"
 #include "platform.h"
@@ -38,24 +34,16 @@ static uint32_t pid_next_log_ms;
 /**
  * @brief 更新当前测试目标的轮速反馈，并周期输出左右轮诊断快照。
  *
- * 新板 RZ7889 目标使用 SPI1/SPI2 两路 MT6701；保留的 TB6612 目标仍可使用
- * 旧 AB 测试输入。串口输出的 rpm_milli 单位为 1/1000 rpm。
+ * RZ7889 与 TB6612 两个测试目标均使用左右两路 AB 相霍尔输入。串口输出的
+ * rpm_milli 单位为 1/1000 rpm。
  */
 static void MotorTest_UpdateEncoder(uint32_t now_ms, bool emit_log)
 {
-#if defined(MOTOR_TEST_RZ7889)
-  MagneticEncoderSnapshot snapshot;
-#else
   EncoderSnapshot snapshot;
-#endif
   char buffer[192];
   int length = 0;
 
-#if defined(MOTOR_TEST_RZ7889)
-  MagneticEncoder_Update(now_ms);
-#else
   Encoder_Update(now_ms);
-#endif
   if (!emit_log)
   {
     return;
@@ -65,21 +53,6 @@ static void MotorTest_UpdateEncoder(uint32_t now_ms, bool emit_log)
     return;
   }
 
-#if defined(MOTOR_TEST_RZ7889)
-  if (MagneticEncoder_GetSnapshot(&snapshot))
-  {
-    length = snprintf(buffer,
-                      sizeof(buffer),
-                      "MAG t=%lu Lpos=%ld Lrpm_milli=%ld "
-                      "Rpos=%ld Rrpm_milli=%ld valid=0x%lx\r\n",
-                      (unsigned long)now_ms,
-                      (long)snapshot.wheel[WHEEL_ID_LEFT].position_count,
-                      (long)snapshot.wheel[WHEEL_ID_LEFT].rpm_milli,
-                      (long)snapshot.wheel[WHEEL_ID_RIGHT].position_count,
-                      (long)snapshot.wheel[WHEEL_ID_RIGHT].rpm_milli,
-                      (unsigned long)snapshot.valid_mask);
-  }
-#else
   if (Encoder_GetSnapshot(&snapshot))
   {
     length = snprintf(buffer,
@@ -94,7 +67,6 @@ static void MotorTest_UpdateEncoder(uint32_t now_ms, bool emit_log)
                       (unsigned long)snapshot.invalid_transition_count[0],
                       (unsigned long)snapshot.invalid_transition_count[1]);
   }
-#endif
   if (length > 0)
   {
     if (length >= (int)sizeof(buffer))
@@ -116,7 +88,6 @@ static bool MotorTest_ConfigValid(const MotorTestConfig *config)
   if ((config == NULL) ||
       (config->duty == 0U) ||
       (config->duty > MOTOR_TEST_MAX_DUTY) ||
-      (config->segment_ms == 0U) ||
       (config->segment_ms > MOTOR_TEST_MAX_SEGMENT_MS) ||
       (config->settle_ms > MOTOR_TEST_MAX_SETTLE_MS))
   {
@@ -129,7 +100,7 @@ static bool MotorTest_ConfigValid(const MotorTestConfig *config)
           MOTOR_TEST_PID_OVERSPEED_RPM_MILLI) &&
          (MOTOR_TEST_PID_START_DUTY <= config->duty);
 #else
-  return true;
+  return config->segment_ms > 0U;
 #endif
 }
 
@@ -283,8 +254,8 @@ static void MotorTest_LogPid(uint32_t now_ms,
 }
 
 /**
- * @brief 使用两路 MT6701 轮速反馈运行目标转速。
- * @param duration_ms 运行时长，单位 ms。
+ * @brief 使用两路 AB 相霍尔轮速反馈运行目标转速。
+ * @param duration_ms 运行时长，单位 ms；0 表示持续运行。
  * @return 反馈、输出或安全检查失败时返回 false，并立即 coast 双轮。
  */
 static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
@@ -318,7 +289,7 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
     uint32_t now_ms = Platform_TimeMilliseconds();
 
     MotorTest_UpdateEncoder(now_ms, false);
-    if (!MagneticEncoder_GetWheelSpeedFeedback(&feedback))
+    if (!Encoder_GetWheelSpeedFeedback(&feedback))
     {
       MotorTest_LogPidError("PID ERR feedback_unavailable\r\n");
       WheelSpeedController_Reset(controller);
@@ -421,7 +392,7 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
 
 /**
  * @brief 执行独立电机测试动作。
- * @note RZ7889 目标在静止等待后直行 segment_ms 并使用 MT6701 轮速 PID；其他目标
+ * @note RZ7889 目标在静止等待后直行 segment_ms 并使用 AB 霍尔轮速 PID；其他目标
  *       保留原有的开环动作序列。任何失败都会先关闭输出并进入故障路径。
  */
 bool MotorTest_RunBlocking(const MotorTestConfig *config)
