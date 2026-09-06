@@ -63,7 +63,7 @@
 | 2026-07-31 | 给底盘控制核心接入 IMU 航向保持：直行时锁定当前 yaw，靠 PID 自动修正左右轮差速 | `chassis_controller_test` |
 | 2026-07-31 | 将无编码器电机实机点动测试移出正式固件，放入 `Tests/MotorTest/`，新增独立 `JINGFANG_motor_test` 目标 | 独立目标编译、默认正式固件编译 |
 | 2026-07-31 | 扩展主机测试：增加 UART DMA 环形/双 span/覆盖恢复、通信编解码与命令序列号回绕、AB 霍尔/MT6701/IMU/ToF 服务快照测试；新增中文 Doxygen 测试桩和边界注释 | 23/23 主机测试通过 |
-| 2026-07-31 | 增加独立传感器实机测试固件：AB 霍尔、双路 MT6701、USART2 IMU、三路 ToF；复用正式板级驱动但隔离正式 App/控制/电机输出 | 四个 `JINGFANG_*_hw_test.elf` 独立目标编译通过，见 `Docs/hardware_test.md` |
+| 2026-07-31 | 增加独立传感器实机测试固件：AB 霍尔、双路 MT6701、USART2 IMU、三路 ToF；复用正式板级驱动但隔离正式 App/控制/电机输出 | 四个 `JINGFANG_*_hw_test.elf` 独立目标编译通过，后续统一说明见 `Docs/实机测试与编译手册.md` |
 | 2026-07-31 | 接通唯一底盘主链：命令邮箱 → 二选一轮速反馈/IMU 航向 → 差速控制器 → MotorOutput；邮箱改为非阻塞一致性读取，首条命令也受斜坡限速保护 | 正式固件编译、底盘控制和邮箱测试 |
 | 2026-07-31 | 删除历史图片/文件分片解析器，保留 `ProtocolByteSpan`/`ProtocolStreamSource` 双 span 基础接口；停止发送无采样依据的电池占位遥测 | 协议回归测试、正式固件编译 |
 | 2026-07-31 | 完成 H7 DMA 内存与缓存策略：RAM_D2 32 KB 配置为 MPU 共享不可缓存区，启用 I/D-cache；USART1/2 RX DMA 提升为 HIGH，TX 保持 LOW，避免逐帧 cache 维护和控制面饥饿 | 正式固件、四个实机测试目标编译通过 |
@@ -220,7 +220,7 @@
 | AB 霍尔实板脉冲、方向和 PPR 验证 | 未开始 | 需要架空轮子/手转一圈，核对 1440 wheel count/rev 与左右符号 |
 | WheelSpeedController / IncrementalPid 主机测试 | 完成 | 增量式 PID、磁编码源兼容、stale / missing feedback |
 | MT6701 SSI core 主机测试 | 完成 | CRC6、帧解析、CRC 错误、跨零解圈、方向反转、状态异常和传输失败 |
-| 传感器/串口实机测试固件编译 | 完成 | `JINGFANG_encoder_hw_test`、`JINGFANG_mt6701_hw_test`、`JINGFANG_imu_hw_test`、`JINGFANG_tof_hw_test`、`JINGFANG_uart_stress_hw_test`、`JINGFANG_uart_text_hw_test`；烧录和接线步骤见 `Docs/hardware_test.md` |
+| 传感器/串口实机测试固件编译 | 完成 | 编码器、IMU、五路 ToF、串口、ADC、回仓红外、电机和升降杆目标的烧录与接线步骤统一见 `Docs/实机测试与编译手册.md` |
 | 传感器实板接线、波形、测距和串口稳定性 | 部分完成 | 已用 J-Link 在无外设条件下完成 MCU 初始化、寄存器、任务调度和故障路径检查；真实传感器波形/数据仍待连接 |
 
 ## 遗留风险

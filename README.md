@@ -7,6 +7,9 @@
 > [!IMPORTANT]
 > 如果你是第一次接触 STM32 / CMake / Arm 编译器，**不要跳着看**。请严格按本文 **第 3 → 4 → 5 → 8 节**操作。编译失败时直接看 **第 21 节**，不要先修改源码。
 
+> [!TIP]
+> 所有独立测试固件的目标名、接线、编译、烧录、串口参数、预期现象和故障排查，统一见 [《实机测试与编译手册》](Docs/实机测试与编译手册.md)。需要测试某个模块时从这一个入口开始，不必再到各目录猜目标名。
+
 ---
 
 ## 1. 这套工程是什么
@@ -1717,56 +1720,13 @@ build/Debug/Tests/LiftTest/JINGFANG_lift_test.hex
 
 ---
 
-## 17. 编码器 / IMU / ToF 独立硬件测试
+## 17. 独立实机测试固件
 
-建议先清除旧 Debug 缓存：
+编码器、MT6701、IMU、五路 ToF、USART3 文本/压力、ADC、回仓红外、RZ7889 PID、TB6612 和升降杆的操作已经统一到：
 
-```powershell
-if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
-```
+[《实机测试与编译手册》](Docs/实机测试与编译手册.md)
 
-再开启：
-
-```powershell
-cmake --preset Debug -DBUILD_HARDWARE_TEST_FIRMWARES=ON
-```
-
-可用目标：
-
-| 目标 | 用途 |
-| --- | --- |
-| `JINGFANG_encoder_hw_test` | AB 霍尔 |
-| `JINGFANG_mt6701_hw_test` | MT6701 |
-| `JINGFANG_imu_hw_test` | IMU |
-| `JINGFANG_tof_hw_test` | ToF |
-| `JINGFANG_uart_stress_hw_test` | UART DMA 压测 |
-| `JINGFANG_uart_text_hw_test` | UART 文本诊断 |
-
-例如：
-
-```powershell
-cmake --build --preset Debug --target JINGFANG_encoder_hw_test --parallel
-cmake --build --preset Debug --target JINGFANG_imu_hw_test --parallel
-cmake --build --preset Debug --target JINGFANG_tof_hw_test --parallel
-```
-
-这些目标会自动生成同名 HEX。
-
-测试完后建议恢复一个干净的正式构建：
-
-```powershell
-if (Test-Path .\build\Debug) { Remove-Item -Recurse -Force .\build\Debug }
-cmake --preset Debug
-cmake --build --preset Debug --parallel
-```
-
-然后重新烧回：
-
-```text
-JINGFANG_robot.elf
-```
-
-或正式 HEX。
+该手册给出了每个目标的准确名称、当前引脚、配置命令、生成文件位置、预期日志和恢复正式固件的方法。本文不再复制目标清单，避免两处参数随代码演进后不一致。
 
 ---
 
@@ -2780,6 +2740,7 @@ ctest --test-dir build/host-tests --output-on-failure
 
 ## 27. 文档索引
 
+- [实机测试与编译手册](Docs/实机测试与编译手册.md)
 - [UART V2 协议](Docs/uart_protocol_v2.md)
 - [控制层说明](Firmware/Control/README.md)
 - [设备层说明](Firmware/Devices/README.md)
