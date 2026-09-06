@@ -1,0 +1,52 @@
+name: 同步 main 到 Gitee
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      GITEE_SSH_PRIVATE_KEY: ${{ secrets.GITEE_SSH_PRIVATE_KEY }}
+
+    steps:
+      - name: 检查 Gitee 同步密钥
+        id: gitee_key
+        shell: bash
+        run: |
+          if [ -z "${GITEE_SSH_PRIVATE_KEY}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::未配置 GitHub Secret：GITEE_SSH_PRIVATE_KEY，本次跳过 Gitee 同步。"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 检出完整 main 历史
+        if: steps.gitee_key.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 配置 Gitee SSH
+        if: steps.gitee_key.outputs.ready == 'true'
+        shell: bash
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "${GITEE_SSH_PRIVATE_KEY}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H gitee.com >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: 同步到 gitee.com/aukisa/jingfang_robot
+        if: steps.gitee_key.outputs.ready == 'true'
+        shell: bash
+        run: |
+          git remote remove gitee 2>/dev/null || true
+          git remote add gitee git@gitee.com:aukisa/jingfang_robot.git
+          git push gitee HEAD:refs/heads/main
