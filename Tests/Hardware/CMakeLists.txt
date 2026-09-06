@@ -109,8 +109,26 @@ add_hardware_test_target(JINGFANG_uart_text_hw_test 6
     ${CMAKE_CURRENT_SOURCE_DIR}/Src/uart_text_test.c
 )
 
-# PF12 电池检测原始 ADC 值测试；ADC 初始化代码由 stm32cubemx 目标提供。
-add_hardware_test_target(JINGFANG_adc_pf12_hw_test 7)
+# 电池/充电双路 ADC 独立测试。
+# PF13 使用已经由 CubeMX 初始化的 ADC2_INP2；PF10 在测试入口内单独初始化为
+# ADC3_INP6。这样可以先把硬件采样链验证清楚，不改变正式产品 ADC 初始化流程。
+add_executable(JINGFANG_adc_voltage_hw_test)
+target_sources(JINGFANG_adc_voltage_hw_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Src/adc_voltage_app.c
+)
+target_include_directories(JINGFANG_adc_voltage_hw_test BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Inc
+)
+target_link_libraries(JINGFANG_adc_voltage_hw_test PRIVATE stm32cubemx)
+
+add_custom_command(TARGET JINGFANG_adc_voltage_hw_test POST_BUILD
+    COMMAND ${HARDWARE_TEST_OBJCOPY}
+            -O ihex
+            $<TARGET_FILE:JINGFANG_adc_voltage_hw_test>
+            $<TARGET_FILE_DIR:JINGFANG_adc_voltage_hw_test>/$<TARGET_FILE_BASE_NAME:JINGFANG_adc_voltage_hw_test>.hex
+    COMMENT "Generating JINGFANG_adc_voltage_hw_test.hex"
+    VERBATIM
+)
 
 # 三路回仓红外接收独立测试。该目标不走通用 Hardware app，避免启动与红外
 # 无关的平台、机器人状态机和传感器服务；只依赖 CubeMX、USART3 和 DockIr。
