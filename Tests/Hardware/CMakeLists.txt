@@ -108,3 +108,6 @@ add_hardware_test_target(JINGFANG_uart_text_hw_test 6
     ${CMAKE_CURRENT_SOURCE_DIR}/../../Firmware/Platform/Src/platform_uart_rx.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Src/uart_text_test.c
 )
+
+# PF12 电池检测原始 ADC 值测试；ADC 初始化代码由 stm32cubemx 目标提供。
+add_hardware_test_target(JINGFANG_adc_pf12_hw_test 7)
