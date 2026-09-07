@@ -30,7 +30,7 @@ void DmaRingCursor_Reset(DmaRingCursor *cursor)
     return;
   }
 
-  cursor->produced_total = 0U;
+  atomic_store_explicit(&cursor->produced_total, 0U, memory_order_relaxed);
   cursor->consumed_total = 0U;
   cursor->last_position = 0U;
 }
@@ -59,7 +59,8 @@ bool DmaRingCursor_RecordPosition(DmaRingCursor *cursor, uint16_t position,
               : (uint16_t)(cursor->capacity - cursor->last_position +
                            normalized_position);
   cursor->last_position = normalized_position;
-  cursor->produced_total += delta;
+  atomic_fetch_add_explicit(&cursor->produced_total, delta,
+                            memory_order_release);
   *produced_bytes = delta;
   return true;
 }
@@ -74,7 +75,9 @@ size_t DmaRingCursor_Available(const DmaRingCursor *cursor)
     return 0U;
   }
 
-  available = cursor->produced_total - cursor->consumed_total;
+  available = atomic_load_explicit(&cursor->produced_total,
+                                   memory_order_acquire) -
+              cursor->consumed_total;
   if (available > cursor->capacity)
   {
     available = cursor->capacity;
@@ -99,7 +102,9 @@ bool DmaRingCursor_TrimOverrun(DmaRingCursor *cursor,
     return false;
   }
 
-  available = cursor->produced_total - cursor->consumed_total;
+  available = atomic_load_explicit(&cursor->produced_total,
+                                   memory_order_acquire) -
+              cursor->consumed_total;
   if (available <= cursor->capacity)
   {
     *dropped_bytes = 0U;

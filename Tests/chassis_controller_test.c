@@ -258,6 +258,20 @@ static void Test_StaleCommand(void)
   assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 0);
 }
 
+/** @brief 验证异步邮箱略新的命令时间戳不会造成一个控制周期误停机。 */
+static void Test_SlightlyFutureCommandTimestamp(void)
+{
+  ChassisController controller = NewController();
+  ChassisCommand command = NewCommand(102U, true, 250, 0);
+  WheelSpeedFeedbackSnapshot feedback = NewFeedback(100U);
+  ChassisControllerOutput output;
+
+  assert(ChassisController_Update(&controller, &command, &feedback, NULL,
+                                  100U, &output));
+  assert(output.command_valid);
+  assert(output.feedback_valid);
+}
+
 /** @brief 验证轮速反馈过期时闭环输出被拒绝并复位 PID。 */
 static void Test_StaleFeedback(void)
 {
@@ -343,6 +357,7 @@ int main(void)
   Test_HeadingHold();
   Test_HeadingHoldReverse();
   Test_StaleCommand();
+  Test_SlightlyFutureCommandTimestamp();
   Test_StaleFeedback();
   Test_DisabledCommand();
   Test_InvalidInputClearsOutput();

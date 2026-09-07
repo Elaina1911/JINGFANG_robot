@@ -68,7 +68,8 @@ static void PlatformUartDmaRx_ResetState(PlatformUartDmaRx *instance)
   }
 
   DmaRingCursor_Reset(&instance->cursor);
-  instance->pending_errors = 0U;
+  atomic_store_explicit(&instance->pending_errors, 0U,
+                        memory_order_relaxed);
 }
 
 /** @brief 以 ReceiveToIdle DMA circular 模式启动底层接收。 */
@@ -140,8 +141,9 @@ bool PlatformUartDmaRx_Init(PlatformUartDmaRx *instance,
   instance->owner_task = NULL;
   instance->data_signal = data_signal;
   instance->error_signal = error_signal;
-  instance->pending_errors = 0U;
-  instance->started = false;
+  atomic_store_explicit(&instance->pending_errors, 0U,
+                        memory_order_relaxed);
+  atomic_store_explicit(&instance->started, false, memory_order_relaxed);
   if (!PlatformUartDmaRx_Register(instance))
   {
     /* 注册表满时回滚绑定状态，避免后续调用误报 initialized。 */
@@ -151,8 +153,10 @@ bool PlatformUartDmaRx_Init(PlatformUartDmaRx *instance,
     instance->owner_task = NULL;
     instance->data_signal = 0U;
     instance->error_signal = 0U;
-    instance->pending_errors = 0U;
-    instance->started = false;
+    atomic_store_explicit(&instance->pending_errors, 0U,
+                          memory_order_relaxed);
+    atomic_store_explicit(&instance->started, false,
+                          memory_order_relaxed);
     instance->initialized = false;
     return false;
   }
@@ -174,11 +178,11 @@ bool PlatformUartDmaRx_Start(PlatformUartDmaRx *instance,
   PlatformUartDmaRx_ResetState(instance);
   if (!PlatformUartDmaRx_StartDma(instance))
   {
-    instance->started = false;
+    atomic_store_explicit(&instance->started, false, memory_order_release);
     return false;
   }
 
-  instance->started = true;
+  atomic_store_explicit(&instance->started, true, memory_order_release);
   return true;
 }
 
@@ -196,8 +200,10 @@ bool PlatformUartDmaRx_Recover(PlatformUartDmaRx *instance)
 
   (void)HAL_UART_AbortReceive(instance->huart);
   PlatformUartDmaRx_ResetState(instance);
-  instance->started = PlatformUartDmaRx_StartDma(instance);
-  return instance->started;
+  atomic_store_explicit(&instance->started,
+                        PlatformUartDmaRx_StartDma(instance),
+                        memory_order_release);
+  return atomic_load_explicit(&instance->started, memory_order_acquire);
 }
 
 /**
@@ -214,14 +220,15 @@ bool PlatformUartDmaRx_ReconfigureBaud(PlatformUartDmaRx *instance,
     return false;
   }
 
-  was_started = instance->started;
+  was_started = atomic_load_explicit(&instance->started,
+                                     memory_order_acquire);
   if (was_started)
   {
     (void)HAL_UART_AbortReceive(instance->huart);
   }
 
   PlatformUartDmaRx_ResetState(instance);
-  instance->started = false;
+  atomic_store_explicit(&instance->started, false, memory_order_release);
 
   (void)HAL_UART_DeInit(instance->huart);
   instance->huart->Init.BaudRate = baudrate;
@@ -232,8 +239,10 @@ bool PlatformUartDmaRx_ReconfigureBaud(PlatformUartDmaRx *instance,
 
   if (instance->owner_task != NULL)
   {
-    instance->started = PlatformUartDmaRx_StartDma(instance);
-    return instance->started;
+    atomic_store_explicit(&instance->started,
+                          PlatformUartDmaRx_StartDma(instance),
+                          memory_order_release);
+    return atomic_load_explicit(&instance->started, memory_order_acquire);
   }
 
   return true;
@@ -340,29 +349,16 @@ bool PlatformUartDmaRx_TrimOverrun(PlatformUartDmaRx *instance,
 
 /**
  * @brief 原子地取出并清空 ISR 累计的 HAL UART 错误位。
- * @note 临界区只保护一个 32 位读改写，不在关中断期间调用 HAL。
  */
 uint32_t PlatformUartDmaRx_TakeErrors(PlatformUartDmaRx *instance)
 {
-  uint32_t errors;
-  uint32_t primask;
-
   if ((instance == NULL) || !instance->initialized)
   {
     return 0U;
   }
 
-  primask = __get_PRIMASK();
-  __disable_irq();
-  errors = instance->pending_errors;
-  instance->pending_errors = 0U;
-  __DMB();
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
-
-  return errors;
+  return atomic_exchange_explicit(&instance->pending_errors, 0U,
+                                  memory_order_acq_rel);
 }
 
 /**
@@ -405,7 +401,8 @@ static void PlatformUartDmaRx_HandleRxEvent(UART_HandleTypeDef *huart,
   __DMB();
   if (!DmaRingCursor_RecordPosition(&instance->cursor, size, &delta))
   {
-    instance->pending_errors |= HAL_UART_ERROR_DMA;
+    atomic_fetch_or_explicit(&instance->pending_errors, HAL_UART_ERROR_DMA,
+                             memory_order_release);
     if (instance->owner_task != NULL)
     {
       (void)osThreadFlagsSet(instance->owner_task, instance->error_signal);
@@ -429,7 +426,8 @@ static void PlatformUartDmaRx_HandleError(UART_HandleTypeDef *huart)
     return;
   }
 
-  instance->pending_errors |= huart->ErrorCode;
+  atomic_fetch_or_explicit(&instance->pending_errors, huart->ErrorCode,
+                           memory_order_release);
   if (instance->owner_task != NULL)
   {
     (void)osThreadFlagsSet(instance->owner_task, instance->error_signal);

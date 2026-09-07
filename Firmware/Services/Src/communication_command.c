@@ -215,6 +215,15 @@ static bool Communication_HandleTwist(const ChassisProtocolEvent *event,
   communication_context.command.twist.ttl_ms = ttl_ms;
   communication_context.command.twist.flags = twist_flags;
   RobotState_NotifyCommand(now_ms);
+  if ((linear_mm_per_s == 0) && (angular_mrad_per_s == 0))
+  {
+    /*
+     * 零速帧是上位机明确的安全恢复握手：只清除命令超时，不清急停、硬件或
+     * 传感器故障。这样超时后的“零速 -> ACTIVE”可恢复，同时非零帧不能
+     * 越过故障锁存直接启动电机。
+     */
+    RobotState_ClearFaults(ROBOT_FAULT_COMMAND_TIMEOUT);
+  }
   Communication_PublishCommand();
   Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
 
@@ -382,6 +391,11 @@ static bool Communication_HandleManualControl(
   communication_context.command.twist.ttl_ms = ttl_ms;
   communication_context.command.twist.flags = manual_flags;
   RobotState_NotifyCommand(now_ms);
+  if ((linear_mm_per_s == 0) && (angular_mrad_per_s == 0))
+  {
+    /* 与 ROS Twist 保持同一恢复语义：中立摇杆只清命令超时故障。 */
+    RobotState_ClearFaults(ROBOT_FAULT_COMMAND_TIMEOUT);
+  }
   Communication_PublishCommand();
   Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
 

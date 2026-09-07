@@ -13,6 +13,7 @@
 #include "app_config.h"
 #include "communication_internal.h"
 #include "lift_actuator.h"
+#include "robot_state.h"
 
 /** @brief 通信命令模块导出的共享上下文定义。 */
 CommunicationContext communication_context;
@@ -24,6 +25,7 @@ extern uint32_t test_last_notify_ms;
 extern uint8_t test_last_sent_frame_type;
 extern ChassisCommand test_last_published_command;
 extern uint32_t test_clear_faults_count;
+extern RobotFaultMask test_last_cleared_faults;
 extern uint32_t test_lift_submit_count;
 extern LiftActuatorAction test_lift_last_action;
 extern uint8_t test_lift_last_source;
@@ -438,6 +440,49 @@ static int TestDuplicateTwistDoesNotRefreshTtl(void)
   return 0;
 }
 
+/**
+ * @brief 验证超时恢复只由新的零速运动命令触发。
+ *
+ * 非零 Twist 不得隐式清除锁存故障；零速 Twist 在完成全部字段校验后只清除
+ * COMMAND_TIMEOUT，使上位机可以按“零速 -> ACTIVE”恢复，而不会清除其他故障。
+ */
+static int TestZeroTwistClearsOnlyCommandTimeout(void)
+{
+  uint8_t payload[12] = {0};
+  uint8_t manual_payload[CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  test_clear_faults_count = 0U;
+  test_last_cleared_faults = ROBOT_FAULT_NONE;
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_CHASSIS_TWIST;
+  event.frame.sequence = 90U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  WriteU16Le(&payload[0], 100U);
+  CHECK(Communication_HandleCommandFrame(&event, 1000U));
+  CHECK(test_clear_faults_count == 0U);
+
+  WriteU16Le(&payload[0], 0U);
+  event.frame.sequence = 91U;
+  CHECK(Communication_HandleCommandFrame(&event, 1010U));
+  CHECK(test_clear_faults_count == 1U);
+  CHECK(test_last_cleared_faults == ROBOT_FAULT_COMMAND_TIMEOUT);
+
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL;
+  event.frame.sequence = 92U;
+  event.frame.payload[0].data = manual_payload;
+  event.frame.payload[0].length = sizeof(manual_payload);
+  CHECK(Communication_HandleCommandFrame(&event, 1020U));
+  CHECK(test_clear_faults_count == 2U);
+  CHECK(test_last_cleared_faults == ROBOT_FAULT_COMMAND_TIMEOUT);
+  return 0;
+}
+
 /** @brief 验证记录接受命令会同时更新时间、序号和窗口有效标志。 */
 static int TestRecordState(void)
 {
@@ -513,6 +558,7 @@ int main(void)
   CHECK(TestHalfRangeAndWrap() == 0);
   CHECK(TestRecordState() == 0);
   CHECK(TestDuplicateTwistDoesNotRefreshTtl() == 0);
+  CHECK(TestZeroTwistClearsOnlyCommandTimeout() == 0);
   CHECK(TestManualButtonCommand() == 0);
   CHECK(TestManualJoystickScaling() == 0);
   CHECK(TestManualSpeedGears() == 0);

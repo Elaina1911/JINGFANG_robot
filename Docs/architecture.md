@@ -358,14 +358,24 @@ does not start a DMA transfer. The radar pass-through does not connect to the MC
   not use DMA until measured traffic justifies it. PWM duty changes use timer CCR
   writes; the timer generates the waveform in hardware without CPU bit-banging.
 - The control path exchanges fixed-size latest snapshots and has no dynamic
-  allocation or unbounded queue. Mutex-protected snapshot copies are bounded;
-  only continuous UART streams use ring buffering and zero-copy spans.
+  allocation or unbounded queue. The 250 Hz IMU path publishes its latest
+  snapshot through two software slots: the writer fills the inactive slot and
+  atomically flips the active index, while bounded reader reference counts stop
+  a slot from being reused during a copy. Lower-rate encoder and ToF snapshots
+  retain short priority-inheritance mutexes until measurement shows contention;
+  they must not grow into blocking I/O critical sections.
 - Hardware double-buffer mode is intentionally not layered on top of the UART
   ring: circular DMA plus HT/TC/IDLE gives the same two-half wakeup behavior while
   preserving one continuous address space for zero-copy spans. A second software
   TX buffer is unnecessary while a single communication task owns the bounded
   DMA transaction; adding a queue would only be justified after measured TX
   contention.
+- DMA producer totals, UART pending-error bits and receive-started state cross
+  ISR/task boundaries through C11 atomics with release/acquire ordering; `volatile`
+  is not used as a synchronization primitive. Robot state/fault compound updates
+  use a few-instruction PRIMASK critical section. A task-level spinlock is
+  forbidden on this single-core preemptive target because a higher-priority task
+  can preempt the lock owner and spin forever.
 
 ## ToF receive path
 

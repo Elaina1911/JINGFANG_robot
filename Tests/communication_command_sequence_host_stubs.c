@@ -19,6 +19,7 @@ uint32_t test_last_notify_ms;
 uint8_t test_last_sent_frame_type;
 ChassisCommand test_last_published_command;
 uint32_t test_clear_faults_count;
+RobotFaultMask test_last_cleared_faults;
 uint32_t test_lift_submit_count;
 LiftActuatorAction test_lift_last_action;
 uint8_t test_lift_last_source;
@@ -156,8 +157,8 @@ void RobotState_NotifyCommand(uint32_t now_ms)
 
 void RobotState_ClearFaults(RobotFaultMask faults)
 {
-  (void)faults;
   test_clear_faults_count++;
+  test_last_cleared_faults = faults;
 }
 
 void RobotState_RequestDisable(void)

@@ -85,6 +85,25 @@ uint32_t Communication_ClampElapsedToU16(uint32_t value)
   return (value > UINT16_MAX) ? UINT16_MAX : value;
 }
 
+/**
+ * @brief 计算异步发布快照相对于本次遥测时刻的年龄。
+ *
+ * 通信任务可能先读取 now_ms，随后被控制任务抢占；控制任务发布的新快照时间
+ * 会比旧 now_ms 晚几个 tick。直接做无符号减法会下溢并被钳位为 65535，故这里
+ * 使用回绕安全的有符号差值，并把这种正常并发窗口视为 0 ms。
+ */
+uint16_t Communication_ComputeSampleAgeMs(uint32_t now_ms,
+                                          uint32_t sample_time_ms)
+{
+  int32_t elapsed_ms = (int32_t)(now_ms - sample_time_ms);
+
+  if (elapsed_ms <= 0)
+  {
+    return 0U;
+  }
+  return (uint16_t)Communication_ClampElapsedToU16((uint32_t)elapsed_ms);
+}
+
 /** @brief 饱和转换 int32_t 到 int16_t，避免定点遥测窄化回绕。 */
 int16_t Communication_ClampInt32ToI16(int32_t value)
 {

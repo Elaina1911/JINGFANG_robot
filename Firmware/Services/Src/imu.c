@@ -9,6 +9,7 @@
  */
 #include "imu.h"
 
+#include <stdatomic.h>
 #include <string.h>
 
 #include "main.h"
@@ -19,6 +20,8 @@
 
 #define IMU_TASK_STACK_SIZE  2048U
 #define IMU_FIXED_BAUDRATE   921600U
+#define IMU_SNAPSHOT_SLOT_COUNT 2U
+#define IMU_SNAPSHOT_READ_RETRIES 3U
 
 static const ImuConfig imu_default_config = {
     .target_baudrate = 921600U,
@@ -37,12 +40,14 @@ typedef struct
   HiwonderImuParser parser;
   /** 解析回调正在逐帧更新的工作快照。 */
   ImuSnapshot working_snapshot;
-  /** 通过 mutex 发布给其他任务读取的 latest snapshot。 */
-  ImuSnapshot published_snapshot;
+  /** 写者只更新非活动槽，发布后通过 published_slot 原子切换。 */
+  ImuSnapshot published_snapshot[IMU_SNAPSHOT_SLOT_COUNT];
+  /** 当前可读快照槽，取 0 或 1。 */
+  _Atomic uint32_t published_slot;
+  /** 读者固定槽位期间的引用数，防止写者复用仍在复制的旧槽。 */
+  _Atomic uint32_t snapshot_readers[IMU_SNAPSHOT_SLOT_COUNT];
   /** parser、UART 错误、overrun 和运行时配置统计。 */
   ImuStats stats;
-  /** 保护 published_snapshot 的互斥量；读取者使用非阻塞获取。 */
-  osMutexId_t snapshot_mutex;
   /** 唯一消费 USART2 DMA ring 的 IMU 任务句柄。 */
   osThreadId_t task;
   /** 最近一帧合法报告的本地时间，单位 ms。 */
@@ -126,23 +131,26 @@ static bool Imu_SourceConsume(void *context, size_t length)
 }
 
 /**
- * @brief 在互斥保护下把工作快照发布给控制/遥测任务。
- * @note 采用非阻塞获取；高优先级 IMU 任务不会因低优先级读取者长期持锁而停顿。
+ * @brief 把工作快照发布到无锁双缓冲的非活动槽。
+ *
+ * 读者通过引用计数固定当前槽。若非活动槽仍被一个被抢占的读者占用，本次发布
+ * 直接跳过；下一帧会再次尝试，不能为了发布 latest snapshot 阻塞 250 Hz IMU 任务。
  */
 static void Imu_PublishSnapshot(void)
 {
-  if (imu_context.snapshot_mutex == NULL)
+  uint32_t active_slot = atomic_load_explicit(&imu_context.published_slot,
+                                               memory_order_acquire);
+  uint32_t next_slot = active_slot ^ UINT32_C(0x1);
+
+  if (atomic_load_explicit(&imu_context.snapshot_readers[next_slot],
+                           memory_order_acquire) != 0U)
   {
     return;
   }
 
-  if (osMutexAcquire(imu_context.snapshot_mutex, 0U) != osOK)
-  {
-    return;
-  }
-
-  imu_context.published_snapshot = imu_context.working_snapshot;
-  (void)osMutexRelease(imu_context.snapshot_mutex);
+  imu_context.published_snapshot[next_slot] = imu_context.working_snapshot;
+  atomic_store_explicit(&imu_context.published_slot, next_slot,
+                        memory_order_release);
 }
 
 /** @brief 在任务上下文以有限超时发送一条配置帧；不用于高频上报。 */
@@ -235,6 +243,13 @@ static void Imu_ResetState(void)
                sizeof(imu_context.working_snapshot));
   (void)memset(&imu_context.published_snapshot, 0,
                sizeof(imu_context.published_snapshot));
+  atomic_store_explicit(&imu_context.published_slot, 0U,
+                        memory_order_relaxed);
+  for (uint32_t slot = 0U; slot < IMU_SNAPSHOT_SLOT_COUNT; ++slot)
+  {
+    atomic_store_explicit(&imu_context.snapshot_readers[slot], 0U,
+                          memory_order_relaxed);
+  }
   (void)memset(&imu_context.stats, 0, sizeof(imu_context.stats));
   HiwonderImuParser_Init(&imu_context.parser);
 }
@@ -403,19 +418,6 @@ bool Imu_Start(const ImuConfig *config)
     return false;
   }
 
-  if (imu_context.snapshot_mutex == NULL)
-  {
-    static const osMutexAttr_t snapshot_mutex_attributes = {
-        .name = "imuSnapshot",
-        .attr_bits = osMutexPrioInherit};
-
-    imu_context.snapshot_mutex = osMutexNew(&snapshot_mutex_attributes);
-    if (imu_context.snapshot_mutex == NULL)
-    {
-      return false;
-    }
-  }
-
   Imu_ResetState();
   imu_context.started = false;
   imu_context.booting = true;
@@ -425,32 +427,61 @@ bool Imu_Start(const ImuConfig *config)
 }
 
 /**
- * @brief 非阻塞复制最近一次 IMU snapshot。
- * @return 服务已启动、运行于任务上下文且 mutex 当前可用时返回 true。
+ * @brief 从无锁双缓冲复制最近一次 IMU snapshot。
+ *
+ * 读者先增加活动槽引用数，再复核活动槽未切换；不一致时释放并有限重试。
+ * 写者只复用引用数为 0 的非活动槽，因此复制期间不会读到半更新结构。
+ *
+ * @return 服务已启动、运行于任务上下文且成功固定一致槽位时返回 true。
  */
 bool Imu_GetSnapshot(ImuSnapshot *snapshot)
 {
-  if ((snapshot == NULL) || (imu_context.task == NULL) ||
-      (imu_context.snapshot_mutex == NULL) || (__get_IPSR() != 0U))
+  if ((snapshot == NULL) || (imu_context.task == NULL) || (__get_IPSR() != 0U))
   {
     return false;
   }
 
-  if (osMutexAcquire(imu_context.snapshot_mutex, 0U) != osOK)
+  for (uint32_t attempt = 0U; attempt < IMU_SNAPSHOT_READ_RETRIES; ++attempt)
   {
-    return false;
+    uint32_t slot = atomic_load_explicit(&imu_context.published_slot,
+                                         memory_order_acquire);
+
+    atomic_fetch_add_explicit(&imu_context.snapshot_readers[slot], 1U,
+                              memory_order_acquire);
+    if (slot != atomic_load_explicit(&imu_context.published_slot,
+                                     memory_order_acquire))
+    {
+      atomic_fetch_sub_explicit(&imu_context.snapshot_readers[slot], 1U,
+                                memory_order_release);
+      continue;
+    }
+
+    *snapshot = imu_context.published_snapshot[slot];
+    atomic_fetch_sub_explicit(&imu_context.snapshot_readers[slot], 1U,
+                              memory_order_release);
+    return true;
   }
 
-  *snapshot = imu_context.published_snapshot;
-  (void)osMutexRelease(imu_context.snapshot_mutex);
-  return true;
+  return false;
 }
 
-/** @brief 返回服务统计并附带 parser 的实时错误计数。 */
+/**
+ * @brief 返回服务统计并附带 parser 的实时错误计数。
+ * @note 统计由 IMU 任务更新；复制期间短暂屏蔽抢占，避免跨字段数据竞争。
+ */
 ImuStats Imu_GetStats(void)
 {
-  ImuStats stats = imu_context.stats;
+  ImuStats stats;
+  uint32_t primask = __get_PRIMASK();
 
+  __disable_irq();
+  __DMB();
+  stats = imu_context.stats;
   stats.parser = HiwonderImuParser_GetStats(&imu_context.parser);
+  __DMB();
+  if (primask == 0U)
+  {
+    __enable_irq();
+  }
   return stats;
 }

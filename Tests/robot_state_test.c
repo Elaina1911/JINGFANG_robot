@@ -56,6 +56,15 @@ static void Test_TimeWraparound(void)
   assert(RobotState_IsMotionAllowed(5U));
 }
 
+/** @brief 验证并发任务刚发布的略新时间戳不会被无符号下溢误判为超时。 */
+static void Test_SlightlyFutureCommandTimestamp(void)
+{
+  assert(RobotState_Init(250U));
+  RobotState_NotifyCommand(102U);
+  assert(RobotState_RequestEnable(100U));
+  assert(RobotState_IsMotionAllowed(100U));
+}
+
 /** @brief 验证瞬时运动禁止不会被误记为锁存故障。 */
 static void Test_MotionInhibitIsNotLatchedFault(void)
 {
@@ -204,6 +213,7 @@ int main(void)
   Test_EnableAndCommandTimeout();
   Test_FaultBlocksEnable();
   Test_TimeWraparound();
+  Test_SlightlyFutureCommandTimestamp();
   Test_MotionInhibitIsNotLatchedFault();
   Test_MotionInhibitBitsDoNotClearEachOther();
   Test_RecoveredObstacleFaultDoesNotAutoEnable();

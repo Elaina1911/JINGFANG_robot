@@ -12,6 +12,10 @@
 #include <stddef.h>
 #include <stdatomic.h>
 
+#if defined(__arm__) || defined(__thumb__)
+#include "cmsis_gcc.h"
+#endif
+
 /** 原子状态机值，允许通信/传感器/控制任务并发读取。 */
 static _Atomic uint32_t state_value = ROBOT_STATE_BOOT;
 /** 已锁存故障位图；是否阻止运动由 motion_blocking_faults 策略决定。 */
@@ -36,22 +40,50 @@ static _Atomic uint32_t motion_blocking_inhibits = UINT32_MAX;
  * 清故障与置故障交错时，可能出现 faults 非零但 state 仍为 STANDBY。所有会
  * 同时访问这两个变量的路径都通过该短临界区更新。当前调用者均为任务上下文，
  * 临界区只包含几个原子读写，不执行 HAL 或阻塞操作。
+ *
+ * Cortex-M7 正式固件必须先屏蔽中断/任务抢占再进入临界区。不能在单核 RTOS 中
+ * 使用普通自旋锁：低优先级持锁任务一旦被高优先级任务抢占，高优先级会永久
+ * 自旋，而持锁任务再也得不到运行机会。主机单元测试没有中断，保留 atomic_flag
+ * 仅用于维持同样的互斥语义。
  */
+#if defined(__arm__) || defined(__thumb__)
+/** 进入临界区前的 PRIMASK；本模块禁止锁内递归，故只需保存一层。 */
+static uint32_t robot_state_saved_primask;
+#else
 static atomic_flag robot_state_lock = ATOMIC_FLAG_INIT;
+#endif
 
-/** @brief 获取状态转换锁；锁内禁止调用会再次获取该锁的公开接口。 */
+/** @brief 进入状态转换短临界区；锁内禁止调用会再次进入临界区的公开接口。 */
 static void RobotState_Lock(void)
 {
+#if defined(__arm__) || defined(__thumb__)
+  uint32_t primask = __get_PRIMASK();
+
+  __disable_irq();
+  __DMB();
+  robot_state_saved_primask = primask;
+#else
   while (atomic_flag_test_and_set_explicit(&robot_state_lock,
                                             memory_order_acquire))
   {
   }
+#endif
 }
 
-/** @brief 释放状态转换锁并发布本次复合状态更新。 */
+/** @brief 退出状态转换短临界区并恢复调用前的中断屏蔽状态。 */
 static void RobotState_Unlock(void)
 {
+#if defined(__arm__) || defined(__thumb__)
+  uint32_t primask = robot_state_saved_primask;
+
+  __DMB();
+  if ((primask & UINT32_C(0x1)) == 0U)
+  {
+    __enable_irq();
+  }
+#else
   atomic_flag_clear_explicit(&robot_state_lock, memory_order_release);
+#endif
 }
 
 /** @brief 以 release/acquire 语义判断是否收到过且未超时的最新运动命令。 */
@@ -67,7 +99,15 @@ static bool RobotState_IsCommandFresh(uint32_t now_ms)
 
   last_command = atomic_load_explicit(&last_command_ms, memory_order_relaxed);
   timeout = atomic_load_explicit(&command_timeout_ms, memory_order_relaxed);
-  return ((uint32_t)(now_ms - last_command) < timeout);
+  {
+    int32_t elapsed_ms = (int32_t)(now_ms - last_command);
+
+    /*
+     * 任务可在调用者采样 now_ms 后发布更新的命令时间。几毫秒的“未来值”是
+     * 正常抢占窗口，应视为 0 ms；uint32_t tick 正常回绕仍由有符号差值处理。
+     */
+    return (elapsed_ms <= 0) || ((uint32_t)elapsed_ms < timeout);
+  }
 }
 
 /**

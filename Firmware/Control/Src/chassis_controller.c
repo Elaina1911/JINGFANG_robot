@@ -166,6 +166,16 @@ static ChassisTwist ChassisController_LimitTwist(
   return limited;
 }
 
+/** @brief 判断异步发布的时间戳是否仍新鲜，并把微小未来值视为 0 ms。 */
+static bool ChassisController_TimestampFresh(uint32_t now_ms,
+                                             uint32_t sample_time_ms,
+                                             uint32_t timeout_ms)
+{
+  int32_t elapsed_ms = (int32_t)(now_ms - sample_time_ms);
+
+  return (elapsed_ms <= 0) || ((uint32_t)elapsed_ms < timeout_ms);
+}
+
 /** @brief 判断 IMU 航向反馈有效且年龄小于 heading_feedback_timeout_ms。 */
 static bool ChassisController_HeadingFeedbackFresh(
     const ChassisController *controller,
@@ -179,8 +189,9 @@ static bool ChassisController_HeadingFeedbackFresh(
     return false;
   }
 
-  return ((uint32_t)(now_ms - heading_feedback->sample_time_ms) <
-          controller->config.heading_feedback_timeout_ms);
+  return ChassisController_TimestampFresh(
+      now_ms, heading_feedback->sample_time_ms,
+      controller->config.heading_feedback_timeout_ms);
 }
 
 /**
@@ -325,7 +336,8 @@ static bool ChassisController_CommandFresh(const ChassisController *controller,
     timeout_ms = command->twist.ttl_ms;
   }
 
-  return ((uint32_t)(now_ms - command->sample_time_ms) < timeout_ms);
+  return ChassisController_TimestampFresh(now_ms, command->sample_time_ms,
+                                          timeout_ms);
 }
 
 /**

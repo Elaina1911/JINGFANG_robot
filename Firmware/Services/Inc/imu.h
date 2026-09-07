@@ -42,7 +42,7 @@ typedef struct
 
 /** @brief 创建 IMU 任务并启动固定 921600 波特率的 DMA 接收状态机。 */
 bool Imu_Start(const ImuConfig *config);
-/** @brief 非阻塞读取最近一次物理量快照。 */
+/** @brief 通过无锁双缓冲非阻塞读取最近一次物理量快照。 */
 bool Imu_GetSnapshot(ImuSnapshot *snapshot);
 /** @brief 读取 IMU parser、UART、DMA 和运行时配置统计。 */
 ImuStats Imu_GetStats(void);

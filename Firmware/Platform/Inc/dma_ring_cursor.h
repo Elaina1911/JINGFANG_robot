@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdatomic.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -18,7 +19,7 @@ extern "C" {
 typedef struct
 {
   /** ISR 累计写入字节数；通过内存屏障发布给消费任务。 */
-  volatile uint32_t produced_total;
+  _Atomic uint32_t produced_total;
   /** 任务累计消费字节数。 */
   uint32_t consumed_total;
   /** 上一次 HAL 回调提供的环内 DMA 写位置。 */

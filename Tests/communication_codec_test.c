@@ -49,6 +49,10 @@ static int TestTelemetryQuantization(void)
 {
   CHECK(Communication_ClampElapsedToU16(100U) == 100U);
   CHECK(Communication_ClampElapsedToU16(UINT32_MAX) == UINT16_MAX);
+  CHECK(Communication_ComputeSampleAgeMs(110U, 100U) == 10U);
+  CHECK(Communication_ComputeSampleAgeMs(100U, 102U) == 0U);
+  CHECK(Communication_ComputeSampleAgeMs(5U, UINT32_MAX - 4U) == 10U);
+  CHECK(Communication_ComputeSampleAgeMs(70000U, 0U) == UINT16_MAX);
   CHECK(Communication_ClampInt32ToI16(1234) == 1234);
   CHECK(Communication_ClampInt32ToI16(INT32_MIN) == INT16_MIN);
   CHECK(Communication_ClampInt32ToI16(INT32_MAX) == INT16_MAX);

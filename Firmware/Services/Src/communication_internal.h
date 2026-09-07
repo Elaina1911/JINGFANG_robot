@@ -114,6 +114,14 @@ void Communication_WriteU32Le(uint8_t *buffer, uint32_t value);
 void Communication_WriteI32Le(uint8_t *buffer, int32_t value);
 /** @brief 将毫秒值限制到遥测协议的 uint16_t 表示范围。 */
 uint32_t Communication_ClampElapsedToU16(uint32_t value);
+/**
+ * @brief 计算并钳位并发快照年龄；快照时间略晚于采样时刻时返回 0。
+ *
+ * @note 使用有符号差值同时兼容 uint32_t tick 回绕，并避免任务切换造成的
+ *       微小“未来时间”被无符号下溢误报为 65535 ms。
+ */
+uint16_t Communication_ComputeSampleAgeMs(uint32_t now_ms,
+                                          uint32_t sample_time_ms);
 /** @brief 将 int32_t 饱和转换为协议使用的 int16_t。 */
 int16_t Communication_ClampInt32ToI16(int32_t value);
 /** @brief 按 scale 四舍五入浮点值，供遥测定点化且避免未定义强转截断。 */

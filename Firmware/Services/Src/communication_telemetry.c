@@ -139,19 +139,22 @@ bool Communication_SendBaseState(uint32_t now_ms)
     link_status |= UINT8_C(0x04);
   }
   if ((imu_snapshot.sample_time_ms != 0U) &&
-      ((uint32_t)(now_ms - imu_snapshot.sample_time_ms) <
+      (Communication_ComputeSampleAgeMs(now_ms,
+                                        imu_snapshot.sample_time_ms) <
        APP_IMU_SAMPLE_TIMEOUT_MS))
   {
     link_status |= UINT8_C(0x08);
   }
   if ((wheel_feedback.sample_time_ms != 0U) &&
-      ((uint32_t)(now_ms - wheel_feedback.sample_time_ms) <
+      (Communication_ComputeSampleAgeMs(now_ms,
+                                        wheel_feedback.sample_time_ms) <
        APP_WHEEL_SPEED_CONTROLLER_FEEDBACK_TIMEOUT_MS))
   {
     link_status |= UINT8_C(0x10);
   }
   if ((obstacle_snapshot.published_time_ms != 0U) &&
-      ((uint32_t)(now_ms - obstacle_snapshot.published_time_ms) <
+      (Communication_ComputeSampleAgeMs(now_ms,
+                                        obstacle_snapshot.published_time_ms) <
        APP_OBSTACLE_SAMPLE_TIMEOUT_MS))
   {
     link_status |= UINT8_C(0x20);
@@ -209,7 +212,7 @@ bool Communication_SendWheelOdom(uint32_t now_ms)
     {
       status_flags |= UINT8_C(0x04);
     }
-    if ((uint32_t)(now_ms - feedback.sample_time_ms) <
+    if (Communication_ComputeSampleAgeMs(now_ms, feedback.sample_time_ms) <
         communication_context.telemetry_wheel_period_ms)
     {
       status_flags |= UINT8_C(0x08);
@@ -246,8 +249,8 @@ bool Communication_SendMotorDiagnostic(uint32_t now_ms)
   MotorDiagnosticSnapshot snapshot = {0};
   bool snapshot_ok = MotorDiagnostic_GetSnapshot(&snapshot);
   uint16_t sample_age_ms = snapshot_ok ?
-      (uint16_t)Communication_ClampElapsedToU16(
-          now_ms - snapshot.sample_time_ms) : UINT16_MAX;
+      Communication_ComputeSampleAgeMs(now_ms, snapshot.sample_time_ms) :
+      UINT16_MAX;
 
   Communication_WriteU32Le(&payload[0],
                            snapshot_ok ? snapshot.sample_time_ms : 0U);
@@ -308,7 +311,7 @@ bool Communication_SendImu(uint32_t now_ms)
     {
       status_flags |= UINT16_C(0x0010);
     }
-    if ((uint32_t)(now_ms - snapshot.sample_time_ms) <
+    if (Communication_ComputeSampleAgeMs(now_ms, snapshot.sample_time_ms) <
         APP_IMU_SAMPLE_TIMEOUT_MS)
     {
       status_flags |= UINT16_C(0x0040);

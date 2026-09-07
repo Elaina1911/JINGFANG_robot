@@ -446,15 +446,19 @@ effective_timeout = min(固件命令超时 250 ms, 帧内非零 ttl_ms)
 
 ### 8. 命令超时、故障和重连恢复
 
-速度命令超时会锁存 `COMMAND_TIMEOUT` 并使状态进入 `FAULT`。随后重新发送速度不会
-自动恢复运动，这是故意设计，避免链路恢复瞬间沿用旧动作。推荐恢复顺序为：
+速度命令超时会锁存 `COMMAND_TIMEOUT` 并使状态进入 `FAULT`。新的、通过序号和
+字段校验的**零速** `CMD_CHASSIS_TWIST` 或中立 `CMD_MANUAL_CONTROL` 会清除这一项
+超时故障；非零速度帧不会清除任何锁存故障。这样既能用明确的零速握手恢复，又不会
+在链路恢复瞬间沿用旧动作。推荐恢复顺序为：
 
 1. 停止产生非零目标；
-2. 发送 `CMD_MODE(mode=FAULT_RESET, flags=CLEAR_FAULTS)` 并等待 ACK；
+2. 使用更大的新 `SEQ` 发送零速命令；该帧只自动清除 `COMMAND_TIMEOUT`；
 3. 从 `0x80` 确认状态已经回到 `STANDBY`；
-4. 重新发送零速命令；
-5. 重新发送 `CMD_MODE(MANUAL/ACTIVE)`；
-6. 确认 `motion_allowed=1` 后恢复周期速度流。
+4. 重新发送 `CMD_MODE(MANUAL/ACTIVE)`；
+5. 确认 `motion_allowed=1` 后恢复周期速度流。
+
+如果还存在其他可清故障，可在第 2 步前先发送
+`CMD_MODE(mode=FAULT_RESET, flags=CLEAR_FAULTS)`；急停仍必须走明确的急停解除流程。
 
 如果 `active_faults` 中仍有通信、调度、控制、硬件或内部故障，FAULT_RESET 可能无法
 恢复到可运动状态；上位机应保持零速并显示位图，不能循环清故障强行使能。当前固件

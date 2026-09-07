@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdatomic.h>
 #include <stdint.h>
 
 #include "cmsis_os2.h"
@@ -40,11 +41,11 @@ typedef struct
   /** UART/DMA 错误时置位的线程标志。 */
   uint32_t error_signal;
   /** ISR 累计的 HAL 错误位；任务通过 TakeErrors 原子取走并清零。 */
-  volatile uint32_t pending_errors;
+  _Atomic uint32_t pending_errors;
   /** 已完成全局回调注册和参数绑定。 */
   bool initialized;
   /** DMA circular 当前正在运行；恢复失败时保持 false。 */
-  bool started;
+  _Atomic bool started;
 } PlatformUartDmaRx;
 
 /**

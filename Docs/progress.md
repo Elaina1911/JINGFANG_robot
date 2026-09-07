@@ -89,6 +89,7 @@
 | 2026-09-06 | 将 PF13 电池采样 ADC2、PF10 充电采样 ADC3 和 PG6 充电 MOS 使能全部迁入 CubeMX 配置；PG6 上电默认低，ADC 校准成功后由 ADC 测试拉高；测试不再手写 RCC/GPIO/ADC 初始化，并修正旧 `.ioc` 中 ADC1 转换数量字段以兼容当前 CubeMX 再生成 | CubeMX 命令行再生成核对、ADC 实机测试固件与正式固件编译、主机回归测试 |
 | 2026-09-06 | 统一正式 App 和全部独立实机测试的诊断/协议串口为 USART3 PB10/PB11、921600 8N1；UART8 继续保留 CubeMX 初始化和 DMA 资源，仅作为显式切换时的备用链路 | 主线、全部硬件测试固件编译和主机回归测试 |
 | 2026-09-07 | 正式主线轮速 PI 与实车测试参数统一为 `Kp=0.05`、`Ki=0.001`；增加 45% 起步/换向前馈及零速 PI 清零，解决低速命令起步不足和停车残留输出问题 | 26/26 主机测试；J-Link + CH343 裸板验证 USART3 命令进入 ACTIVE/MANUAL、TIM2/TIM3 产生 5 kHz PWM且停车后四路 CCR 归零；发布于 `Releases/2026-09-07-main-ab-hall-usart3-pid-live-verified/` |
+| 2026-09-07 | 修复 RobotState 单核 RTOS 自旋锁优先级反转死锁；IMU latest snapshot 改为无锁双缓冲，UART DMA ISR/任务共享游标和错误状态改用原子同步，并统一处理异步时间戳轻微超前 | 27/27 主机测试、正式固件编译；实板 IMU 30 s 1500/1500 帧有效，60 s/500 Hz 通信与 IMU 联合压力无 CRC、DMA overrun 或时间戳倒退 |
 
 ## 已废弃：串口图片协议
 
@@ -209,7 +210,7 @@
 | CubeMX CRC16-Modbus 后端及再生成 | 完成 | 当前后端参数正确；新协议仍需重新确认 CRC 规格 |
 | CRC 标准检查值 `0x4B37` | 完成 | 主机测试 + MCU 每次启动自检，仅验证后端 |
 | 底盘协议 V2 回归向量 | 完成 | 覆盖流解析、字段长度、序号、ACK/NACK 与错误路径 |
-| 主机单元测试 | 完成 | 26/26 通过，覆盖 UART DMA、通信编解码/序列号、RZ7889、MotorOutput、AB 解码、增量 PID、磁编码、MT6701、IMU、ToF 和升降杆服务 |
+| 主机单元测试 | 完成 | 27/27 通过，覆盖 UART DMA、通信编解码/序列号、RZ7889、MotorOutput、AB 解码、增量 PID、磁编码、MT6701、IMU、ToF、升降杆服务及 TB6612 |
 | STM32H723 Debug 目标干净编译 | 完成 | 2026-08-24 UART8/25 MHz HSE/RAM_D2 MPU 配置编译通过；Flash 151,840 B，DTCM 43,704 B，RAM_D2 2,144 B |
 | 通信 UART RX DMA 模式 | 完成 | UART8/USART3 均具备 DMA；选中实例使用 `DMA_CIRCULAR` + ReceiveToIdle + HT/TC/IDLE |
 | 实板 CRC 与串口联调 | 未开始 | 需要硬件连接 |

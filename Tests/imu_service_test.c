@@ -2,7 +2,7 @@
  * @file imu_service_test.c
  * @brief USART2 IMU 服务生命周期和快照接口的主机测试。
  *
- * 测试不运行真实 IMU 任务，只验证配置参数边界、mutex/task 建立、重复启动
+ * 测试不运行真实 IMU 任务，只验证配置参数边界、双缓冲/task 建立、重复启动
  * 幂等性和启动后的 latest snapshot 初态。协议帧解码与运行时配置命令已在
  * hiwonder_imu_test 覆盖，DMA/串口恢复仍由目标机验证。
  */
