@@ -82,6 +82,8 @@
 | 2026-08-19 | 正式 App 开启 `APP_MOTION_OUTPUT_ENABLED=1`；新增 `APP_WHEEL_FEEDBACK_SOURCE` 宏，在 `APP_WHEEL_FEEDBACK_MT6701` 与 `APP_WHEEL_FEEDBACK_AB_HALL` 间切换，控制、里程计和遥测统一跟随 | 主机测试、正式固件编译通过；运动仍受 RobotState、ToF、急停、命令超时和最终 PWM 安全闸门约束 |
 | 2026-08-24 | 增加建图调试运动策略：IMU/ToF 离线和 ToF 前方阻挡保留诊断与遥测但不再阻断人工遥控；急停、250 ms 命令超时、AB 霍尔反馈和硬件/控制故障继续强制生效 | 新增状态机策略回归；25/25 主机测试与正式固件构建通过；发布于 `Releases/2026-08-24-mapping-ab-hall/` |
 | 2026-08-24 | 正式接入 DRV3 升降杆串口控制：新增 `CMD_LIFT_CONTROL(0x16)`、`TELEM_LIFT_STATE(0x89)`、PA1/PA0 板级驱动和非阻塞 latest-value 服务；上电双低，TTL/急停/关键故障停机，换向跨周期双低，安全解除不恢复旧命令 | `lift_actuator_test`、协议/命令边界测试；26/26 主机测试和正式固件编译通过 |
+| 2026-09-07 | 新增 `TELEM_MOTOR_DIAG(0x8A)`：按轮速遥测周期发布目标/实测 milli-rpm、PID 请求占空比、MotorOutput 接受值和逐层状态位；控制与通信之间使用无阻塞原子快照 | 协议长度与快照单元测试、正式固件构建 |
+| 2026-09-07 | `CMD_MANUAL_CONTROL` 在保持 12 B 帧长兼容的基础上启用 `speed_gear`：0 为原连续比例，1/2/3 由下位机映射到 30%/60%/100%，上位机只发送档位和方向/摇杆 | 手动命令比例、三档和非法组合测试 |
 | 2026-08-24 | 上位机通信 UART 改为 `APP_COMMUNICATION_UART` 可选，默认 UART8 PE1/PE0 921600，保留 USART3 PB10/PB11 921600；补齐 UART8 DMA1 Stream5/6；系统时钟改为 25 MHz HSE；RAM_D2 32 KB MPU 非缓存配置同步到生成代码 | 26/26 主机测试；正式固件 Flash 151,952 B、DTCM 43,704 B、RAM_D2 2,144 B；发布于 `Releases/2026-08-24-mapping-ab-hall-uart8-hse25/` |
 | 2026-08-24 | 清理 SPI 生成层维护风险：删除 CubeMX 无法重建的 `SPI_CommonInit()`，SPI1/SPI2 恢复为各自完整的标准 `MX_SPIx_Init()`，长期说明仅放在 `USER CODE` 区；`.ioc` 继续作为模式、时序、分频和引脚的唯一配置源 | 默认 UART8 与备用 USART3 正式固件均编译通过；26/26 主机测试通过；发布 HEX/BIN 已重生成 |
 | 2026-09-06 | 将 PF13 电池采样 ADC2、PF10 充电采样 ADC3 和 PG6 充电 MOS 使能全部迁入 CubeMX 配置；PG6 上电默认低，ADC 校准成功后由 ADC 测试拉高；测试不再手写 RCC/GPIO/ADC 初始化，并修正旧 `.ioc` 中 ADC1 转换数量字段以兼容当前 CubeMX 再生成 | CubeMX 命令行再生成核对、ADC 实机测试固件与正式固件编译、主机回归测试 |

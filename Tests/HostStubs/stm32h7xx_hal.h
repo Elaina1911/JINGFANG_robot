@@ -40,6 +40,9 @@ typedef struct
 #define UART_CLEAR_NEF  UINT32_C(0x00000004)
 #define UART_CLEAR_OREF UINT32_C(0x00000008)
 #define UART_CLEAR_IDLEF UINT32_C(0x00000010)
+#define UART_CLEAR_RTOF UINT32_C(0x00000020)
+
+#define UART_RXDATA_FLUSH_REQUEST UINT32_C(0x00000001)
 
 /** @brief 主机测试记录的 UART HAL 调用桩。 */
 HAL_StatusTypeDef HAL_UARTEx_ReceiveToIdle_DMA(UART_HandleTypeDef *huart,
@@ -59,8 +62,13 @@ HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef *huart);
 
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart);
 
-/** @brief 主机测试不需要真实清除 UART 外设标志。 */
+/** @brief 主机测试钩子：记录 UART 标志清除和接收数据冲刷请求。 */
+void TestHalUartClearFlag(UART_HandleTypeDef *huart, uint32_t flags);
+void TestHalUartSendRequest(UART_HandleTypeDef *huart, uint32_t request);
+
 #define __HAL_UART_CLEAR_FLAG(huart, flags) \
-  do { (void)(huart); (void)(flags); } while (0)
+  TestHalUartClearFlag((huart), (flags))
+#define __HAL_UART_SEND_REQ(huart, request) \
+  TestHalUartSendRequest((huart), (request))
 
 #endif /* JINGFANG_TEST_STM32H7XX_HAL_H */

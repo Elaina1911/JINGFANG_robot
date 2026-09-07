@@ -8,6 +8,7 @@
 #include "imu.h"
 #include "lift_actuator.h"
 #include "magnetic_encoder.h"
+#include "motor_diagnostic.h"
 #include "obstacle.h"
 #include "robot_state.h"
 
@@ -197,7 +198,9 @@ bool Communication_SendWheelOdom(uint32_t now_ms)
   if (feedback_ok)
   {
     status_flags |= UINT8_C(0x01);
-    if ((feedback.valid_mask & WHEEL_ID_MASK(WHEEL_ID_LEFT)) != 0U)
+    if ((feedback.valid_mask &
+         (WHEEL_ID_MASK(WHEEL_ID_LEFT) | WHEEL_ID_MASK(WHEEL_ID_RIGHT))) ==
+        (WHEEL_ID_MASK(WHEEL_ID_LEFT) | WHEEL_ID_MASK(WHEEL_ID_RIGHT)))
     {
       status_flags |= UINT8_C(0x02);
     }
@@ -227,6 +230,38 @@ bool Communication_SendWheelOdom(uint32_t now_ms)
   Communication_WriteU16Le(&payload[32], status_flags);
   Communication_WriteU16Le(&payload[34], source_flags);
   return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_WHEEL_ODOM,
+                                 CHASSIS_PROTOCOL_FLAG_RESPONSE,
+                                 payload, sizeof(payload));
+}
+
+/**
+ * @brief 发送轮速目标、反馈、PID 请求和电机输出层接受结果。
+ *
+ * accepted_duty 表示 MotorOutput/MotorBoard 软件调用成功，不是 PWM 引脚的硬件
+ * 回读。快照尚未建立时发送全零并将 sample_age_ms 置 65535。
+ */
+bool Communication_SendMotorDiagnostic(uint32_t now_ms)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_TELEM_MOTOR_DIAG_PAYLOAD_LENGTH] = {0};
+  MotorDiagnosticSnapshot snapshot = {0};
+  bool snapshot_ok = MotorDiagnostic_GetSnapshot(&snapshot);
+  uint16_t sample_age_ms = snapshot_ok ?
+      (uint16_t)Communication_ClampElapsedToU16(
+          now_ms - snapshot.sample_time_ms) : UINT16_MAX;
+
+  Communication_WriteU32Le(&payload[0],
+                           snapshot_ok ? snapshot.sample_time_ms : 0U);
+  Communication_WriteI32Le(&payload[4], snapshot.target_mrpm[0]);
+  Communication_WriteI32Le(&payload[8], snapshot.target_mrpm[1]);
+  Communication_WriteI32Le(&payload[12], snapshot.measured_mrpm[0]);
+  Communication_WriteI32Le(&payload[16], snapshot.measured_mrpm[1]);
+  Communication_WriteI16Le(&payload[20], snapshot.controller_duty[0]);
+  Communication_WriteI16Le(&payload[22], snapshot.controller_duty[1]);
+  Communication_WriteI16Le(&payload[24], snapshot.accepted_duty[0]);
+  Communication_WriteI16Le(&payload[26], snapshot.accepted_duty[1]);
+  Communication_WriteU16Le(&payload[28], snapshot.status_flags);
+  Communication_WriteU16Le(&payload[30], sample_age_ms);
+  return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_MOTOR_DIAG,
                                  CHASSIS_PROTOCOL_FLAG_RESPONSE,
                                  payload, sizeof(payload));
 }
@@ -480,6 +515,7 @@ void Communication_SendDueTelemetry(uint32_t now_ms)
   if ((int32_t)(now_ms - communication_context.next_wheel_odom_ms) >= 0)
   {
     (void)Communication_SendWheelOdom(now_ms);
+    (void)Communication_SendMotorDiagnostic(now_ms);
     communication_context.next_wheel_odom_ms = now_ms +
         communication_context.telemetry_wheel_period_ms;
   }

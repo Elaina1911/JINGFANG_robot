@@ -236,7 +236,8 @@ static bool Communication_HandleTwist(const ChassisProtocolEvent *event,
  * @brief 将归一化摇杆轴或方向键转换成统一的底盘速度命令。
  *
  * CMD_MANUAL_CONTROL 的轴值范围为 -1000..1000，线轴正值表示前进，角轴正值
- * 表示左转；speed_scale 再按产品硬上限缩放。方向键和轴值不能同时使用，避免
+ * 表示左转；speed_gear=0 时使用 speed_scale，1/2/3 时由固件选择低中高档。
+ * 方向键和轴值不能同时使用，避免
  * 上位机状态不同步时产生“看似松杆但仍有按钮速度”的歧义。转换结果不直接
  * 解锁电机。STANDBY 只允许预装零速帧，以满足“先有新鲜命令再使能”的安全
  * 时序；非零输入只能在 MANUAL 模式覆盖 latest-value 速度邮箱。
@@ -252,7 +253,8 @@ static bool Communication_HandleManualControl(
   uint16_t ttl_ms = 0U;
   uint8_t manual_flags = 0U;
   uint8_t buttons = 0U;
-  uint16_t reserved = 0U;
+  uint8_t speed_gear = 0U;
+  uint8_t reserved = 0U;
   int32_t linear_mm_per_s;
   int32_t angular_mrad_per_s;
 
@@ -267,7 +269,8 @@ static bool Communication_HandleManualControl(
       !Communication_ReadU16(&event->frame, 6U, &ttl_ms) ||
       !Communication_ReadU8(&event->frame, 8U, &manual_flags) ||
       !Communication_ReadU8(&event->frame, 9U, &buttons) ||
-      !Communication_ReadU16(&event->frame, 10U, &reserved) ||
+      !Communication_ReadU8(&event->frame, 10U, &speed_gear) ||
+      !Communication_ReadU8(&event->frame, 11U, &reserved) ||
       (reserved != 0U))
   {
     *response_status = CHASSIS_PROTOCOL_STATUS_BAD_LENGTH;
@@ -286,11 +289,30 @@ static bool Communication_HandleManualControl(
       (angular_axis < -CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT) ||
       (angular_axis > CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT) ||
       (speed_scale > UINT16_C(1000)) ||
+      (speed_gear > CHASSIS_PROTOCOL_MANUAL_GEAR_MAX) ||
+      ((speed_gear != CHASSIS_PROTOCOL_MANUAL_GEAR_DIRECT) &&
+       (speed_scale != 0U)) ||
       ((manual_flags & UINT8_C(0xF8)) != 0U) ||
       ((buttons & (uint8_t)~CHASSIS_PROTOCOL_MANUAL_BUTTON_MASK) != 0U))
   {
     *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
     return false;
+  }
+
+  switch (speed_gear)
+  {
+    case CHASSIS_PROTOCOL_MANUAL_GEAR_LOW:
+      speed_scale = APP_MANUAL_LOW_GEAR_SCALE;
+      break;
+    case CHASSIS_PROTOCOL_MANUAL_GEAR_MEDIUM:
+      speed_scale = APP_MANUAL_MEDIUM_GEAR_SCALE;
+      break;
+    case CHASSIS_PROTOCOL_MANUAL_GEAR_HIGH:
+      speed_scale = APP_MANUAL_HIGH_GEAR_SCALE;
+      break;
+    default:
+      /* DIRECT=0 保留旧协议的连续 speed_scale 行为。 */
+      break;
   }
 
   if (buttons != 0U)

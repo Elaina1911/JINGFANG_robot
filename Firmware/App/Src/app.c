@@ -15,6 +15,7 @@
 #include "imu.h"
 #include "lift_actuator.h"
 #include "magnetic_encoder.h"
+#include "motor_diagnostic.h"
 #include "motor_output.h"
 #include "obstacle.h"
 #include "platform.h"
@@ -138,17 +139,43 @@ static void App_RunControlCycle(ChassisController *controller,
   /** IMU 转换出的航向反馈；无有效姿态帧时 valid 保持 false。 */
   ChassisHeadingFeedback heading_feedback = {0};
   /** 控制器本周期生成的轮速目标、PWM 和诊断状态。 */
-  ChassisControllerOutput output;
+  ChassisControllerOutput output = {0};
+  /** 发布给通信任务的只读诊断快照，不参与本周期控制计算。 */
+  MotorDiagnosticSnapshot diagnostic = {.sample_time_ms = now_ms};
+  bool command_ok;
+  bool feedback_ok;
+  bool output_accepted;
+
+  command_ok = ChassisCommandMailbox_Read(&command_snapshot);
+  feedback_ok = App_GetWheelFeedback(&wheel_feedback);
+  if (command_ok)
+  {
+    diagnostic.status_flags |= MOTOR_DIAGNOSTIC_STATUS_COMMAND_READ;
+  }
+  if (feedback_ok)
+  {
+    diagnostic.status_flags |= MOTOR_DIAGNOSTIC_STATUS_FEEDBACK_READ;
+    diagnostic.measured_mrpm[WHEEL_ID_LEFT] =
+        wheel_feedback.rpm_milli[WHEEL_ID_LEFT];
+    diagnostic.measured_mrpm[WHEEL_ID_RIGHT] =
+        wheel_feedback.rpm_milli[WHEEL_ID_RIGHT];
+    if ((wheel_feedback.valid_mask & WHEEL_ID_ALL_MASK) == WHEEL_ID_ALL_MASK)
+    {
+      diagnostic.status_flags |=
+          MOTOR_DIAGNOSTIC_STATUS_FEEDBACK_BOTH_VALID;
+    }
+  }
 
   if ((controller == NULL) ||
-      !ChassisCommandMailbox_Read(&command_snapshot) ||
-      !App_GetWheelFeedback(&wheel_feedback))
+      !command_ok || !feedback_ok)
   {
     if (controller != NULL)
     {
       ChassisController_Reset(controller);
     }
     MotorOutput_Coast();
+    diagnostic.status_flags |= MOTOR_DIAGNOSTIC_STATUS_COAST_REQUESTED;
+    MotorDiagnostic_Publish(&diagnostic);
     return;
   }
 
@@ -158,12 +185,41 @@ static void App_RunControlCycle(ChassisController *controller,
                                 &output))
   {
     MotorOutput_Coast();
+    diagnostic.status_flags |= MOTOR_DIAGNOSTIC_STATUS_COAST_REQUESTED;
+    MotorDiagnostic_Publish(&diagnostic);
     return;
   }
 
-  (void)MotorOutput_SetDuty(output.wheel_output.duty[WHEEL_ID_LEFT],
-                            output.wheel_output.duty[WHEEL_ID_RIGHT],
-                            now_ms);
+  diagnostic.status_flags |= MOTOR_DIAGNOSTIC_STATUS_CONTROLLER_OK;
+  diagnostic.target_mrpm[WHEEL_ID_LEFT] =
+      output.wheel_setpoint.rpm_milli[WHEEL_ID_LEFT];
+  diagnostic.target_mrpm[WHEEL_ID_RIGHT] =
+      output.wheel_setpoint.rpm_milli[WHEEL_ID_RIGHT];
+  diagnostic.controller_duty[WHEEL_ID_LEFT] =
+      output.wheel_output.duty[WHEEL_ID_LEFT];
+  diagnostic.controller_duty[WHEEL_ID_RIGHT] =
+      output.wheel_output.duty[WHEEL_ID_RIGHT];
+  if (RobotState_IsMotionAllowed(now_ms))
+  {
+    diagnostic.status_flags |= MOTOR_DIAGNOSTIC_STATUS_MOTION_ALLOWED;
+  }
+
+  output_accepted = MotorOutput_SetDuty(
+      output.wheel_output.duty[WHEEL_ID_LEFT],
+      output.wheel_output.duty[WHEEL_ID_RIGHT], now_ms);
+  if (output_accepted)
+  {
+    diagnostic.status_flags |= MOTOR_DIAGNOSTIC_STATUS_OUTPUT_ACCEPTED;
+    diagnostic.accepted_duty[WHEEL_ID_LEFT] =
+        output.wheel_output.duty[WHEEL_ID_LEFT];
+    diagnostic.accepted_duty[WHEEL_ID_RIGHT] =
+        output.wheel_output.duty[WHEEL_ID_RIGHT];
+  }
+  else
+  {
+    diagnostic.status_flags |= MOTOR_DIAGNOSTIC_STATUS_COAST_REQUESTED;
+  }
+  MotorDiagnostic_Publish(&diagnostic);
 }
 
 /**
@@ -250,6 +306,7 @@ void App_Run(void *argument)
     RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);
     Platform_Panic();
   }
+  MotorDiagnostic_Reset();
   if (!LiftActuator_Init())
   {
     RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);

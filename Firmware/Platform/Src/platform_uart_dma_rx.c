@@ -80,6 +80,21 @@ static bool PlatformUartDmaRx_StartDma(PlatformUartDmaRx *instance)
     return false;
   }
 
+  /*
+   * CubeMX 初始化 UART 后接收器已经工作，而 circular DMA 要到拥有者任务
+   * 启动时才接管数据。若上位机在这段冷启动窗口内发送，RDR 以及 ORE/FE/NE
+   * 等状态可能已经挂起。HAL_UARTEx_ReceiveToIdle_DMA() 不会清除这些旧状态，
+   * 打开错误中断后可能立即中止刚启动的 DMA。因此每次启动（包括错误恢复）
+   * 都先清除旧标志并冲掉 DMA 接管前的非可信字节。
+   */
+  __HAL_UART_CLEAR_FLAG(instance->huart,
+                        UART_CLEAR_PEF | UART_CLEAR_FEF | UART_CLEAR_NEF |
+                        UART_CLEAR_OREF | UART_CLEAR_RTOF |
+                        UART_CLEAR_IDLEF);
+  __HAL_UART_SEND_REQ(instance->huart, UART_RXDATA_FLUSH_REQUEST);
+  instance->huart->ErrorCode = HAL_UART_ERROR_NONE;
+  __DMB();
+
   return HAL_UARTEx_ReceiveToIdle_DMA(instance->huart, instance->dma_buffer,
                                       instance->dma_buffer_size) == HAL_OK;
 }
@@ -180,9 +195,6 @@ bool PlatformUartDmaRx_Recover(PlatformUartDmaRx *instance)
   }
 
   (void)HAL_UART_AbortReceive(instance->huart);
-  __HAL_UART_CLEAR_FLAG(instance->huart, UART_CLEAR_PEF | UART_CLEAR_FEF |
-                                           UART_CLEAR_NEF | UART_CLEAR_OREF |
-                                           UART_CLEAR_IDLEF);
   PlatformUartDmaRx_ResetState(instance);
   instance->started = PlatformUartDmaRx_StartDma(instance);
   return instance->started;

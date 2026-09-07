@@ -65,6 +65,9 @@
 #define APP_MAX_LINEAR_ACCEL_MM_PER_S2      25000U /**< 线速度变化率硬上限，单位 mm/s²。 */
 #define APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2   50000U /**< 角速度变化率硬上限，单位 mrad/s²。 */
 #define APP_MANUAL_AXIS_DEADZONE                50 /**< 手动摇杆中位死区，归一化轴量程为 ±1000。 */
+#define APP_MANUAL_LOW_GEAR_SCALE              300U /**< 低档：产品速度上限的 30%。 */
+#define APP_MANUAL_MEDIUM_GEAR_SCALE           600U /**< 中档：产品速度上限的 60%。 */
+#define APP_MANUAL_HIGH_GEAR_SCALE            1000U /**< 高档：产品速度上限的 100%。 */
 /** @} */
 
 /**
@@ -185,7 +188,11 @@
     (APP_MAX_LINEAR_ACCEL_MM_PER_S2 == 0U) || \
     (APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2 == 0U) || \
     (APP_MANUAL_AXIS_DEADZONE < 0) || \
-    (APP_MANUAL_AXIS_DEADZONE >= 1000)
+    (APP_MANUAL_AXIS_DEADZONE >= 1000) || \
+    (APP_MANUAL_LOW_GEAR_SCALE == 0U) || \
+    (APP_MANUAL_LOW_GEAR_SCALE >= APP_MANUAL_MEDIUM_GEAR_SCALE) || \
+    (APP_MANUAL_MEDIUM_GEAR_SCALE >= APP_MANUAL_HIGH_GEAR_SCALE) || \
+    (APP_MANUAL_HIGH_GEAR_SCALE > 1000U)
 #error "APP speed and acceleration limits must be positive"
 #endif
 

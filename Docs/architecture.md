@@ -174,6 +174,12 @@ is intentionally excluded from chassis kinematics, wheel PID and odometry.
 stop reason, but never claims a physical height because no position feedback is
 available.
 
+`TELEM_MOTOR_DIAG(0x8A)` follows the wheel-odometry period and reads a
+non-blocking atomic latest-value snapshot. The App control chain is its only
+writer; Communication only reads it. It separates wheel targets, measured
+speeds, PID duty requests and MotorOutput acceptance, but does not describe a
+successful software write as physical PWM feedback.
+
 `Tests/LiftTest/` remains a separate one-shot pin/direction bring-up firmware.
 It drives DRV3 with mutually-exclusive GPIO high/low levels. The standalone
 target applies one 32-second FI-direction raising run and then coasts forever.

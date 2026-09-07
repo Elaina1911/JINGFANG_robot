@@ -36,6 +36,11 @@ static uint32_t test_dma_start_count;
 static uint32_t test_abort_count;
 static uint32_t test_deinit_count;
 static uint32_t test_init_count;
+static uint32_t test_clear_flags_count;
+static uint32_t test_flush_request_count;
+static uint32_t test_last_cleared_flags;
+static bool test_start_prepared;
+static bool test_hal_hook_ok = true;
 static bool test_hal_start_ok = true;
 
 /** @brief 记录线程通知，验证 ISR 只发布数据/错误信号。 */
@@ -54,14 +59,49 @@ osStatus_t osThreadFlagsSet(osThreadId_t thread_id, uint32_t flags)
   return osOK;
 }
 
+/** @brief 记录启动 DMA 前清除的 UART 错误和空闲标志。 */
+void TestHalUartClearFlag(UART_HandleTypeDef *huart, uint32_t flags)
+{
+  if (huart != &test_uart)
+  {
+    test_hal_hook_ok = false;
+  }
+
+  test_clear_flags_count++;
+  test_last_cleared_flags = flags;
+  test_start_prepared = false;
+}
+
+/** @brief 记录接收寄存器冲刷，并标记本次 DMA 启动已经完成清场。 */
+void TestHalUartSendRequest(UART_HandleTypeDef *huart, uint32_t request)
+{
+  if ((huart != &test_uart) ||
+      (request != UART_RXDATA_FLUSH_REQUEST))
+  {
+    test_hal_hook_ok = false;
+  }
+
+  test_flush_request_count++;
+  test_start_prepared = true;
+}
+
 /** @brief 模拟 HAL 启动 circular DMA，并记录启动次数。 */
 HAL_StatusTypeDef HAL_UARTEx_ReceiveToIdle_DMA(UART_HandleTypeDef *huart,
                                                uint8_t *buffer,
                                                uint16_t length)
 {
+  const uint32_t expected_clear_flags =
+    UART_CLEAR_PEF | UART_CLEAR_FEF | UART_CLEAR_NEF | UART_CLEAR_OREF |
+    UART_CLEAR_RTOF | UART_CLEAR_IDLEF;
+
   CHECK(huart == &test_uart);
   CHECK(buffer == test_dma_buffer);
   CHECK(length == sizeof(test_dma_buffer));
+  CHECK(test_hal_hook_ok);
+  CHECK(test_start_prepared);
+  CHECK(test_last_cleared_flags == expected_clear_flags);
+  CHECK(test_uart.ErrorCode == HAL_UART_ERROR_NONE);
+  test_start_prepared = false;
   test_dma_start_count++;
   return test_hal_start_ok ? HAL_OK : HAL_ERROR;
 }
@@ -138,6 +178,8 @@ static int TestInitAndStart(PlatformUartDmaRx *instance)
   CHECK(PlatformUartDmaRx_Start(instance, owner));
   CHECK(instance->started);
   CHECK(test_dma_start_count == 1U);
+  CHECK(test_clear_flags_count == 1U);
+  CHECK(test_flush_request_count == 1U);
   CHECK(PlatformUartDmaRx_Available(instance) == 0U);
   return 0;
 }
@@ -229,9 +271,11 @@ static int TestErrorsAndRecovery(PlatformUartDmaRx *instance)
   CHECK(!PlatformUartDmaRx_ErrorRequiresRecovery(0U));
 
   starts_before = test_dma_start_count;
+  test_uart.ErrorCode = HAL_UART_ERROR_ORE;
   CHECK(PlatformUartDmaRx_Recover(instance));
   CHECK(test_abort_count != 0U);
   CHECK(test_dma_start_count == starts_before + 1U);
+  CHECK(test_uart.ErrorCode == HAL_UART_ERROR_NONE);
 
   CHECK(PlatformUartDmaRx_ReconfigureBaud(instance, 921600U));
   CHECK(test_uart.Init.BaudRate == 921600U);

@@ -409,9 +409,19 @@ static void TestEncodeKnownFrames(void)
                                      frame, sizeof(frame), &frame_length));
   assert(frame_length == 22U);
 
+  assert(ChassisProtocol_EncodeFrame(
+      CHASSIS_PROTOCOL_VERSION,
+      CHASSIS_PROTOCOL_TELEM_MOTOR_DIAG,
+      0x3CU,
+      CHASSIS_PROTOCOL_FLAG_RESPONSE,
+      payload,
+      CHASSIS_PROTOCOL_TELEM_MOTOR_DIAG_PAYLOAD_LENGTH,
+      frame, sizeof(frame), &frame_length));
+  assert(frame_length == 42U);
+
   assert(!ChassisProtocol_EncodeFrame(CHASSIS_PROTOCOL_VERSION,
                                       CHASSIS_PROTOCOL_CMD_PARAM_SET,
-                                      0x3CU,
+                                       0x3DU,
                                       0U,
                                       payload, 12U,
                                       frame, sizeof(frame), &frame_length));

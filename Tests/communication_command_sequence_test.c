@@ -158,6 +158,52 @@ static int TestManualJoystickScaling(void)
   return 0;
 }
 
+/** @brief 验证低中高档由下位机映射固定比例，并拒绝档位与连续比例混用。 */
+static int TestManualSpeedGears(void)
+{
+  static const uint8_t gears[] = {
+    CHASSIS_PROTOCOL_MANUAL_GEAR_LOW,
+    CHASSIS_PROTOCOL_MANUAL_GEAR_MEDIUM,
+    CHASSIS_PROTOCOL_MANUAL_GEAR_HIGH
+  };
+  static const int32_t expected_linear[] = {
+    (APP_MAX_LINEAR_MM_PER_S * (int32_t)APP_MANUAL_LOW_GEAR_SCALE) / 1000,
+    (APP_MAX_LINEAR_MM_PER_S * (int32_t)APP_MANUAL_MEDIUM_GEAR_SCALE) / 1000,
+    (APP_MAX_LINEAR_MM_PER_S * (int32_t)APP_MANUAL_HIGH_GEAR_SCALE) / 1000
+  };
+  uint8_t payload[CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_MANUAL;
+  WriteU16Le(&payload[0], (uint16_t)(int16_t)1000);
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  for (size_t index = 0U; index < sizeof(gears); ++index)
+  {
+    payload[10] = gears[index];
+    event.frame.sequence = (uint8_t)(60U + index);
+    CHECK(Communication_HandleCommandFrame(&event, 500U + (uint32_t)index));
+    CHECK(test_last_published_command.twist.linear_mm_per_s ==
+          expected_linear[index]);
+  }
+
+  payload[10] = CHASSIS_PROTOCOL_MANUAL_GEAR_MAX + 1U;
+  event.frame.sequence = 63U;
+  CHECK(!Communication_HandleCommandFrame(&event, 510U));
+
+  payload[10] = CHASSIS_PROTOCOL_MANUAL_GEAR_LOW;
+  WriteU16Le(&payload[4], 500U);
+  event.frame.sequence = 64U;
+  CHECK(!Communication_HandleCommandFrame(&event, 520U));
+  return 0;
+}
+
 /** @brief 验证 STANDBY 只允许预装经过死区归零的中立手动帧。 */
 static int TestManualStandbyNeutralStaging(void)
 {
@@ -469,6 +515,7 @@ int main(void)
   CHECK(TestDuplicateTwistDoesNotRefreshTtl() == 0);
   CHECK(TestManualButtonCommand() == 0);
   CHECK(TestManualJoystickScaling() == 0);
+  CHECK(TestManualSpeedGears() == 0);
   CHECK(TestManualStandbyNeutralStaging() == 0);
   CHECK(TestManualButtonConflict() == 0);
   CHECK(TestManualInputValidation() == 0);

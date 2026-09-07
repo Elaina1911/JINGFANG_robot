@@ -148,6 +148,9 @@ bool Communication_SendParamValue(uint16_t param_id,
                                   uint8_t flags,
                                   uint32_t value_raw);
 
+/** @brief 发送电机控制目标、反馈、PID 和输出接受状态诊断。 */
+bool Communication_SendMotorDiagnostic(uint32_t now_ms);
+
 /** @brief 从 payload 指定偏移读取 1 字节并做边界检查。 */
 bool Communication_ReadU8(const ChassisProtocolFrameView *frame,
                           size_t offset,

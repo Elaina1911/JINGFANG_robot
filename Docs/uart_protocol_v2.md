@@ -80,6 +80,7 @@
 | `0x87` | `NACK` | 命令拒绝或解析失败 |
 | `0x88` | `PARAM_VALUE` | 参数查询/校验结果 |
 | `0x89` | `TELEM_LIFT_STATE` | 升降杆请求、实际输出和停机原因 |
+| `0x8A` | `TELEM_MOTOR_DIAG` | 轮速目标、反馈、PID 占空比和输出接受状态 |
 
 ## 命令语义
 
@@ -424,11 +425,15 @@ payload 固定 12 字节。摇杆轴和方向键二选一：当 `buttons != 0` �
 | 6 | `ttl_ms` | `uint16` | ms | 0 使用默认超时；建议 100~200 |
 | 8 | `flags` | `uint8` | bit0..2 | 与 Twist 的 HOLD_YAW/SOFT_STOP/RESET_INTEGRATOR 相同 |
 | 9 | `buttons` | `uint8` | bit0..3 | 方向键；与轴值二选一 |
-| 10 | `reserved` | `uint16` | 必须为 0 | 未来扩展保留 |
+| 10 | `speed_gear` | `uint8` | 0..3 | 0=连续比例，1=低档，2=中档，3=高档 |
+| 11 | `reserved` | `uint8` | 0 | 必须为 0 |
 
 `buttons` 定义：`0x01=FORWARD`、`0x02=REVERSE`、`0x04=LEFT`、`0x08=RIGHT`。
 同一轴的相反按键不能同时置位；前进/后退可以与左/右组合形成弧线。轴模式
-要求 `buttons=0`，按钮模式要求两个轴都是 0。速度换算如下，其中产品硬上限
+要求 `buttons=0`，按钮模式要求两个轴都是 0。`speed_gear=0` 时沿用连续
+`speed_scale`；档位为 1/2/3 时 `speed_scale` 必须填 0，由下位机分别使用
+30%/60%/100% 固定比例。三个比例由固件配置宏控制，上位机不得自行重复缩放。
+速度换算如下，其中产品硬上限
 当前为 `APP_MAX_LINEAR_MM_PER_S=250`、`APP_MAX_ANGULAR_MRAD_PER_S=1000`：
 
 ```text
@@ -436,9 +441,22 @@ vx_mm_s = linear_axis  * 250  * speed_scale / 1,000,000
 wz_mrad_s = angular_axis * 1000 * speed_scale / 1,000,000
 ```
 
-例如 70% 前进为 `linear_axis=1000, angular_axis=0, speed_scale=700, buttons=0`；
-半速原地右转为 `linear_axis=0, angular_axis=0, speed_scale=500, buttons=RIGHT`。
+例如 70% 前进为 `linear_axis=1000, angular_axis=0, speed_scale=700, speed_gear=0`；
+中档原地右转为 `linear_axis=0, angular_axis=0, speed_scale=0, buttons=RIGHT,
+speed_gear=2`。当前三档最大线速度约为 75/150/250 mm/s，最大角速度约为
+300/600/1000 mrad/s。
 遥控端建议 20~50 Hz 发送，松杆必须发送全零帧；不要依赖 TTL 到期才停车。
+
+三档方向键前进完整示例（TTL 150 ms，无逐帧 ACK）：
+
+```text
+# 低档 30%，SEQ=0x30
+AA 55 02 15 30 00 0C 00 00 00 00 00 00 00 96 00 00 01 01 00 9B B6
+# 中档 60%，SEQ=0x31
+AA 55 02 15 31 00 0C 00 00 00 00 00 00 00 96 00 00 01 02 00 5A D6
+# 高档 100%，SEQ=0x32
+AA 55 02 15 32 00 0C 00 00 00 00 00 00 00 96 00 00 01 03 00 1B B7
+```
 
 推荐启动时序：
 
@@ -452,9 +470,10 @@ wz_mrad_s = angular_axis * 1000 * speed_scale / 1,000,000
 
 ```python
 payload = struct.pack(
-    '<hhHHBBH',
+    '<hhHHBBBB',
     linear_axis, angular_axis, speed_scale, ttl_ms,
-    control_flags, buttons, 0,
+    control_flags, buttons, speed_gear,
+    0,
 )
 ```
 
@@ -633,6 +652,14 @@ AA 55 02 16 22 00 04 00 02 06 2C 01 89 51
 | 32 | `status_flags` | `uint16` | 质量/诊断位图 |
 | 34 | `source_flags` | `uint16` | 反馈源位图 |
 
+`status_flags` 位定义：
+
+- bit0：轮速反馈快照读取成功；
+- bit1：左右两轮反馈均有效；
+- bit2：左右轮反馈成功换算为底盘线速度和角速度；
+- bit3：反馈时间戳距离本次发送不超过一个轮速遥测周期；
+- bit4..15：保留。
+
 `source_flags` 建议位定义：
 
 - bit0：左轮 AB 霍尔有效
@@ -755,6 +782,10 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 
 #### 3.6 `EVENT_FAULT` `0x85`
 
+该类型为后续上位机故障中心预留。当前主线固件暂不主动发送 `EVENT_FAULT`，
+故障仍保留在下位机内部状态中，并可通过 `TELEM_BASE_STATE.active_faults` 诊断。
+上位机完成适配前，不应依赖收到该事件；重新启用时需补充事件去重和恢复语义。
+
 | 偏移 | 字段 | 类型 | 说明 |
 | --- | --- | --- | --- |
 | 0 | `stamp_ms` | `uint32` | 本地单调时基 |
@@ -849,6 +880,45 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 - bit6 `MAILBOX_ERROR`：无锁命令快照连续读取失败并执行双低兜底；
 - bit7：保留。
 
+#### 3.10 `TELEM_MOTOR_DIAG` `0x8A`
+
+固定 32 字节，跟随 `TELEM_WHEEL_ODOM` 周期发送，用于定位“命令已收到但电机
+不转”的具体层级。`accepted_duty` 仅表示下位机安全闸门通过且 MotorBoard 写入
+函数返回成功，不是引脚电平或 PWM 波形的硬件回读。
+
+| 偏移 | 字段 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 0 | `stamp_ms` | `uint32` | 对应控制周期本地时间戳；尚无快照时为 0 |
+| 4 | `left_target_mrpm` | `int32` | 左轮闭环目标，milli-rpm |
+| 8 | `right_target_mrpm` | `int32` | 右轮闭环目标，milli-rpm |
+| 12 | `left_measured_mrpm` | `int32` | 左轮反馈，milli-rpm |
+| 16 | `right_measured_mrpm` | `int32` | 右轮反馈，milli-rpm |
+| 20 | `left_controller_duty` | `int16` | 左轮 PID 请求，-10000..10000 |
+| 22 | `right_controller_duty` | `int16` | 右轮 PID 请求，-10000..10000 |
+| 24 | `left_accepted_duty` | `int16` | 左轮输出层接受值；拒绝/coast 为 0 |
+| 26 | `right_accepted_duty` | `int16` | 右轮输出层接受值；拒绝/coast 为 0 |
+| 28 | `status_flags` | `uint16` | 控制链诊断位图 |
+| 30 | `sample_age_ms` | `uint16` | 发送时快照年龄；无快照为 65535 |
+
+`status_flags`：
+
+- bit0 `COMMAND_READ`：本周期成功读取命令邮箱；
+- bit1 `FEEDBACK_READ`：本周期成功读取轮速快照；
+- bit2 `FEEDBACK_BOTH_VALID`：左右轮反馈均有效；
+- bit3 `CONTROLLER_OK`：控制器完成计算；
+- bit4 `OUTPUT_ACCEPTED`：MotorOutput 和 MotorBoard 接受本次占空比；
+- bit5 `MOTION_ALLOWED`：计算结束时安全状态允许运动；
+- bit6 `COAST_REQUESTED`：本周期因前置失败或输出拒绝请求滑行停机；
+- bit7..15：保留。
+
+典型诊断：
+
+- 目标为 0：上位机命令、模式或命令 TTL 尚未形成有效目标；
+- 目标非 0、PID 为 0：检查反馈有效性和控制器状态位；
+- PID 非 0、`OUTPUT_ACCEPTED=0`：安全闸门或板级写入拒绝；
+- `accepted_duty` 非 0、轮速长期为 0：检查 PWM 引脚、驱动器、电机供电和霍尔；
+- 单侧反馈长期为 0：重点检查该侧霍尔供电、A/B 引脚和机械连接。
+
 ### 4. 参数 ID 建议
 
 | ID | 名称 | 类型 | 说明 |
@@ -895,6 +965,7 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 | `CMD_MANUAL_CONTROL` | 22 B | 20~50 Hz | 3.5~8.8 kbps |
 | `CMD_LIFT_CONTROL` | 14 B | 运行时建议 10 Hz | 1.1 kbps |
 | `TELEM_WHEEL_ODOM` | 46 B | 20~50 Hz | 7.4~18.4 kbps |
+| `TELEM_MOTOR_DIAG` | 42 B | 20~50 Hz | 6.7~16.8 kbps |
 | `TELEM_IMU` | 56 B | 20~50 Hz | 9.0~22.4 kbps |
 | `TELEM_TOF` | 36 B | 10~20 Hz | 2.9~5.8 kbps |
 | `TELEM_BASE_STATE` | 34 B | 5~10 Hz | 1.4~2.7 kbps |

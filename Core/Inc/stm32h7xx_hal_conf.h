@@ -16,6 +16,8 @@
   *
   ******************************************************************************
   */
+/* 冷上电时允许板载 25 MHz 时钟源随电源稳定；HSERDY 提前到达时不会固定等待。 */
+#define HSE_STARTUP_TIMEOUT (500UL)
 /* USER CODE END Header */
 /* Define to prevent recursive inclusion -------------------------------------*/
 #ifndef STM32H7xx_HAL_CONF_H

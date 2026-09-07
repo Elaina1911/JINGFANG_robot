@@ -1308,9 +1308,12 @@ bit2 RESET_INTEGRATOR
 | 6 | `ttl_ms` | uint16 | 0 使用默认 250 ms 超时 |
 | 8 | `flags` | uint8 | 与 `CMD_CHASSIS_TWIST` 相同 |
 | 9 | `buttons` | uint8 | bit0 前进、bit1 后退、bit2 左转、bit3 右转 |
-| 10 | `reserved` | uint16 | 必须为 0 |
+| 10 | `speed_gear` | uint8 | 0 连续比例、1 低档、2 中档、3 高档 |
+| 11 | `reserved` | uint8 | 必须为 0 |
 
-摇杆模式令 `buttons=0`；方向键模式令两个轴均为 0。纯摇杆轴的 ±50 范围会
+摇杆模式令 `buttons=0`；方向键模式令两个轴均为 0。`speed_gear=0` 时继续使用
+`speed_scale`；档位 1/2/3 时 `speed_scale` 必须为 0，速度比例由下位机固定为
+30%/60%/100%，对应当前最大线速度约 75/150/250 mm/s。纯摇杆轴的 ±50 范围会
 按中位死区归零。方向键允许前进/后退与
 左转/右转组合，但不能同时按下同一轴的相反方向。速度换算为：
 
@@ -1319,11 +1322,16 @@ vx = linear_axis  × APP_MAX_LINEAR_MM_PER_S  × speed_scale / 1,000,000
 wz = angular_axis × APP_MAX_ANGULAR_MRAD_PER_S × speed_scale / 1,000,000
 ```
 
-例如 `linear_axis=1000, angular_axis=0, speed_scale=700` 为 70% 前进；右转
+例如 `linear_axis=1000, angular_axis=0, speed_scale=700, speed_gear=0` 为 70% 前进；右转
 按钮为 `buttons=0x08`。遥控端应以 20~50 Hz 周期发送，松杆发送全零帧；不要
 等待 TTL 自然超时才停车。STANDBY 只接受零速中立帧，收到中立帧后再发送
 `CMD_MODE=MANUAL`；非零控制只能在 MANUAL 接受。该命令不会绕过 ToF、急停、
 故障和运动输出门禁。
+
+正式固件还会按轮式里程计周期发送 `TELEM_MOTOR_DIAG(0x8A)`，其中包含左右轮
+目标/实测 milli-rpm、PID 请求占空比、输出层接受占空比和逐层状态位。该帧用于
+区分“命令没形成目标”“PID 没输出”“安全闸门拒绝”和“软件已写 PWM 但硬件没转”。
+完整偏移和状态位定义见 `Docs/uart_protocol_v2.md`。
 
 ---
 

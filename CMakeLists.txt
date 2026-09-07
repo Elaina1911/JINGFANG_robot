@@ -76,6 +76,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/Services/Src/imu.c
     Firmware/Services/Src/lift_actuator.c
     Firmware/Services/Src/magnetic_encoder.c
+    Firmware/Services/Src/motor_diagnostic.c
     Firmware/Services/Src/robot_state.c
     Firmware/Services/Src/obstacle.c
     Firmware/Services/Src/obstacle_policy.c
