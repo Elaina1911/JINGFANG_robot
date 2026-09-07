@@ -3,6 +3,7 @@
 /build-host/
 /build-host-*/
 /build-motor-test*/
+/build-motor-pid-console*/
 /build-hardware-test*/
 /build-lift-test/
 /build-*-verify/

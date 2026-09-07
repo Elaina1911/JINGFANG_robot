@@ -46,9 +46,10 @@
 #define APP_WHEEL_CIRCUMFERENCE_MM             408 /**< 控制运动学使用的实测轮周长，单位 mm。 */
 #define APP_TRACK_WIDTH_MM                     300 /**< 左右动力轮接触点间距，单位 mm。 */
 #define APP_WHEEL_SPEED_CONTROLLER_FEEDBACK_TIMEOUT_MS 100U /**< 轮速反馈最大允许年龄，单位 ms。 */
-#define APP_WHEEL_SPEED_CONTROLLER_KP          1000 /**< 轮速 PID 比例增益，实际值除以 10000。 */
-#define APP_WHEEL_SPEED_CONTROLLER_KI             0 /**< 轮速 PID 积分增益，实际值除以 10000。 */
+#define APP_WHEEL_SPEED_CONTROLLER_KP           500 /**< 轮速 PID 比例增益，实际值除以 10000；沿用实车测试参数。 */
+#define APP_WHEEL_SPEED_CONTROLLER_KI            10 /**< 轮速 PID 离散积分增益，实际值除以 10000；控制周期为 10 ms。 */
 #define APP_WHEEL_SPEED_CONTROLLER_KD             0 /**< 轮速 PID 微分增益，实际值除以 10000。 */
+#define APP_WHEEL_SPEED_CONTROLLER_START_DUTY  4500 /**< 非零目标首次进入或换向时的起步前馈，4500 表示 45%。 */
 #define APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MIN  -10000 /**< 轮速 PID 最小输出，-10000 表示反向 100%。 */
 #define APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MAX   10000 /**< 轮速 PID 最大输出，10000 表示正向 100%。 */
 #define APP_HEADING_HOLD_ENABLED              true /**< 是否允许 HOLD_YAW 航向保持。 */

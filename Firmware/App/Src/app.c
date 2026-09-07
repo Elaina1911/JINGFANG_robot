@@ -43,7 +43,8 @@ static const ChassisControllerConfig app_chassis_controller_config = {
         .output_max = APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MAX
       }
     },
-    .feedback_timeout_ms = APP_WHEEL_SPEED_CONTROLLER_FEEDBACK_TIMEOUT_MS
+    .feedback_timeout_ms = APP_WHEEL_SPEED_CONTROLLER_FEEDBACK_TIMEOUT_MS,
+    .start_duty = APP_WHEEL_SPEED_CONTROLLER_START_DUTY
   },
   .command_timeout_ms = APP_COMMAND_TIMEOUT_MS,
   .max_linear_mm_per_s = APP_MAX_LINEAR_MM_PER_S,

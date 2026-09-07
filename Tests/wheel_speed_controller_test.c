@@ -163,6 +163,44 @@ static void Test_InvalidInputClearsOutput(void)
   assert(output.source[WHEEL_ID_LEFT] == WHEEL_SPEED_FEEDBACK_SOURCE_NONE);
 }
 
+/** @brief 验证起步前馈只在起步/换向时注入，零速会清除累计 PI 输出。 */
+static void Test_StartDutyAndStopReset(void)
+{
+  WheelSpeedController controller;
+  WheelSpeedControllerConfig config = {
+    .pid = {
+      {.kp = 500, .ki = 10, .kd = 0, .output_min = -10000, .output_max = 10000},
+      {.kp = 500, .ki = 10, .kd = 0, .output_min = -10000, .output_max = 10000}
+    },
+    .feedback_timeout_ms = 100U,
+    .start_duty = 4500
+  };
+  WheelSpeedFeedbackSnapshot feedback =
+    NewFeedback(WHEEL_SPEED_FEEDBACK_SOURCE_AB_HALL, 10U);
+  WheelSpeedSetpoint setpoint = {.rpm_milli = {10000, -10000}};
+  WheelSpeedControllerOutput output;
+
+  assert(WheelSpeedController_Init(&controller, &config));
+  assert(WheelSpeedController_Update(&controller, &setpoint, &feedback,
+                                     20U, &output));
+  assert(output.duty[WHEEL_ID_LEFT] == 5010);
+  assert(output.duty[WHEEL_ID_RIGHT] == -5010);
+
+  setpoint.rpm_milli[WHEEL_ID_LEFT] = 0;
+  setpoint.rpm_milli[WHEEL_ID_RIGHT] = 0;
+  assert(WheelSpeedController_Update(&controller, &setpoint, &feedback,
+                                     30U, &output));
+  assert(output.duty[WHEEL_ID_LEFT] == 0);
+  assert(output.duty[WHEEL_ID_RIGHT] == 0);
+
+  setpoint.rpm_milli[WHEEL_ID_LEFT] = -10000;
+  setpoint.rpm_milli[WHEEL_ID_RIGHT] = 10000;
+  assert(WheelSpeedController_Update(&controller, &setpoint, &feedback,
+                                     40U, &output));
+  assert(output.duty[WHEEL_ID_LEFT] == -5010);
+  assert(output.duty[WHEEL_ID_RIGHT] == 5010);
+}
+
 /** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
@@ -172,6 +210,7 @@ int main(void)
   Test_StaleFeedbackResets();
   Test_MissingWheelIsRejected();
   Test_InvalidInputClearsOutput();
+  Test_StartDutyAndStopReset();
   puts("wheel_speed_controller_test: ok");
   return 0;
 }

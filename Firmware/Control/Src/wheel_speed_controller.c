@@ -29,6 +29,13 @@ static bool WheelSpeedController_ConfigValid(
     {
       return false;
     }
+
+    if ((config->start_duty < 0) ||
+        (config->start_duty > pid->output_max) ||
+        (-config->start_duty < pid->output_min))
+    {
+      return false;
+    }
   }
 
   return true;
@@ -76,6 +83,7 @@ bool WheelSpeedController_Init(WheelSpeedController *controller,
   for (uint32_t index = 0U; index < (uint32_t)WHEEL_ID_COUNT; ++index)
   {
     controller->pid[index] = initialized_pid[index];
+    controller->target_direction[index] = 0;
   }
   controller->initialized = true;
   return true;
@@ -92,6 +100,7 @@ void WheelSpeedController_Reset(WheelSpeedController *controller)
   for (uint32_t index = 0U; index < (uint32_t)WHEEL_ID_COUNT; ++index)
   {
     IncrementalPid_Reset(&controller->pid[index], 0);
+    controller->target_direction[index] = 0;
   }
 }
 
@@ -129,6 +138,39 @@ bool WheelSpeedController_Update(WheelSpeedController *controller,
   for (uint32_t index = 0U; index < (uint32_t)WHEEL_ID_COUNT; ++index)
   {
     int32_t duty;
+    int8_t direction;
+
+    if (setpoint->rpm_milli[index] > 0)
+    {
+      direction = 1;
+    }
+    else if (setpoint->rpm_milli[index] < 0)
+    {
+      direction = -1;
+    }
+    else
+    {
+      direction = 0;
+    }
+
+    /* 零速必须主动清除累计输出，防止 PI 残留造成停车后缓慢爬行。 */
+    if (direction == 0)
+    {
+      IncrementalPid_Reset(&controller->pid[index], 0);
+      controller->target_direction[index] = 0;
+      output->duty[index] = 0;
+      output->measured_rpm_milli[index] = feedback->rpm_milli[index];
+      output->source[index] = feedback->source[index];
+      continue;
+    }
+
+    /* 从停止起步或目标换向时注入实测可启动占空比，再由增量 PI 闭环修正。 */
+    if (direction != controller->target_direction[index])
+    {
+      IncrementalPid_Reset(&controller->pid[index],
+                           direction * controller->config.start_duty);
+      controller->target_direction[index] = direction;
+    }
 
     if (!IncrementalPid_Update(&controller->pid[index],
                                setpoint->rpm_milli[index],

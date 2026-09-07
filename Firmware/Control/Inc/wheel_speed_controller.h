@@ -23,6 +23,8 @@ typedef struct
   IncrementalPidConfig pid[WHEEL_ID_COUNT];
   /** 反馈快照最大允许年龄，单位 ms。 */
   uint32_t feedback_timeout_ms;
+  /** 起步和换向时注入的正占空比幅值；0 表示禁用前馈。 */
+  int32_t start_duty;
 } WheelSpeedControllerConfig;
 
 typedef struct
@@ -49,6 +51,8 @@ typedef struct
   WheelSpeedControllerConfig config;
   /** 左右轮独立的增量式 PID 运行状态。 */
   IncrementalPid pid[WHEEL_ID_COUNT];
+  /** 上周期左右轮目标方向：-1 反转、0 停止、1 正转。 */
+  int8_t target_direction[WHEEL_ID_COUNT];
   /** 初始化成功后才允许执行 Update。 */
   bool initialized;
 } WheelSpeedController;
