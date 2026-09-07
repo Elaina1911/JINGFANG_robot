@@ -258,6 +258,254 @@ payload 固定 12 字节。摇杆轴和方向键二选一：当 `buttons != 0` �
 - `EVENT_FAULT` → 故障弹窗和日志
 - `TELEM_LIFT_STATE` → 升降方向、命令 TTL 和停机原因；不能当作高度反馈
 
+## 上位机控制下位机实操教程
+
+本节描述当前正式主线固件的真实控制流程。上位机不能只发送一帧非零速度后等待
+电机动作：正式固件不会因速度帧自动使能，而且运动命令默认在 250 ms 后失效。
+建议先用本节流程完成裸串口联调，再接入 ROS2 节点。
+
+### 1. 串口和接线
+
+当前正式上位机通信口为 `USART3`：
+
+| 项目 | 配置 |
+| --- | --- |
+| STM32 TX | `PB10`，连接 USB 转串口的 RX |
+| STM32 RX | `PB11`，连接 USB 转串口的 TX |
+| 地 | STM32 GND 与 USB 转串口 GND 共地 |
+| 波特率 | `921600` |
+| 数据格式 | `8N1`，无硬件流控 |
+| 电平 | 3.3 V TTL，不能连接 RS-232 电平 |
+
+上电后下位机会主动发送 `0x80/0x81/0x82/0x83/0x89/0x8A` 等二进制遥测。
+这些字节不是文本，直接用串口助手的文本窗口查看会显示“乱码”，应使用 HEX 模式或
+协议解析程序。看到周期性 `AA 55 02 ...` 只能证明下位机 TX 正常，不能证明它已经
+接受上位机命令。
+
+### 2. 上位机必须实现的帧打包
+
+一帧由 `AA 55`、6 字节固定头、payload 和 2 字节 CRC 组成。下面的 Python 函数
+可以作为上位机实现的参考；正式程序可使用 C++/Rust 实现相同逻辑。
+
+```python
+import struct
+
+SOF = b'\xAA\x55'
+VERSION = 0x02
+FLAG_ACK_REQ = 0x01
+
+def crc16_modbus(data: bytes) -> int:
+    crc = 0xFFFF
+    for value in data:
+        crc ^= value
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if (crc & 1) else (crc >> 1)
+    return crc & 0xFFFF
+
+def build_frame(msg_type: int, seq: int, flags: int,
+                payload: bytes) -> bytes:
+    if len(payload) > 64:
+        raise ValueError('payload too long')
+    body = struct.pack('<BBBBH', VERSION, msg_type, seq & 0xFF,
+                       flags & 0xFF, len(payload)) + payload
+    return SOF + body + struct.pack('<H', crc16_modbus(body))
+```
+
+CRC 输入从 `VER` 开始，到 payload 最后一个字节结束，不包含 `AA 55`；CRC 初值为
+`0xFFFF`，多项式为 `0xA001`，结果低字节先发送。不要对 Python/C 结构体内存直接
+计算 CRC，因为结构体填充和端序可能不同。
+
+### 3. 全局 SEQ 管理
+
+除幂等查询 `CMD_PARAM_GET` 外，所有上位机命令共用一个 8 位递增序号。底盘速度、
+模式、急停和升降杆不能各自维护独立 SEQ。
+
+```python
+class CommandSequence:
+    def __init__(self, last_seq: int):
+        self.value = last_seq & 0xFF
+
+    def next(self) -> int:
+        self.value = (self.value + 1) & 0xFF
+        return self.value
+```
+
+串口节点启动或重连时，先读取一帧 `TELEM_BASE_STATE(0x80)`，取其
+`last_cmd_seq` 低 8 位作为 `last_seq`。如果 `last_cmd_age_ms=65535`，表示本次下位机
+启动后还没有接受过命令，可以从任意初始 SEQ 开始。这样可以避免上位机进程重启后
+从 0 重新计数，被仍在运行的下位机判成旧帧。
+
+- 新序号：相对最近序号前进 `1..127`，接受；
+- 相同序号：只作为重传，不重复执行，也不会刷新运动 TTL；
+- 相对最近序号落后 `128..255`：拒绝；
+- 只有一处代码可以写串口；遥控节点、导航节点和升降节点必须通过同一发送仲裁器
+  取得 SEQ 并排队发送。
+
+### 4. 人工遥控建图的正确启动流程
+
+当前正式固件不支持“发一帧非零摇杆命令便自动运动”。必须依次完成以下步骤：
+
+1. 等待并解析 `TELEM_BASE_STATE(0x80)`，确认串口方向和协议版本正确；
+2. 在 `STANDBY` 发送一帧零速 `CMD_MANUAL_CONTROL(0x15)`，建议请求 ACK；
+3. 使用更大的全局 SEQ 发送 `CMD_MODE(0x11)`，`mode=MANUAL(2)`、
+   `source=REMOTE(6)`，并请求 ACK；
+4. 收到该 MODE 的成功 ACK，或从 `0x80` 确认 `robot_state=ACTIVE(2)`、
+   `mode=MANUAL(2)` 和 `motion_allowed=1`；
+5. 以 20~50 Hz 连续发送非零 `CMD_MANUAL_CONTROL`；
+6. 松开摇杆时立即持续发送零速至少 2~3 帧，然后再降低发送频率；
+7. 退出遥控时先发送零速，再发送 `CMD_MODE(mode=STANDBY)`。
+
+推荐状态机：
+
+```text
+等待 0x80
+   │
+   ▼
+发送零速 0x15 + ACK_REQ ──NACK/超时──> 保持零速并重连诊断
+   │ ACK(OK)
+   ▼
+发送 MANUAL 模式 0x11 + ACK_REQ
+   │ ACK(OK) 且 0x80.motion_allowed=1
+   ▼
+20~50 Hz 连续发送 0x15 ──松杆/断开──> 零速 ──> STANDBY
+```
+
+构造函数示例：
+
+```python
+TYPE_MODE = 0x11
+TYPE_MANUAL = 0x15
+
+def manual_frame(seq, linear_axis=0, angular_axis=0,
+                 speed_scale=0, ttl_ms=150, control_flags=0,
+                 buttons=0, speed_gear=0, ack=False):
+    payload = struct.pack('<hhHHBBBB', linear_axis, angular_axis,
+                          speed_scale, ttl_ms, control_flags,
+                          buttons, speed_gear, 0)
+    return build_frame(TYPE_MANUAL, seq, FLAG_ACK_REQ if ack else 0,
+                       payload)
+
+def mode_frame(seq, mode, source=6, mode_flags=0, ack=True):
+    payload = struct.pack('<BBBB', mode, source, mode_flags, 0)
+    return build_frame(TYPE_MODE, seq, FLAG_ACK_REQ if ack else 0,
+                       payload)
+```
+
+三档控制时 `speed_gear=1/2/3` 分别代表低/中/高档，`speed_scale` 必须为 0；连续
+比例控制时 `speed_gear=0`，由 `speed_scale=0..1000` 决定比例。方向键和摇杆轴
+二选一，不能同时非零。
+
+### 5. ROS 导航控制流程
+
+ROS2 导航使用 `CMD_CHASSIS_TWIST(0x10)`，上位机发送车体线速度和角速度，下位机
+完成差速轮速换算与两轮 PID，不要把左右 PWM 或已经换算好的左右轮速塞进该消息。
+
+1. 先发送一帧零 `CMD_CHASSIS_TWIST`；
+2. 用更大 SEQ 发送 `CMD_MODE(mode=ACTIVE, source=ROS)`；
+3. MODE 成功后按 20~50 Hz 将 `/cmd_vel` 转成 `vx_mm_s` 和 `wz_mrad_s`；
+4. `/cmd_vel` 超时、导航取消或节点退出时，立即发送零 Twist；
+5. 最后切回 `STANDBY`。
+
+单位换算必须在上位机显式完成：
+
+```python
+vx_mm_s = round(cmd_vel.linear.x * 1000.0)       # m/s -> mm/s
+wz_mrad_s = round(cmd_vel.angular.z * 1000.0)   # rad/s -> mrad/s
+```
+
+当前固件限制为 `|vx| <= 250 mm/s`、`|wz| <= 1000 mrad/s`。超范围值不要依赖
+下位机静默裁剪，上位机应先限幅并记录告警。MODE 只需在进入运行模式时发送一次，
+但 Twist 必须持续刷新。
+
+### 6. TTL、刷新频率和“只动一下”问题
+
+下位机采用下面两个超时中的较小值：
+
+```text
+effective_timeout = min(固件命令超时 250 ms, 帧内非零 ttl_ms)
+```
+
+`ttl_ms=0` 表示使用固件默认的 250 ms，不表示永久有效。建议速度帧填写
+`ttl_ms=150` 并以 20~50 Hz 发送。不要只在摇杆值变化时发送：持续按住不动时也必须
+刷新新 SEQ 的速度帧。若上位机只发送单帧，正式固件会在超时后立即滑行停车；这与
+无超时的专项电机测试固件行为不同。
+
+### 7. ACK/NACK 的使用方法
+
+- 模式切换、急停、故障复位、首次零速和单次升降 STOP：设置 `ACK_REQ`；
+- 20~50 Hz 的连续速度帧、升降杆保持帧：通常不设置 `ACK_REQ`；
+- 判断应答对象要看 ACK/NACK payload 中的 `ref_type` 和 `ref_seq`，不能使用响应帧
+  自己的头部 SEQ；
+- CRC、版本或固定长度错误不会返回 NACK，因为下位机不能信任损坏帧的身份；
+- `BAD_STATE` 常见于未按顺序切模式、命令已超时、处于故障/急停或发送了旧 SEQ；
+- `BAD_RANGE` 常见于轴值越界、保留字段非零、方向键冲突或档位与 speed_scale
+  同时生效。
+
+建议低频命令等待 ACK 的超时设为 100 ms，最多重传 2 次。重传必须使用原 SEQ；
+如果仍失败，停止发送非零速度并进入重连诊断，不能不断生成新 SEQ 掩盖问题。
+
+### 8. 命令超时、故障和重连恢复
+
+速度命令超时会锁存 `COMMAND_TIMEOUT` 并使状态进入 `FAULT`。随后重新发送速度不会
+自动恢复运动，这是故意设计，避免链路恢复瞬间沿用旧动作。推荐恢复顺序为：
+
+1. 停止产生非零目标；
+2. 发送 `CMD_MODE(mode=FAULT_RESET, flags=CLEAR_FAULTS)` 并等待 ACK；
+3. 从 `0x80` 确认状态已经回到 `STANDBY`；
+4. 重新发送零速命令；
+5. 重新发送 `CMD_MODE(MANUAL/ACTIVE)`；
+6. 确认 `motion_allowed=1` 后恢复周期速度流。
+
+如果 `active_faults` 中仍有通信、调度、控制、硬件或内部故障，FAULT_RESET 可能无法
+恢复到可运动状态；上位机应保持零速并显示位图，不能循环清故障强行使能。当前固件
+暂不主动发送 `EVENT_FAULT(0x85)`，故障判断以周期 `TELEM_BASE_STATE(0x80)` 为准。
+
+串口断开重连后不要立即发送缓存中的最后一条非零速度。应重新读取 `0x80`、同步
+全局 SEQ，并从上述零速和模式握手流程重新开始。
+
+### 9. 升降杆控制
+
+升降杆可以在 `STANDBY` 独立运行，不需要先进入 ACTIVE/MANUAL。发送 UP/DOWN 后
+必须每 100 ms 用新全局 SEQ 刷新，松开按钮立即发送 STOP。升降命令与底盘命令
+共享 SEQ，但升降 TTL 不会刷新底盘的 250 ms 运动看门狗，反之亦然。
+
+上位机应同时读取 `TELEM_LIFT_STATE(0x89)`：ACK 只表示命令被接受，
+`actual_action` 才表示 MCU 当前输出的方向。升降杆没有位置传感器，不能根据运行时间
+把 `actual_action` 解释成真实高度。
+
+### 10. 用遥测定位“命令发了但电机不转”
+
+必须按下面顺序判断，不要只看 `0x81` 的轮速是否为零：
+
+| 检查 | 正常值 | 异常说明 |
+| --- | --- | --- |
+| `0x80.link_status.CMD_RX_ALIVE` | 1 | 0 表示下位机尚未接受任何合法命令 |
+| `0x80.last_cmd_age_ms` | 持续小于有效 TTL | 65535 表示从未接受；持续增大表示上位机未刷新 |
+| `0x80.robot_state` | ACTIVE | STANDBY 表示没有成功使能；FAULT/ESTOP 先处理故障 |
+| `0x80.mode` | MANUAL 或 ACTIVE | 模式与命令来源不匹配 |
+| `0x80.motion_allowed` | 1 | 0 表示最终安全状态不允许输出 |
+| `0x8A` bit0 `COMMAND_READ` | 1 | 控制周期没有取得命令快照 |
+| `0x8A` bit1/2 | 均为 1 | 轮速快照读取失败或双轮反馈未就绪 |
+| `0x8A` bit3 `CONTROLLER_OK` | 1 | 命令 TTL、运动学或轮速控制没有完成 |
+| `0x8A` target | 非零 | 为零说明上位机输入、模式或 TTL 尚未形成运动目标 |
+| `0x8A` controller_duty | 非零 | 为零说明控制器没有请求电机动作 |
+| `0x8A` accepted_duty | 非零 | 为零说明安全闸门或板级输出拒绝 |
+| `0x81` ticks/rpm | 运动后变化 | accepted_duty 非零但长期不变才检查电机、PWM和霍尔 |
+
+`0x81.status_flags=0x0F、source_flags=0x03` 表示两路 AB 霍尔服务快照有效且完成
+运动学换算；轮速为零本身只表示当前没有检测到运动，不能单独推导为霍尔初始化失败。
+
+### 11. 上位机最小验收清单
+
+1. 能从任意分片位置搜索 `AA 55`，支持半包、粘包、错头和 CRC 错误重同步；
+2. 连续运行 5 分钟，所有合法遥测 CRC 均通过且接收缓存不持续增长；
+3. 按“零速 → MODE → 连续非零速度”流程使 `motion_allowed` 变为 1；
+4. 停止发送后 250 ms 内下位机停车；恢复发送不会自动解除 FAULT/ESTOP；
+5. 松杆零速、进程退出、串口断开和 ROS `/cmd_vel` 超时均主动发零速；
+6. 所有命令由一个全局 SEQ 分配器和一个串口写线程发送；
+7. 能显示 NACK 的 `ref_type/ref_seq/status/detail`，并保存 `0x80/0x8A` 用于现场诊断；
+8. 升降杆按住时持续刷新、松开立即 STOP，且不把 `0x89` 当作高度反馈。
+
 ## 实现版帧定义
 
 ### 通用约定
@@ -415,7 +663,8 @@ payload 固定 12 字节。摇杆轴和方向键二选一：当 `buttons != 0` �
 遥控建图专用的 12 字节速度输入。下位机在 `MANUAL` 接受正常输入；`STANDBY`
 只允许预装一帧经过 ±50 死区处理后为零的中立命令，非零输入返回
 `NACK(status=BAD_STATE)`。其他模式一律拒绝。该命令不自动切换模式，也不绕过
-`APP_MOTION_OUTPUT_ENABLED`、急停、ToF 故障或命令超时。
+`APP_MOTION_OUTPUT_ENABLED`、急停、关键故障或命令超时。当前建图调试版本中 IMU/ToF
+离线和 ToF 障碍只上报诊断，不阻断人工遥控。
 
 | 偏移 | 字段 | 类型 | 有效范围/单位 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -979,7 +1228,8 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 
 1. 速度命令只保留最新一条；
 2. 超过 250 ms 没有新命令，STM32 立即停车；
-3. 故障、急停、传感器失效优先级高于速度命令；
+3. 急停及通信、调度、控制、硬件、内部等关键故障优先级高于速度命令；当前建图
+   调试版本将 IMU/ToF 离线与 ToF 障碍配置为仅诊断，不阻断人工遥控；
 4. 故障恢复后不得自动恢复旧速度，只能重新下发命令；
 5. 直行航向保持只做“修正”，不替代轮速闭环；
 6. 图像传输完全不属于这条底盘链路，底盘串口只承载控制、遥测、事件和参数。
