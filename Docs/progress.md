@@ -30,8 +30,9 @@
 - 两轮电机：RZ7889，DRV1 左轮 PA7/PA6、DRV2 右轮 PA3/PA2，5 kHz 双输入 PWM；
   DRV3 升降杆使用 PA1/PA0 GPIO，默认双低；正式 App 通过 `CMD_LIFT_CONTROL(0x16)`
   非阻塞控制，并以 50~1000 ms 独立 TTL 防止断链持续输出。
-- 两路 AB 霍尔为当前正式默认反馈：DRV1 `A=PC5/B=PC4`、DRV2
-  `A=PC7/B=PC6`，由 `APP_WHEEL_FEEDBACK_SOURCE` 选择。
+- 两路 AB 霍尔为当前正式默认反馈：DRV1 `A=PD12/B=PD13`、DRV2
+  `A=PC6/B=PC7`，由 `APP_WHEEL_FEEDBACK_SOURCE` 选择；引脚依据
+  `Docs/hardware/主控板_2026-08-17.pdf`。
 - 新板保留两路 MT6701：左轮 SPI1 `SCK=PA5/DO=PB4/CSN=PA4`，右轮 SPI2
   `SCK=PA12/DO=PB14/CSN=PA11`；正式 App 默认使用两路 AB 霍尔，磁编码器通过
   `APP_WHEEL_FEEDBACK_SOURCE` 显式切换。
@@ -40,6 +41,8 @@
 
 | 日期 | 内容 | 验证 |
 | --- | --- | --- |
+| 2026-09-08 | 建立 `stable-2026-09-08` 稳定基线：TIM4/TIM8 AB 霍尔、USART3 命令链、IMU 数据链和 Windows 串口诊断上位机 | 实板确认 IMU、左右霍尔及串口命令均正常；左轮编码器反馈层启用方向反相；固件 Debug/Release 构建通过，固件主机测试 27/27、上位机测试 27/27 通过 |
+| 2026-09-07 | 按 2026-08-17 主控板修正 AB 霍尔资源：左轮 PD12/PD13、右轮 PC6/PC7；由 TIM7 GPIO 轮询迁移为 TIM4/TIM8 Encoder Mode TI12 | CubeMX CLI 成功加载并生成；正式固件及全部硬件测试目标编译通过；主机测试 27/27 通过；实板确认右轮前进为正、后退为负，左轮反馈方向需反相，正式配置已启用左编码器方向反相 |
 | 2026-07-25 | 建立 `App/Platform/Services/Control/Devices` 分层骨架 | 主机测试、目标编译 |
 | 2026-07-25 | 引入 FreeRTOS CMSIS-RTOS2，系统任务周期 10 ms | CubeMX 再生成、目标编译 |
 | 2026-07-25 | HAL tick 迁移到 TIM6，RTOS 可调用中断优先级设为 5 | CubeMX 再生成 |
@@ -124,18 +127,17 @@
 
 ## 已完成待实板：两路 AB 霍尔测速基线
 
-- 当前只做两轮：DRV1 暂定左轮，`A=PC5`、`B=PC4`；DRV2 暂定右轮，
-  `A=PA5`、`B=PA4`。
-- 四个输入在 CubeMX 中配置为 GPIO input + internal pull-up。原理图未明确
+- 当前只做两轮：DRV1 左轮，`A=PD12`、`B=PD13`；DRV2 右轮，
+  `A=PC6`、`B=PC7`。
+- 四个输入在 CubeMX 中配置为定时器复用输入 + internal pull-up。原理图未明确
   Hall 输出类型，实板必须确认是推挽还是开漏，以及是否已有外部上拉。
-- PA4/PC4 共用 EXTI4、PA5/PC5 共用 EXTI5，不能可靠做四路 EXTI 解码；
-  当前方案改为 TIM7 20 kHz 固定采样。
-- TIM7 使用 275 MHz timer clock，PSC=274、ARR=49；ISR 只读 GPIO `IDR`
-  和更新计数/边沿时间，不调用 RTOS API。
-- `quadrature_decoder` 为 HAL-independent 四状态查表解码，正向定义为
-  `00 -> 10 -> 11 -> 01 -> 00`（bit0=A，bit1=B），支持左右方向反转并记录
-  非法双位跳变。
-- `encoder_board` 集中维护当前引脚和 TIM7 绑定；换引脚只改 CubeMX 和
+- 左轮使用 TIM4_CH1/CH2、右轮使用 TIM8_CH1/CH2 的硬件 Encoder Mode TI12，
+  不再使用 TIM7 20 kHz GPIO 轮询中断。
+- TIM4/TIM8 使用 16 位自由运行计数；服务每 10 ms 用有符号模差扩展为 32 位
+  累计位置，正常回绕不会丢计数；方向反转在板级扩展时统一处理。
+- 硬件模式不再运行软件四状态解码，因此 `invalid_transition_count` 暂固定为 0；
+  原始 AB 电平和累计边沿数仍保留用于接线诊断。
+- `encoder_board` 集中维护当前引脚和 TIM4/TIM8 绑定；换引脚只改 CubeMX 和
   `encoder_board.c`。
   - `WheelSpeedEstimator` 按 12 极对、x4 解码和 30:1 减速比换算 `1440 wheel count/rev`，高速时使用
   窗口计数平均，低速单边沿时使用边沿周期，超过 1000 ms 无边沿报 0 rpm。
@@ -220,7 +222,7 @@
 | 两轮方向、PWM 波形和空载转动 | 未开始 | RZ7889/TB6612 均必须先架空轮子并限占空比验证 |
 | TB6612 独立实机测试固件 | 旧板兼容 | PWMA=PA7、AIN1/2=PA6/PA0，PWMB=PA3、BIN1/2=PA2/PA1；AB=PC5/PC4/PC7/PC6 |
 | AB 霍尔解码与测速算法主机测试 | 完成 | 正反转、无变化、错跳、方向反转、计数回绕、12 极对换算、低速周期、高速窗口、停转超时 |
-| TIM7 20 kHz AB 采样目标编译 | 旧板兼容 | PC4/PC5/PC6/PC7 GPIO 上拉输入，TIM7 IRQ priority 5 |
+| TIM4/TIM8 AB 硬件编码器目标编译 | 待验证 | 左轮 PD12/PD13、右轮 PC6/PC7，Encoder Mode TI12，无采样 IRQ |
 | AB 霍尔实板脉冲、方向和 PPR 验证 | 未开始 | 需要架空轮子/手转一圈，核对 1440 wheel count/rev 与左右符号 |
 | WheelSpeedController / IncrementalPid 主机测试 | 完成 | 增量式 PID、磁编码源兼容、stale / missing feedback |
 | MT6701 SSI core 主机测试 | 完成 | CRC6、帧解析、CRC 错误、跨零解圈、方向反转、状态异常和传输失败 |

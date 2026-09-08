@@ -31,7 +31,6 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "encoder_board.h"
 
 /* USER CODE END Includes */
 
@@ -127,7 +126,8 @@ int main(void)
   MX_SPI2_Init();
   MX_TIM2_Init();
   MX_TIM3_Init();
-  MX_TIM7_Init();
+  MX_TIM4_Init();
+  MX_TIM8_Init();
   MX_UART8_Init();
   MX_USART1_UART_Init();
   MX_USART2_UART_Init();
@@ -313,11 +313,6 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     HAL_IncTick();
   }
   /* USER CODE BEGIN Callback 1 */
-  if (htim->Instance == TIM7)
-  {
-    EncoderBoard_SampleFromISR(HAL_GetTick());
-  }
-
   /* USER CODE END Callback 1 */
 }
 

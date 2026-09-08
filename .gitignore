@@ -47,6 +47,17 @@
 *.ioc.old
 /.codex_*.script
 /.cubemx-check/
+/.codex-remote-attachments/
+/.tmp_jlink/
+
+# Repository-local scratch and comparison outputs
+/tmp/
+
+# Python bytecode and package caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
 
 # OS and temporary files
 .DS_Store

@@ -82,7 +82,7 @@ Current and planned execution model:
 | Execution unit | Trigger | Priority | Responsibility |
 | --- | --- | --- | --- |
 | Protection ISR | Hardware fault input | Above RTOS-callable IRQs | Immediately disable motor output; no RTOS calls |
-| Encoder sample ISR | TIM7 update, 20 kHz | 5 | Sample left/right AB GPIOs and update signed counts; no RTOS calls |
+| AB encoder hardware | TIM4/TIM8 encoder mode | Hardware | Decode both AB channels and maintain 16-bit wheel counters; no sampling ISR |
 | Control task (current validation path) | 10 ms system-task loop | High | Single owner of command read, feedback read, incremental PID, odometry and motor write; temporary until high-rate migration |
 | Control task (planned) | Dedicated timer notification, 500-1000 Hz | Realtime | Move the complete current control chain here, with no parallel writer |
 | System task | 10 ms | High | Safety state, command timeout and future watchdog supervision; no motor-control calculation after migration |
@@ -218,21 +218,20 @@ IMU rate frame, sign convention and tuning plan are recorded; it must be added
 to the high-rate chain as a documented interface change rather than reintroduced
 as an unused field.
 
-## Legacy AB Hall encoder path
+## AB Hall encoder path
 
-The old-board test mapping retains two Hall channels as quadrature inputs. The
-2026-08-01 production board does not use them for the formal control path:
+The 2026-08-17 production board routes each wheel's two Hall phases to one
+timer encoder interface:
 
 | Wheel/driver | Phase A | Phase B | Decode |
 | --- | --- | --- | --- |
-| Left / DRV1 | PC5 | PC4 | TIM7-sampled GPIO |
-| Right / DRV2 | PC7 | PC6 | TIM7-sampled GPIO |
+| Left / DRV1 | PD12 / TIM4_CH1 | PD13 / TIM4_CH2 | TIM4 encoder mode |
+| Right / DRV2 | PC6 / TIM8_CH1 | PC7 / TIM8_CH2 | TIM8 encoder mode |
 
-Hardware timer encoder mode is not assumed for this legacy mapping. TIM7 samples
-all four pins at 20 kHz using a 275 MHz timer clock, prescaler 274
-and period 49. The ISR reads GPIO `IDR` directly, updates two four-state
-quadrature decoders, records signed edge deltas and edge periods, and never
-calls RTOS APIs.
+Both timers use encoder mode TI12 and digital input filter 4. The hardware
+counts continuously without CPU intervention. The 10 ms encoder service reads
+both 16-bit counters and extends them using signed modular differences, so normal
+0/65535 wraparound does not lose position.
 
 The decoder core is HAL-independent and tracks signed count plus invalid
 double-transition count for missed edges, bounce or wiring faults. The encoder
@@ -324,8 +323,8 @@ does not start a DMA transfer. The radar pass-through does not connect to the MC
 - Interrupts that call RTOS APIs use priorities numerically greater than or
   equal to `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY` (currently 5).
 - HAL time uses TIM6; SysTick is reserved for FreeRTOS.
-- TIM7 is dedicated to 20 kHz AB Hall sampling. The interrupt priority is 5 and
-  the ISR must remain free of RTOS calls and blocking HAL operations.
+- TIM4 and TIM8 are dedicated to left/right AB Hall hardware encoder counting;
+  neither timer enables a sampling interrupt.
 - CRC is configured for CRC16-Modbus and owned by the communication task.
   Other tasks must not access the hardware CRC concurrently.
 - I2C1 through I2C5 run at 400 kHz Fast-mode and use a recursive per-bus mutex with

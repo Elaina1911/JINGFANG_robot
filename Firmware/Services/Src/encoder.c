@@ -147,7 +147,7 @@ void Encoder_Update(uint32_t now_ms)
   {
     return;
   }
-  if (!EncoderBoard_GetSnapshot(&board_snapshot))
+  if (!EncoderBoard_GetSnapshot(&board_snapshot, now_ms))
   {
     RobotState_RaiseFault(ROBOT_FAULT_INTERNAL);
     return;

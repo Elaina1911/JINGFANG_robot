@@ -1,21 +1,20 @@
 # Wheel AB Hall encoder driver
 
-The 2026-08-01 production board supports AB Hall feedback on these GPIOs. The
+The 2026-08-17 production board supports AB Hall feedback on these pins. The
 formal App selects this source by default; MT6701 remains an alternative:
 
 | Wheel/driver | Phase A | Phase B |
 | --- | --- | --- |
-| Left / DRV1 | PC5 | PC4 |
-| Right / DRV2 | PC7 | PC6 |
+| Left / DRV1 | PD12 | PD13 |
+| Right / DRV2 | PC6 | PC7 |
 
-The driver samples GPIO at 20 kHz from TIM7 and decodes the two quadrature state
-machines in the timer ISR. The ISR reads GPIO `IDR` directly, updates counters
-and records the latest edge timing; it does not call RTOS APIs.
+TIM4 and TIM8 run in hardware encoder mode and continuously decode both
+quadrature channels. Task context periodically reads each 16-bit CNT and extends
+it to signed 32-bit position using wrap-safe subtraction; no sampling ISR is used.
 
-`quadrature_decoder` is HAL-independent and only owns the four-state AB decode,
-signed count, direction inversion and invalid-transition counter. `encoder_board`
-is the only place that binds the board pins and TIM7. To move the signals later,
-change CubeMX and the bindings in `encoder_board.c`.
+`WheelSpeedEstimator` remains HAL-independent. `encoder_board` is the only place
+that binds the wheels to TIM4/TIM8 and applies board direction inversion. To move
+the signals later, change CubeMX and the bindings in `encoder_board.c`.
 
 The service layer converts raw counts to wheel speed through
 `WheelSpeedEstimator`. The Hall signals are assumed to be on the motor shaft;

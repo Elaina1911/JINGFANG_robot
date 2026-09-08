@@ -134,9 +134,8 @@ add_custom_command(TARGET JINGFANG_adc_voltage_hw_test POST_BUILD
 )
 
 # 三路回仓红外接收独立测试。该目标不走通用 Hardware app，避免启动与红外
-# 无关的平台、机器人状态机和传感器服务。CubeMX main.c 的 TIM7 回调固定调用
-# EncoderBoard_SampleFromISR()，因此仍需链接最小编码器板级依赖，但测试任务不会
-# 启动 TIM7 或编码器服务。
+# 无关的平台、机器人状态机和传感器服务。AB 霍尔已改为 TIM4/TIM8 硬件
+# 编码器模式，main.c 不再包含周期采样回调。
 add_executable(JINGFANG_dock_ir_hw_test)
 target_sources(JINGFANG_dock_ir_hw_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Src/dock_ir_app.c

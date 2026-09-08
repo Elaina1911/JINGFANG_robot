@@ -34,8 +34,8 @@ IMU、正式上位机协议或升降杆。
 ### AB 霍尔
 
 ```text
-左轮：PC5 = A，PC4 = B
-右轮：PC7 = A，PC6 = B
+左轮：PD12 = A，PD13 = B
+右轮：PC6 = A，PC7 = B
 ```
 
 霍尔、STM32、电机驱动和串口模块必须共地。
@@ -179,7 +179,7 @@ build-motor-pid/Tests/MotorTest/JINGFANG_motor_test.hex
 
 ## 8. 快速故障判断
 
-- 轮子转但 `edge/cnt` 不变：检查霍尔供电、共地、PC4/PC5/PC6/PC7 接线。
+- 轮子转但 `edge/cnt` 不变：检查霍尔供电、共地、PD12/PD13/PC6/PC7 接线。
 - `bad` 持续快速增加：检查 A/B 接反、信号电平、抖动或采样频率。
 - `mode=FALLBACK`：结合 `diag` 位检查反馈无效、过期、方向或超速。
 - `rpm_milli` 符号与目标相反：只调整对应霍尔方向宏。

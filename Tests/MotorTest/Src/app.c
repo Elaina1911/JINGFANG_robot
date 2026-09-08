@@ -185,7 +185,7 @@ void App_Run(void *argument)
 
   MotorTestApp_Log(
     "UART USART3 PB10_TX/PB11_RX 921600 8N1\r\n"
-    "HALL L:PC5=A PC4=B, R:PC7=A PC6=B, CPR=%u\r\n",
+    "HALL L:PD12=A PD13=B, R:PC6=A PC7=B, CPR=%u\r\n",
     (unsigned int)MOTOR_TEST_ENCODER_COUNTS_PER_REVOLUTION);
   MotorTestApp_Log(
     "[INFO] runtime feedback/direction/overspeed/stall WARN does NOT auto stop\r\n");
@@ -205,7 +205,7 @@ void App_Run(void *argument)
   MotorTestApp_Log("[OK] RobotState initialized, command_timeout=%u ms\r\n",
                    (unsigned int)MOTOR_TEST_COMMAND_TIMEOUT_MS);
 
-  /* 3. 先读原始 AB 电平，再尝试启动 TIM7 霍尔采样。 */
+  /* 3. 先读原始 AB 电平，再尝试启动 TIM4/TIM8 硬件编码器。 */
   left_hall = MotorTestApp_ReadHallState(DRV1_A_GPIO_Port, DRV1_A_Pin,
                                          DRV1_B_GPIO_Port, DRV1_B_Pin);
   right_hall = MotorTestApp_ReadHallState(DRV2_A_GPIO_Port, DRV2_A_Pin,
@@ -218,9 +218,11 @@ void App_Run(void *argument)
   if (encoder_started)
   {
     MotorTestApp_Log(
-      "[OK] Encoder started: TIM7 cen=%lu dier=0x%08lX\r\n",
-      (unsigned long)((TIM7->CR1 & TIM_CR1_CEN) != 0U),
-      (unsigned long)TIM7->DIER);
+      "[OK] Encoder started: TIM4 cen=%lu cnt=%lu, TIM8 cen=%lu cnt=%lu\r\n",
+      (unsigned long)((TIM4->CR1 & TIM_CR1_CEN) != 0U),
+      (unsigned long)TIM4->CNT,
+      (unsigned long)((TIM8->CR1 & TIM_CR1_CEN) != 0U),
+      (unsigned long)TIM8->CNT);
   }
   else
   {
@@ -229,11 +231,11 @@ void App_Run(void *argument)
      * PWM 和 RZ7889 后级，把“霍尔问题”和“电机驱动问题”拆开定位。
      */
     MotorTestApp_Log(
-      "[WARN] Encoder_Start failed: TIM7 state=%u CR1=0x%08lX DIER=0x%08lX CNT=%lu\r\n",
-      (unsigned int)htim7.State,
-      (unsigned long)TIM7->CR1,
-      (unsigned long)TIM7->DIER,
-      (unsigned long)TIM7->CNT);
+      "[WARN] Encoder_Start failed: TIM4 state=%u CR1=0x%08lX, TIM8 state=%u CR1=0x%08lX\r\n",
+      (unsigned int)htim4.State,
+      (unsigned long)TIM4->CR1,
+      (unsigned int)htim8.State,
+      (unsigned long)TIM8->CR1);
     MotorTestApp_Log(
       "[WARN] continue without closed-loop feedback; 90%% fallback diagnostic will run\r\n");
   }

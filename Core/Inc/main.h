@@ -73,10 +73,10 @@ void Error_Handler(void);
 #define DRV1_BI_GPIO_Port GPIOA
 #define DRV1_FI_Pin GPIO_PIN_7
 #define DRV1_FI_GPIO_Port GPIOA
-#define DRV1_B_Pin GPIO_PIN_4
-#define DRV1_B_GPIO_Port GPIOC
-#define DRV1_A_Pin GPIO_PIN_5
-#define DRV1_A_GPIO_Port GPIOC
+#define DRV1_A_Pin GPIO_PIN_12
+#define DRV1_A_GPIO_Port GPIOD
+#define DRV1_B_Pin GPIO_PIN_13
+#define DRV1_B_GPIO_Port GPIOD
 #define TOF1_XSHUT_Pin GPIO_PIN_10
 #define TOF1_XSHUT_GPIO_Port GPIOD
 #define TOF5_XSHUT_Pin GPIO_PIN_15
@@ -89,10 +89,10 @@ void Error_Handler(void);
 #define TOF2_XSHUT_GPIO_Port GPIOG
 #define CHARGE_MOS_EN_Pin GPIO_PIN_6
 #define CHARGE_MOS_EN_GPIO_Port GPIOG
-#define DRV2_B_Pin GPIO_PIN_6
-#define DRV2_B_GPIO_Port GPIOC
-#define DRV2_A_Pin GPIO_PIN_7
+#define DRV2_A_Pin GPIO_PIN_6
 #define DRV2_A_GPIO_Port GPIOC
+#define DRV2_B_Pin GPIO_PIN_7
+#define DRV2_B_GPIO_Port GPIOC
 #define MT6701_RIGHT_CSN_Pin GPIO_PIN_11
 #define MT6701_RIGHT_CSN_GPIO_Port GPIOA
 

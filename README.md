@@ -10,6 +10,12 @@
 > [!TIP]
 > 所有独立测试固件的目标名、接线、编译、烧录、串口参数、预期现象和故障排查，统一见 [《实机测试与编译手册》](Docs/实机测试与编译手册.md)。需要测试某个模块时从这一个入口开始，不必再到各目录猜目标名。
 
+> [!TIP]
+> Windows 串口联调可直接运行
+> `Tools/serial_diagnostic/dist/金房机器人串口诊断工具.exe`。工具支持完整遥测解析、
+> 原始帧与错误统计、三档遥控、Twist、模式、急停和升降杆命令；使用说明见
+> [串口诊断工具 README](Tools/serial_diagnostic/README.md)。
+
 ---
 
 ## 1. 这套工程是什么
@@ -1417,7 +1423,7 @@ Firmware/App/Inc/app_config.h
 | 扩展串口 | USART1：PA9 TX、PA10 RX | 仅保留初始化，不启用 DMA/IRQ |
 | 左轮 MT6701 | SPI1：PA5 SCK、PB4 MISO、PA4 CS | 可选轮速反馈 |
 | 右轮 MT6701 | SPI2：PA12 SCK、PB14 MISO、PA11 CS | 可选轮速反馈 |
-| 默认 AB 霍尔 | 左轮 PC5 A/PC4 B；右轮 PC7 A/PC6 B | 与 MT6701 二选一 |
+| 默认 AB 霍尔 | 左轮 PD12 A/PD13 B；右轮 PC6 A/PC7 B | 与 MT6701 二选一 |
 | 左轮 RZ7889 | PA7 DRV1_FI、PA6 DRV1_BI | TIM3，5 kHz |
 | 右轮 RZ7889 | PA3 DRV2_FI、PA2 DRV2_BI | TIM2，5 kHz |
 | 升降杆 DRV3 | PA1 DRV3_FI、PA0 DRV3_BI | GPIO 高低电平，默认双低 |
@@ -1586,7 +1592,7 @@ cmake --build --preset Debug --target JINGFANG_motor_test --parallel
 
 构建后会自动生成 `.elf` 和 `.hex`。
 
-当前 `JINGFANG_motor_test` 默认是底盘持续 PID 前进测试：不启动升降杆，DRV3 保持双低，两路 AB 相霍尔编码器提供轮速反馈，左右轮使用 40 rpm 目标和增量式 PID 持续向前，输出上限为 70%。霍尔接线为左轮 PC5(A)/PC4(B)、右轮 PC7(A)/PC6(B)。烧录前必须悬空左右轮、连接霍尔编码器和电机动力电源，并准备立即断电。将 `Tests/MotorTest/Inc/motor_test_config.h` 中的 `MOTOR_TEST_RZ7889_SKIP_LIFT` 改为 0，同时把 `MOTOR_TEST_SEGMENT_MS` 改为 7000，才会恢复“升降杆上升 32 秒 + PID 直行 7 秒”的组合流程。
+当前 `JINGFANG_motor_test` 默认是底盘持续 PID 前进测试：不启动升降杆，DRV3 保持双低，两路 AB 相霍尔编码器提供轮速反馈，左右轮使用 40 rpm 目标和增量式 PID 持续向前，输出上限为 70%。霍尔接线为左轮 PD12(A)/PD13(B)、右轮 PC6(A)/PC7(B)。烧录前必须悬空左右轮、连接霍尔编码器和电机动力电源，并准备立即断电。将 `Tests/MotorTest/Inc/motor_test_config.h` 中的 `MOTOR_TEST_RZ7889_SKIP_LIFT` 改为 0，同时把 `MOTOR_TEST_SEGMENT_MS` 改为 7000，才会恢复“升降杆上升 32 秒 + PID 直行 7 秒”的组合流程。
 
 通常在：
 

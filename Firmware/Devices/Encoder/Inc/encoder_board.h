@@ -1,6 +1,6 @@
 /**
  * @file encoder_board.h
- * @brief 两路 AB 霍尔 GPIO 采样、边沿统计和可换引脚板级接口。
+ * @brief 两路 AB 霍尔定时器编码器计数、边沿统计和板级接口。
  *
  * 本文件使用 UTF-8 中文 Doxygen 注释，描述本模块的接口、数据结构和实现边界。
  */
@@ -13,8 +13,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-#define ENCODER_BOARD_SAMPLE_FREQUENCY_HZ 20000U
 
 /** @brief 两路 AB 编码器对应的轮子索引。 */
 typedef enum
@@ -42,7 +40,7 @@ typedef struct
  */
 typedef struct
 {
-  /** 左右轮四倍频累计位置，单位 count；由采样 ISR 写入快照。 */
+  /** 左右轮四倍频累计位置，单位 count；由硬件编码器计数器扩展。 */
   int32_t count[ENCODER_BOARD_WHEEL_COUNT];
   /** 最近一次快照前的有效边沿累计数量。 */
   uint32_t edge_count[ENCODER_BOARD_WHEEL_COUNT];
@@ -60,17 +58,19 @@ typedef struct
 
 /*
  * 当前板级 AB 霍尔映射；正式 App 默认使用该反馈源，MT6701 作为可选反馈：
- *   left / DRV1:  A=PC5, B=PC4
- *   right/ DRV2:  A=PC7, B=PC6
+ *   left / DRV1:  A=PD12, B=PD13
+ *   right/ DRV2:  A=PC6, B=PC7
  * The pins stay concentrated in encoder_board.c and CubeMX. The quadrature
  * decoder has no HAL dependency, so changing pins does not touch it.
  */
-/** @brief 初始化两路解码器并建立当前 GPIO 相位安全初态。 */
+/** @brief 初始化并启动 TIM4/TIM8 两路硬件正交编码器接口。 */
 bool EncoderBoard_Init(const EncoderBoardConfig *config);
-/** @brief 在任务上下文原子复制最近一次编码器快照。 */
-bool EncoderBoard_GetSnapshot(EncoderBoardSnapshot *snapshot);
-/** @brief 由 TIM7 ISR 高频采样 AB GPIO，不能执行阻塞操作。 */
-void EncoderBoard_SampleFromISR(uint32_t now_ms);
+/**
+ * @brief 在任务上下文读取 CNT 并生成累计计数与边沿统计快照。
+ * @param snapshot 输出快照。
+ * @param now_ms 与上层测速器一致的单调毫秒时间。
+ */
+bool EncoderBoard_GetSnapshot(EncoderBoardSnapshot *snapshot, uint32_t now_ms);
 
 #ifdef __cplusplus
 }

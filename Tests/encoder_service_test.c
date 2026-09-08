@@ -3,7 +3,7 @@
  * @brief AB 霍尔编码器服务的主机测试。
  *
  * 板级 GPIO 采样由可控桩提供，测试只验证服务层配置注入、测速估计、快照
- * 序号和统一轮速反馈适配，不依赖 STM32 GPIO、TIM7 或真实中断。
+ * 序号和统一轮速反馈适配，不依赖 STM32 GPIO、TIM4/TIM8 或真实硬件。
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -69,19 +69,15 @@ bool EncoderBoard_Init(const EncoderBoardConfig *config)
 }
 
 /** @brief 返回测试用的两路 AB 计数/边沿快照。 */
-bool EncoderBoard_GetSnapshot(EncoderBoardSnapshot *snapshot)
+bool EncoderBoard_GetSnapshot(EncoderBoardSnapshot *snapshot, uint32_t now_ms)
 {
+  (void)now_ms;
   if (snapshot == NULL)
   {
     return false;
   }
   *snapshot = board_snapshot;
   return true;
-}
-
-void EncoderBoard_SampleFromISR(uint32_t now_ms)
-{
-  (void)now_ms;
 }
 
 /** @brief 记录服务发现底层故障的情况。 */
