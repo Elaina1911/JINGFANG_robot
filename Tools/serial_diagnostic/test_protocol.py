@@ -21,6 +21,16 @@ class ProtocolTest(unittest.TestCase):
                          pack_manual(0, 0, 700, 150), FLAG_ACK_REQ), raw
         )
 
+    def test_k7_original_continuous_speed_frame(self) -> None:
+        """锁定 K7 teleop_chassis.py 使用的原始 <hhHHBBH> 布局。"""
+        expected = bytes.fromhex(
+            "AA 55 02 15 02 00 0C 00 00 00 00 00 2C 01 00 00 00 01 00 00 00 E8"
+        )
+        actual = encode_frame(
+            CMD_MANUAL, 2, pack_manual(0, 0, 300, 0, buttons=0x01)
+        )
+        self.assertEqual(actual, expected)
+
     def test_half_packet_and_sticky_packets(self) -> None:
         parser = StreamParser()
         one = encode_frame(ACK, 1, struct.pack("<IBBBBI", 10, 0x11, 1, 0, 0, 0))

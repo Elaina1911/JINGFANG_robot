@@ -1,6 +1,6 @@
 # JINGFANG 轮式机器人固件推进记录
 
-最后更新：2026-09-07
+最后更新：2026-09-09
 
 ## 使用方式
 
@@ -41,6 +41,7 @@
 
 | 日期 | 内容 | 验证 |
 | --- | --- | --- |
+| 2026-09-09 | 补全 UART V2 上位机/ROS bridge 对接教程：串口独占与冷启动、流式解析、全局 SEQ、导航模式握手、ACK 事务、断线恢复、黄金帧和分层排障；增加 Linux 裸串口导航脚本与 Windows 500 Hz 压测工具 | 明确复现并定位 bridge 先发零速 `SEQ=2`、后发 ACTIVE `SEQ=1` 的跨回调乱序，固件按全局序号窗口返回 `BAD_STATE/detail=2` 符合协议；本机 COM29 500 Hz/10 s 压测约 5000 个逐帧 ACK 且错误项全为 0；固件主机测试 27/27、Python 测试 40/40、Debug/Release 全目标构建通过 |
 | 2026-09-08 | 建立 `stable-2026-09-08` 稳定基线：TIM4/TIM8 AB 霍尔、USART3 命令链、IMU 数据链和 Windows 串口诊断上位机 | 实板确认 IMU、左右霍尔及串口命令均正常；左轮编码器反馈层启用方向反相；固件 Debug/Release 构建通过，固件主机测试 27/27、上位机测试 27/27 通过 |
 | 2026-09-07 | 按 2026-08-17 主控板修正 AB 霍尔资源：左轮 PD12/PD13、右轮 PC6/PC7；由 TIM7 GPIO 轮询迁移为 TIM4/TIM8 Encoder Mode TI12 | CubeMX CLI 成功加载并生成；正式固件及全部硬件测试目标编译通过；主机测试 27/27 通过；实板确认右轮前进为正、后退为负，左轮反馈方向需反相，正式配置已启用左编码器方向反相 |
 | 2026-07-25 | 建立 `App/Platform/Services/Control/Devices` 分层骨架 | 主机测试、目标编译 |
@@ -87,6 +88,7 @@
 | 2026-08-24 | 正式接入 DRV3 升降杆串口控制：新增 `CMD_LIFT_CONTROL(0x16)`、`TELEM_LIFT_STATE(0x89)`、PA1/PA0 板级驱动和非阻塞 latest-value 服务；上电双低，TTL/急停/关键故障停机，换向跨周期双低，安全解除不恢复旧命令 | `lift_actuator_test`、协议/命令边界测试；26/26 主机测试和正式固件编译通过 |
 | 2026-09-07 | 新增 `TELEM_MOTOR_DIAG(0x8A)`：按轮速遥测周期发布目标/实测 milli-rpm、PID 请求占空比、MotorOutput 接受值和逐层状态位；控制与通信之间使用无阻塞原子快照 | 协议长度与快照单元测试、正式固件构建 |
 | 2026-09-07 | `CMD_MANUAL_CONTROL` 在保持 12 B 帧长兼容的基础上启用 `speed_gear`：0 为原连续比例，1/2/3 由下位机映射到 30%/60%/100%，上位机只发送档位和方向/摇杆 | 手动命令比例、三档和非法组合测试 |
+| 2026-09-08 | 按 K7 上位机现有实现恢复 `CMD_MANUAL_CONTROL` 原始 `<hhHHBBH>` 布局，移除 `speed_gear`，速度统一由 `speed_scale=0..1000` 连续表达；MANUAL 改为按需使能，松手只发一帧中立命令并回待命 | 原始帧兼容、连续比例、保留字段、MANUAL 按需使能与单次停车测试 |
 | 2026-08-24 | 上位机通信 UART 改为 `APP_COMMUNICATION_UART` 可选，默认 UART8 PE1/PE0 921600，保留 USART3 PB10/PB11 921600；补齐 UART8 DMA1 Stream5/6；系统时钟改为 25 MHz HSE；RAM_D2 32 KB MPU 非缓存配置同步到生成代码 | 26/26 主机测试；正式固件 Flash 151,952 B、DTCM 43,704 B、RAM_D2 2,144 B；发布于 `Releases/2026-08-24-mapping-ab-hall-uart8-hse25/` |
 | 2026-08-24 | 清理 SPI 生成层维护风险：删除 CubeMX 无法重建的 `SPI_CommonInit()`，SPI1/SPI2 恢复为各自完整的标准 `MX_SPIx_Init()`，长期说明仅放在 `USER CODE` 区；`.ioc` 继续作为模式、时序、分频和引脚的唯一配置源 | 默认 UART8 与备用 USART3 正式固件均编译通过；26/26 主机测试通过；发布 HEX/BIN 已重生成 |
 | 2026-09-06 | 将 PF13 电池采样 ADC2、PF10 充电采样 ADC3 和 PG6 充电 MOS 使能全部迁入 CubeMX 配置；PG6 上电默认低，ADC 校准成功后由 ADC 测试拉高；测试不再手写 RCC/GPIO/ADC 初始化，并修正旧 `.ioc` 中 ADC1 转换数量字段以兼容当前 CubeMX 再生成 | CubeMX 命令行再生成核对、ADC 实机测试固件与正式固件编译、主机回归测试 |

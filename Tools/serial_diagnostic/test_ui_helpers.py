@@ -7,11 +7,21 @@ import unittest
 from app import (
     CMD_MANUAL, DiagnosticApp, TELEM_BASE, TELEM_MOTOR, TELEM_TOF,
     explain_serial_error,
-    format_bitfield, format_value, port_display_name, port_sort_key,
+    format_bitfield, format_value, manual_session_ready,
+    port_display_name, port_sort_key,
 )
 
 
 class UiHelperTest(unittest.TestCase):
+    def test_manual_session_allows_nonblocking_tof_fault(self) -> None:
+        self.assertTrue(manual_session_ready({
+            "mode": 2, "robot_state": 1, "active_faults": 0x20,
+            "motion_inhibits": 0x03, "motion_allowed": 0,
+        }))
+        self.assertFalse(manual_session_ready({
+            "mode": 2, "robot_state": 3, "active_faults": 0x08,
+        }))
+
     def test_port_name_contains_device_description_without_duplicate_port(self) -> None:
         item = SimpleNamespace(
             device="COM29",
@@ -79,38 +89,73 @@ class UiHelperTest(unittest.TestCase):
         self.assertEqual(title, "串口被占用")
         self.assertIn("另一个上位机", detail)
 
-    def test_manual_tick_sends_neutral_keepalive_when_idle(self) -> None:
+    def test_manual_tick_is_silent_when_idle(self) -> None:
         sent = []
         scheduled = []
         fake = SimpleNamespace(
             manual_timer="old", manual_ready=True, held_button=0,
-            _gear_value=lambda: 1,
+            _manual_scale_value=lambda: 300,
             _send_command=lambda *args: sent.append(args) or True,
             _manual_tick=lambda: None,
             after=lambda delay, callback: scheduled.append((delay, callback)) or "timer",
         )
         DiagnosticApp._manual_tick(fake)
-        self.assertEqual(sent[0][0], CMD_MANUAL)
-        values = struct.unpack("<hhHHBBBB", sent[0][1])
-        self.assertEqual(values[0:2], (0, 0))
-        self.assertEqual(values[4:7], (0, 0, 0))
-        self.assertEqual(scheduled[0][0], 50)
-        self.assertEqual(fake.manual_timer, "timer")
+        self.assertEqual(sent, [])
+        self.assertEqual(scheduled, [])
+        self.assertIsNone(fake.manual_timer)
 
-    def test_manual_tick_sends_held_direction_with_selected_gear(self) -> None:
+    def test_manual_tick_sends_held_direction_with_continuous_scale(self) -> None:
         sent = []
         fake = SimpleNamespace(
             manual_timer=None, manual_ready=True, held_button=0x01,
-            _gear_value=lambda: 2,
+            _manual_scale_value=lambda: 600,
             _send_command=lambda *args: sent.append(args) or True,
             _manual_tick=lambda: None,
             after=lambda _delay, _callback: "timer",
         )
         DiagnosticApp._manual_tick(fake)
-        values = struct.unpack("<hhHHBBBB", sent[0][1])
-        self.assertEqual(values[2], 0)
+        values = struct.unpack("<hhHHBBH", sent[0][1])
+        self.assertEqual(values[2], 600)
         self.assertEqual(values[5], 0x01)
-        self.assertEqual(values[6], 2)
+        self.assertEqual(values[6], 0)
+
+    def test_manual_release_sends_one_neutral_without_rescheduling(self) -> None:
+        sent = []
+        cancelled = []
+        fake = SimpleNamespace(
+            manual_timer="timer", manual_ready=True, held_button=0x01,
+            _cancel_manual_timer=lambda: cancelled.append(True),
+            _send_manual_neutral=lambda: sent.append("neutral") or True,
+            manual_status=SimpleNamespace(configure=lambda **_kwargs: None),
+        )
+        DiagnosticApp._stop_manual(fake)
+        self.assertEqual(fake.held_button, 0)
+        self.assertEqual(cancelled, [True])
+        self.assertEqual(sent, ["neutral"])
+
+    def test_first_direction_press_starts_manual_handshake(self) -> None:
+        requested = []
+        fake = SimpleNamespace(
+            manual_ready=False, manual_activation_pending=False,
+            _enter_manual=lambda requested_button=0: requested.append(requested_button) or True,
+        )
+        DiagnosticApp._start_manual(fake, 0x04)
+        self.assertEqual(requested, [0x04])
+
+    def test_manual_confirmation_starts_only_still_held_direction(self) -> None:
+        ticks = []
+        fake = SimpleNamespace(
+            manual_ready=False, held_button=0x01, manual_timer=None,
+            _cancel_manual_timer=lambda: None,
+            _manual_tick=lambda: ticks.append(True),
+        )
+        DiagnosticApp._set_manual_ready(fake, True)
+        self.assertTrue(fake.manual_ready)
+        self.assertEqual(ticks, [True])
+
+        fake.held_button = 0
+        DiagnosticApp._set_manual_ready(fake, True)
+        self.assertEqual(ticks, [True])
 
 
 if __name__ == "__main__":

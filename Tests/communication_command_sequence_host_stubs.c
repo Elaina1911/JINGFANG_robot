@@ -25,6 +25,9 @@ LiftActuatorAction test_lift_last_action;
 uint8_t test_lift_last_source;
 uint16_t test_lift_last_hold_ms;
 uint32_t test_lift_last_command_ms;
+uint32_t test_request_enable_count;
+uint32_t test_request_disable_count;
+bool test_request_enable_result = true;
 
 uint32_t Platform_TimeMilliseconds(void)
 {
@@ -163,12 +166,14 @@ void RobotState_ClearFaults(RobotFaultMask faults)
 
 void RobotState_RequestDisable(void)
 {
+  test_request_disable_count++;
 }
 
 bool RobotState_RequestEnable(uint32_t now_ms)
 {
   (void)now_ms;
-  return true;
+  test_request_enable_count++;
+  return test_request_enable_result;
 }
 
 void RobotState_AssertEstop(void)

@@ -57,6 +57,12 @@ LEVEL_STYLE = {
     HealthLevel.ERROR: ("异常", RED),
 }
 
+
+def manual_session_ready(base_state: dict[str, Any]) -> bool:
+    """MANUAL 会话由模式和状态机确认；非阻断型传感器故障只参与诊断。"""
+    return (base_state.get("mode") == 2 and
+            base_state.get("robot_state") in (1, 2))
+
 FRAME_ORDER = (
     TELEM_BASE, TELEM_WHEEL, TELEM_IMU, TELEM_TOF,
     TELEM_BATTERY, TELEM_LIFT, TELEM_MOTOR,
@@ -555,7 +561,7 @@ class DiagnosticApp(ctk.CTk):
         tab.grid_columnconfigure((0, 1), weight=1, uniform="control")
         tab.grid_rowconfigure(0, weight=1)
         manual = self._panel(tab, "底盘手动控制", 0, 0)
-        ctk.CTkLabel(manual, text="MANUAL 期间始终以 20 Hz 保活；按住发送方向，松开发送零速。", text_color=MUTED, wraplength=470, justify="left").grid(row=1, column=0, columnspan=3, sticky="w", padx=18, pady=(0, 12))
+        ctk.CTkLabel(manual, text="首次按方向键自动进入 MANUAL；按住时以 20 Hz 发送，松手只发送一次零速。", text_color=MUTED, wraplength=470, justify="left").grid(row=1, column=0, columnspan=3, sticky="w", padx=18, pady=(0, 12))
         self.manual_status = ctk.CTkLabel(manual, text="先连接并同步控制序号", text_color=AMBER)
         self.manual_status.grid(row=2, column=0, columnspan=3, pady=(0, 10))
         self.enter_manual_button = ctk.CTkButton(manual, text="零速握手并进入 MANUAL", command=self._enter_manual, fg_color=BLUE)
@@ -569,10 +575,15 @@ class DiagnosticApp(ctk.CTk):
                 button.bind("<ButtonRelease-1>", lambda _event: self._stop_manual())
             else:
                 button.configure(command=self._stop_manual)
-        ctk.CTkLabel(manual, text="速度档位", text_color=MUTED).grid(row=7, column=0, columnspan=3, pady=(15, 5))
-        self.gear = ctk.CTkSegmentedButton(manual, values=["低档 30%", "中档 60%", "高档 100%"], selected_color=BLUE)
-        self.gear.set("低档 30%")
-        self.gear.grid(row=8, column=0, columnspan=3, sticky="ew", padx=18)
+        self.manual_scale = tk.IntVar(value=300)
+        self.manual_scale_label = ctk.CTkLabel(manual, text="连续速度比例：30%", text_color=MUTED)
+        self.manual_scale_label.grid(row=7, column=0, columnspan=3, pady=(15, 5))
+        ctk.CTkSlider(
+            manual, from_=50, to=1000, number_of_steps=95,
+            variable=self.manual_scale,
+            command=lambda value: self.manual_scale_label.configure(
+                text=f"连续速度比例：{round(value / 10):.0f}%"),
+        ).grid(row=8, column=0, columnspan=3, sticky="ew", padx=18)
         ctk.CTkButton(manual, text="停止并回到 STANDBY", command=self._standby, fg_color=PANEL_2, hover_color=BORDER).grid(row=9, column=0, columnspan=3, sticky="ew", padx=18, pady=18)
         manual.grid_columnconfigure((0, 1, 2), weight=1)
 
@@ -768,11 +779,13 @@ class DiagnosticApp(ctk.CTk):
             if frame.type in (ACK, NACK):
                 self._handle_response(frame.type, decoded)
             elif frame.type == TELEM_BASE:
-                if (self.manual_activation_pending or self.manual_ready) and decoded.get("robot_state") == 2 and decoded.get("mode") == 2 and decoded.get("motion_allowed") == 1:
+                if ((self.manual_activation_pending or self.manual_ready)
+                        and manual_session_ready(decoded)):
                     self._set_manual_ready(True)
                     self.manual_activation_pending = False
-                    self.manual_status.configure(text="MANUAL 已就绪，零速保活发送中", text_color=GREEN)
-                elif decoded.get("mode") != 2 or not decoded.get("motion_allowed"):
+                    status = "方向控制发送中" if self.held_button else "MANUAL 已就绪，当前零速待命"
+                    self.manual_status.configure(text=status, text_color=GREEN)
+                elif not manual_session_ready(decoded):
                     self._set_manual_ready(False)
 
     def _handle_response(self, frame_type: int, data: dict[str, Any]) -> None:
@@ -794,7 +807,7 @@ class DiagnosticApp(ctk.CTk):
                     and self.manual_activation_pending):
                 self._set_manual_ready(True)
                 self.manual_activation_pending = False
-                self.manual_status.configure(text="MANUAL 已确认，零速保活发送中", text_color=GREEN)
+                self.manual_status.configure(text="MANUAL 已确认，当前零速待命", text_color=GREEN)
 
     def _next_sequence(self) -> int:
         if self.sequence is None:
@@ -815,23 +828,30 @@ class DiagnosticApp(ctk.CTk):
         self.session.send(raw, f"{description} SEQ=0x{sequence:02X}")
         return True
 
-    def _enter_manual(self) -> None:
+    def _enter_manual(self, requested_button: int = 0) -> bool:
         self._set_manual_ready(False)
         self.manual_activation_pending = False
         if not self._send_command(CMD_MANUAL, pack_manual(0, 0, 700, 150), FLAG_ACK_REQ, "MANUAL 零速握手"):
             messagebox.showwarning("尚未就绪", "请先连接，并等待基础状态 0x80 完成序号同步。")
-            return
+            return False
         if not self._send_command(CMD_MODE, pack_mode(2), FLAG_ACK_REQ, "切换 MANUAL"):
-            return
+            return False
+        self.held_button = requested_button
         self.manual_activation_pending = True
-        self.manual_status.configure(text="等待 MANUAL 确认，非零控制已锁定", text_color=AMBER)
+        status = "正在自动进入 MANUAL，确认后开始控制" if requested_button else "等待 MANUAL 确认"
+        self.manual_status.configure(text=status, text_color=AMBER)
+        return True
 
-    def _gear_value(self) -> int:
-        return {"低档 30%": 1, "中档 60%": 2, "高档 100%": 3}[self.gear.get()]
+    def _manual_scale_value(self) -> int:
+        return max(0, min(1000, int(self.manual_scale.get())))
 
     def _start_manual(self, button: int) -> None:
         if not self.manual_ready:
-            self.manual_status.configure(text="先完成 MANUAL 握手并等待确认", text_color=AMBER)
+            if self.manual_activation_pending:
+                self.held_button = button
+                self.manual_status.configure(text="正在等待 MANUAL 确认", text_color=AMBER)
+            else:
+                self._enter_manual(requested_button=button)
             return
         self.held_button = button
         self._cancel_manual_timer()
@@ -839,19 +859,16 @@ class DiagnosticApp(ctk.CTk):
 
     def _manual_tick(self) -> None:
         self.manual_timer = None
-        if not self.manual_ready:
+        if not self.manual_ready or not self.held_button:
             return
         button = self.held_button
-        gear = self._gear_value() if button else 0
-        scale = 0 if button else 700
-        description = "手动方向" if button else "MANUAL 零速保活"
         sent = self._send_command(
             CMD_MANUAL,
-            pack_manual(0, 0, scale, 150, buttons=button, gear=gear),
+            pack_manual(0, 0, self._manual_scale_value(), 150, buttons=button),
             0,
-            description,
+            "手动方向",
         )
-        if sent and self.manual_ready:
+        if sent and self.manual_ready and self.held_button:
             self.manual_timer = self.after(50, self._manual_tick)
 
     def _stop_manual(self) -> None:
@@ -859,7 +876,7 @@ class DiagnosticApp(ctk.CTk):
         self._cancel_manual_timer()
         self._send_manual_neutral()
         if self.manual_ready:
-            self.manual_timer = self.after(50, self._manual_tick)
+            self.manual_status.configure(text="MANUAL 已就绪，当前零速待命", text_color=GREEN)
 
     def _send_manual_neutral(self) -> bool:
         return self._send_command(
@@ -871,12 +888,12 @@ class DiagnosticApp(ctk.CTk):
             self.manual_timer = None
 
     def _set_manual_ready(self, ready: bool) -> None:
-        """提交 MANUAL 生命周期，并保证全程只有一个 20 Hz 发送定时器。"""
+        """提交 MANUAL 会话状态；周期发送器只由按键按下事件启动。"""
         self.manual_ready = ready
         if not ready:
             self.held_button = 0
             self._cancel_manual_timer()
-        elif self.manual_timer is None:
+        elif self.held_button and self.manual_timer is None:
             self._manual_tick()
 
     def _standby(self) -> None:

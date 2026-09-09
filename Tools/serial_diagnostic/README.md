@@ -19,6 +19,57 @@
 BCE2D2ED870F37C46865A217D2E14362E0B5184CFDD26151D74E9595E21633BA  金房机器人串口诊断工具.exe
 ```
 
+## Linux 脱离 ROS2 直连测试
+
+仓库提供单文件 `Tools/linux_uart_drive.py`，用于在 Linux/KickPi 上绕过 ROS2 bridge，
+直接向 USART3 发送 V2 数据帧。它专门验证导航链路，不使用 `0x15 MANUAL`：先等
+待 `0x80` 同步全局 SEQ，发送零速度 `0x10 CMD_CHASSIS_TWIST`，切换
+`ACTIVE(1)/source=ROS(1)`，按 20 Hz 发送非零 Twist，最后发送零 Twist 并切回
+STANDBY。ACK/NACK 或基础遥测超时会拒绝开始运动。
+
+安装依赖并确认当前用户有串口权限：
+
+```bash
+python3 -m pip install pyserial
+sudo usermod -aG dialout "$USER"
+# 用户组修改后重新登录
+```
+
+先架空车轮，以 20% 速度前进 2 秒：
+
+```bash
+cd ~/robot_ws/src/JINGFANG_robot
+python3 Tools/linux_uart_drive.py \
+  --port /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0 \
+  --action forward --speed 200 --duration 2
+```
+
+`--action` 可选 `forward/reverse/left/right`。`--speed` 是前后运动的 mm/s，范围
+`1..250`；左右转使用 `--turn-rate`，单位 mrad/s，范围 `1..1000`。
+该脚本已内置所需的 V2 编解码，只依赖 `pyserial`，可以单独复制到
+`/home/kickpi/linux_uart_drive.py` 运行。同一串口只能由一个进程持有，运行前必须
+先停止 `uart_mcu_bridge` 和串口助手。
+若提示收不到 `0x80`，脚本不会发送非零速度；应先排查端口、接线和 MCU 冷启动，
+不要通过跳过握手来规避。
+
+## Windows 本地串口双向高压测试
+
+保持当前主线固件运行，双击 `启动串口高压测试.cmd`。脚本自动列出/选择串口，
+等待 `0x80` 同步 SEQ，并先确认底盘处于 STANDBY；随后默认以 500 Hz 发送带
+`ACK_REQ` 的零速度 Twist，同时解析 ACK/NACK 和全部周期遥测。测试不会进入
+MANUAL/ACTIVE，也不会发送非零目标。
+
+窗口每秒显示 TX/RX 帧率、ACK 待处理数和最大延迟，以及 CRC、长度、版本、序号
+空洞、NACK、ACK 超时等错误计数。按 `Q`、`Esc` 或 `Ctrl+C` 随时停止；退出路径
+会再发送零速度并确认 STANDBY。也可以在命令行指定端口、压力和固定时长：
+
+```bat
+启动串口高压测试.cmd --port COM29 --rate 500 --duration 60
+```
+
+同一时间只能有一个程序打开串口。若提示端口拒绝访问，应先关闭诊断上位机、ROS
+bridge、IDE 串口监视器或其他测试脚本，而不是反复重试掩盖占用问题。
+
 ## 功能
 
 - 后台连续读取串口，不阻塞界面；
@@ -26,7 +77,7 @@ BCE2D2ED870F37C46865A217D2E14362E0B5184CFDD26151D74E9595E21633BA  金房机器�
 - 显示 `0x80` 基础状态、`0x81` 轮速里程计、`0x82` IMU、五路 ToF、
   升降杆和 `0x8A` 电机控制链诊断；
 - 显示 RX/TX 原始十六进制和错误累计统计；
-- 支持 MANUAL 零速握手、ACTIVE、STANDBY、急停、Twist、三档方向键及升降杆；
+- 支持 MANUAL 零速握手、ACTIVE、STANDBY、急停、Twist、连续速度方向键及升降杆；
 - 所有下行命令共用一个回绕的 8 位递增 SEQ。
 - 连接后先读取 `0x80.last_cmd_seq` 同步下一个下行 SEQ；同步完成前不发送控制，
   避免重新打开工具后从 0 开始的命令被固件判断为旧帧。
@@ -54,10 +105,12 @@ BCE2D2ED870F37C46865A217D2E14362E0B5184CFDD26151D74E9595E21633BA  金房机器�
 
 ## 安全控制时序
 
-点击“进入手动”会先发送零速握手，再切换 MANUAL。MANUAL 确认后上位机始终以
-20 Hz 刷新底盘命令：按住方向按钮时发送对应方向，松开后持续发送零速保活，防止
-触发固件 250 ms `COMMAND_TIMEOUT`。退出时点击“停止并待机”。窗口关闭或串口断开后，固件
-仍会依靠 250 ms 命令超时停车，但调试时仍应架空车轮并保留物理急停。
+首次按下方向按钮会自动发送零速握手并选择 MANUAL 会话，也可以提前点击“进入手动”；
+此时底盘保持待命，不会长期占用 ACTIVE。只有按住方向按钮时，上位机才以 20 Hz 刷新非零底盘命令，首帧
+会由下位机自动申请运动使能；松手只发送一帧零速并立即撤销使能，之后不再发送
+零速保活。下一次按下会自动重新使能，无需重复点击“进入手动”。运动期间若串口
+断开或非零命令停止刷新，固件仍会依靠 250 ms 命令超时停车。调试时仍应架空车轮
+并保留物理急停。
 
 `Twist 单帧诊断` 不会自动持续刷新，非零单帧最多在 TTL/固件超时后停车，主要用于
 验证协议和控制链。实际导航应由 ROS2 节点以 20~50 Hz 连续发送。
@@ -66,7 +119,7 @@ BCE2D2ED870F37C46865A217D2E14362E0B5184CFDD26151D74E9595E21633BA  金房机器�
 
 ```powershell
 cd Tools\serial_diagnostic
-python -m unittest -v test_protocol.py test_health.py test_ui_helpers.py
+python -m unittest -v test_protocol.py test_health.py test_ui_helpers.py test_linux_uart_drive.py test_uart_stress_test.py
 ```
 
 `protocol.py` 和 `health.py` 均不依赖 GUI 或串口设备。界面只消费其结构化结果：

@@ -185,9 +185,9 @@ def pack_twist(vx_mm_s: int, wz_mrad_s: int, ttl_ms: int = 150,
 
 def pack_manual(linear_axis: int, angular_axis: int, speed_scale: int,
                 ttl_ms: int = 150, control_flags: int = 0,
-                buttons: int = 0, gear: int = 0) -> bytes:
-    return struct.pack("<hhHHBBBB", linear_axis, angular_axis, speed_scale,
-                       ttl_ms, control_flags, buttons, gear, 0)
+                buttons: int = 0) -> bytes:
+    return struct.pack("<hhHHBBH", linear_axis, angular_axis, speed_scale,
+                       ttl_ms, control_flags, buttons, 0)
 
 
 def pack_mode(mode: int, source: int = 6, mode_flags: int = 0) -> bytes:

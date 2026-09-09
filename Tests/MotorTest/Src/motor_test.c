@@ -231,11 +231,10 @@ static bool MotorTest_ConfigValid(const MotorTestConfig *config)
   }
 
 #if defined(MOTOR_TEST_RZ7889)
-  return (config->target_rpm_milli > 0) &&
+  return (config->target_rpm_milli >= 0) &&
          (config->target_rpm_milli <=
           MOTOR_TEST_PID_OVERSPEED_RPM_MILLI) &&
-         (MOTOR_TEST_PID_START_DUTY <= config->duty) &&
-         (MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY <= config->duty);
+         (MOTOR_TEST_PID_START_DUTY <= config->duty);
 #else
   return config->segment_ms > 0U;
 #endif
@@ -896,7 +895,7 @@ static void MotorTest_LogRuntime(
 }
 
 /**
- * @brief RZ7889 主线：反馈正常时 PID，反馈异常时 90% fallback，持续诊断。
+ * @brief RZ7889 主线：反馈正常时 PID，反馈异常时零输出并持续诊断。
  * @param duration_ms 0=持续运行；非 0=到时后正常 coast。
  * @return 只有任务自身无法继续时才 false；普通运行期 WARN 不会导致 false。
  */

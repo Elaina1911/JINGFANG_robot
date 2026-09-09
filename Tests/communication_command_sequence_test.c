@@ -31,6 +31,9 @@ extern LiftActuatorAction test_lift_last_action;
 extern uint8_t test_lift_last_source;
 extern uint16_t test_lift_last_hold_ms;
 extern uint32_t test_lift_last_command_ms;
+extern uint32_t test_request_enable_count;
+extern uint32_t test_request_disable_count;
+extern bool test_request_enable_result;
 
 /** @brief 测试断言失败时打印具体条件。 */
 #define CHECK(condition)                                                        \
@@ -132,6 +135,93 @@ static int TestManualButtonCommand(void)
   return 0;
 }
 
+/** @brief 验证 MANUAL 空闲后的第一帧非零控制会自动重新申请运动使能。 */
+static int TestManualNonzeroCommandAutoEnables(void)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_MANUAL;
+  test_request_enable_count = 0U;
+  test_request_disable_count = 0U;
+  test_request_enable_result = true;
+  WriteU16Le(&payload[4], 300U);
+  payload[9] = CHASSIS_PROTOCOL_MANUAL_BUTTON_FORWARD;
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL;
+  event.frame.sequence = 52U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleCommandFrame(&event, 430U));
+  CHECK(test_request_enable_count == 1U);
+  CHECK(test_request_disable_count == 0U);
+  CHECK(communication_context.motion_armed);
+  CHECK(test_last_published_command.enabled);
+  CHECK(test_last_published_command.twist.linear_mm_per_s > 0);
+  return 0;
+}
+
+/** @brief 验证松手中立帧只停车并退回待命，不退出 MANUAL 会话。 */
+static int TestManualNeutralCommandDisablesOnce(void)
+{
+  uint8_t payload[CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH] = {0};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.current_mode = COMMUNICATION_MODE_MANUAL;
+  communication_context.motion_armed = true;
+  test_request_enable_count = 0U;
+  test_request_disable_count = 0U;
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL;
+  event.frame.sequence = 53U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleCommandFrame(&event, 440U));
+  CHECK(test_request_enable_count == 0U);
+  CHECK(test_request_disable_count == 1U);
+  CHECK(!communication_context.motion_armed);
+  CHECK(!test_last_published_command.enabled);
+  CHECK(test_last_published_command.twist.linear_mm_per_s == 0);
+  CHECK(test_last_published_command.twist.angular_mrad_per_s == 0);
+  CHECK(communication_context.current_mode == COMMUNICATION_MODE_MANUAL);
+  return 0;
+}
+
+/** @brief 验证切换 MANUAL 只建立会话，不在零输入时进入 ACTIVE。 */
+static int TestManualModeSelectionStaysDisarmed(void)
+{
+  uint8_t payload[4] = {COMMUNICATION_MODE_MANUAL, 6U, 0U, 0U};
+  ChassisProtocolEvent event = {0};
+
+  memset(&communication_context, 0, sizeof(communication_context));
+  communication_context.command.sample_time_ms = 400U;
+  communication_context.command_timeout_ms = 250U;
+  test_request_enable_count = 0U;
+  test_request_disable_count = 0U;
+  event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
+  event.frame.type = CHASSIS_PROTOCOL_CMD_MODE;
+  event.frame.sequence = 54U;
+  event.frame.known_type = true;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = sizeof(payload);
+  event.frame.payload_span_count = 1U;
+
+  CHECK(Communication_HandleCommandFrame(&event, 450U));
+  CHECK(test_request_enable_count == 0U);
+  CHECK(test_request_disable_count == 1U);
+  CHECK(!communication_context.motion_armed);
+  CHECK(communication_context.current_mode == COMMUNICATION_MODE_MANUAL);
+  return 0;
+}
+
 /** @brief 验证摇杆轴按产品速度上限和比例定点换算。 */
 static int TestManualJoystickScaling(void)
 {
@@ -160,48 +250,36 @@ static int TestManualJoystickScaling(void)
   return 0;
 }
 
-/** @brief 验证低中高档由下位机映射固定比例，并拒绝档位与连续比例混用。 */
-static int TestManualSpeedGears(void)
+/** @brief 验证原始连续速度比例生效，且末尾 uint16 保留字段必须为零。 */
+static int TestManualContinuousScaleAndReserved(void)
 {
-  static const uint8_t gears[] = {
-    CHASSIS_PROTOCOL_MANUAL_GEAR_LOW,
-    CHASSIS_PROTOCOL_MANUAL_GEAR_MEDIUM,
-    CHASSIS_PROTOCOL_MANUAL_GEAR_HIGH
-  };
-  static const int32_t expected_linear[] = {
-    (APP_MAX_LINEAR_MM_PER_S * (int32_t)APP_MANUAL_LOW_GEAR_SCALE) / 1000,
-    (APP_MAX_LINEAR_MM_PER_S * (int32_t)APP_MANUAL_MEDIUM_GEAR_SCALE) / 1000,
-    (APP_MAX_LINEAR_MM_PER_S * (int32_t)APP_MANUAL_HIGH_GEAR_SCALE) / 1000
-  };
   uint8_t payload[CHASSIS_PROTOCOL_MANUAL_CONTROL_PAYLOAD_LENGTH] = {0};
   ChassisProtocolEvent event = {0};
 
   memset(&communication_context, 0, sizeof(communication_context));
   communication_context.current_mode = COMMUNICATION_MODE_MANUAL;
-  WriteU16Le(&payload[0], (uint16_t)(int16_t)1000);
+  communication_context.motion_armed = true;
+  WriteU16Le(&payload[4], 300U);
+  payload[9] = CHASSIS_PROTOCOL_MANUAL_BUTTON_FORWARD;
   event.type = CHASSIS_PROTOCOL_EVENT_FRAME;
   event.frame.type = CHASSIS_PROTOCOL_CMD_MANUAL_CONTROL;
+  event.frame.sequence = 60U;
   event.frame.known_type = true;
   event.frame.payload[0].data = payload;
   event.frame.payload[0].length = sizeof(payload);
   event.frame.payload_span_count = 1U;
 
-  for (size_t index = 0U; index < sizeof(gears); ++index)
-  {
-    payload[10] = gears[index];
-    event.frame.sequence = (uint8_t)(60U + index);
-    CHECK(Communication_HandleCommandFrame(&event, 500U + (uint32_t)index));
-    CHECK(test_last_published_command.twist.linear_mm_per_s ==
-          expected_linear[index]);
-  }
+  CHECK(Communication_HandleCommandFrame(&event, 500U));
+  CHECK(test_last_published_command.twist.linear_mm_per_s ==
+        (APP_MAX_LINEAR_MM_PER_S * 300) / 1000);
 
-  payload[10] = CHASSIS_PROTOCOL_MANUAL_GEAR_MAX + 1U;
-  event.frame.sequence = 63U;
+  payload[10] = 1U;
+  event.frame.sequence = 61U;
   CHECK(!Communication_HandleCommandFrame(&event, 510U));
 
-  payload[10] = CHASSIS_PROTOCOL_MANUAL_GEAR_LOW;
-  WriteU16Le(&payload[4], 500U);
-  event.frame.sequence = 64U;
+  payload[10] = 0U;
+  payload[11] = 1U;
+  event.frame.sequence = 62U;
   CHECK(!Communication_HandleCommandFrame(&event, 520U));
   return 0;
 }
@@ -560,8 +638,11 @@ int main(void)
   CHECK(TestDuplicateTwistDoesNotRefreshTtl() == 0);
   CHECK(TestZeroTwistClearsOnlyCommandTimeout() == 0);
   CHECK(TestManualButtonCommand() == 0);
+  CHECK(TestManualNonzeroCommandAutoEnables() == 0);
+  CHECK(TestManualNeutralCommandDisablesOnce() == 0);
+  CHECK(TestManualModeSelectionStaysDisarmed() == 0);
   CHECK(TestManualJoystickScaling() == 0);
-  CHECK(TestManualSpeedGears() == 0);
+  CHECK(TestManualContinuousScaleAndReserved() == 0);
   CHECK(TestManualStandbyNeutralStaging() == 0);
   CHECK(TestManualButtonConflict() == 0);
   CHECK(TestManualInputValidation() == 0);

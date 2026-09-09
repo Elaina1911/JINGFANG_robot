@@ -118,13 +118,12 @@ static bool Communication_CommandFresh(uint32_t now_ms)
           communication_context.command_timeout_ms);
 }
 
-/** @brief 判断模式是否属于允许申请电机使能的运行模式。 */
+/** @brief 判断 MODE 命令本身是否需要立即申请电机使能。 */
 static bool Communication_ModeAllowsEnable(uint8_t mode)
 {
   switch (mode)
   {
     case COMMUNICATION_MODE_ACTIVE:
-    case COMMUNICATION_MODE_MANUAL:
     case COMMUNICATION_MODE_DOCK_ASSIST:
       return true;
 
@@ -245,8 +244,8 @@ static bool Communication_HandleTwist(const ChassisProtocolEvent *event,
  * @brief 将归一化摇杆轴或方向键转换成统一的底盘速度命令。
  *
  * CMD_MANUAL_CONTROL 的轴值范围为 -1000..1000，线轴正值表示前进，角轴正值
- * 表示左转；speed_gear=0 时使用 speed_scale，1/2/3 时由固件选择低中高档。
- * 方向键和轴值不能同时使用，避免
+ * 表示左转；speed_scale=0..1000 连续缩放产品速度上限。方向键和轴值不能同时
+ * 使用，避免
  * 上位机状态不同步时产生“看似松杆但仍有按钮速度”的歧义。转换结果不直接
  * 解锁电机。STANDBY 只允许预装零速帧，以满足“先有新鲜命令再使能”的安全
  * 时序；非零输入只能在 MANUAL 模式覆盖 latest-value 速度邮箱。
@@ -262,10 +261,10 @@ static bool Communication_HandleManualControl(
   uint16_t ttl_ms = 0U;
   uint8_t manual_flags = 0U;
   uint8_t buttons = 0U;
-  uint8_t speed_gear = 0U;
-  uint8_t reserved = 0U;
+  uint16_t reserved = 0U;
   int32_t linear_mm_per_s;
   int32_t angular_mrad_per_s;
+  bool neutral_command;
 
   if ((event == NULL) || (response_status == NULL))
   {
@@ -278,8 +277,7 @@ static bool Communication_HandleManualControl(
       !Communication_ReadU16(&event->frame, 6U, &ttl_ms) ||
       !Communication_ReadU8(&event->frame, 8U, &manual_flags) ||
       !Communication_ReadU8(&event->frame, 9U, &buttons) ||
-      !Communication_ReadU8(&event->frame, 10U, &speed_gear) ||
-      !Communication_ReadU8(&event->frame, 11U, &reserved) ||
+      !Communication_ReadU16(&event->frame, 10U, &reserved) ||
       (reserved != 0U))
   {
     *response_status = CHASSIS_PROTOCOL_STATUS_BAD_LENGTH;
@@ -298,30 +296,11 @@ static bool Communication_HandleManualControl(
       (angular_axis < -CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT) ||
       (angular_axis > CHASSIS_PROTOCOL_MANUAL_AXIS_LIMIT) ||
       (speed_scale > UINT16_C(1000)) ||
-      (speed_gear > CHASSIS_PROTOCOL_MANUAL_GEAR_MAX) ||
-      ((speed_gear != CHASSIS_PROTOCOL_MANUAL_GEAR_DIRECT) &&
-       (speed_scale != 0U)) ||
       ((manual_flags & UINT8_C(0xF8)) != 0U) ||
       ((buttons & (uint8_t)~CHASSIS_PROTOCOL_MANUAL_BUTTON_MASK) != 0U))
   {
     *response_status = CHASSIS_PROTOCOL_STATUS_BAD_RANGE;
     return false;
-  }
-
-  switch (speed_gear)
-  {
-    case CHASSIS_PROTOCOL_MANUAL_GEAR_LOW:
-      speed_scale = APP_MANUAL_LOW_GEAR_SCALE;
-      break;
-    case CHASSIS_PROTOCOL_MANUAL_GEAR_MEDIUM:
-      speed_scale = APP_MANUAL_MEDIUM_GEAR_SCALE;
-      break;
-    case CHASSIS_PROTOCOL_MANUAL_GEAR_HIGH:
-      speed_scale = APP_MANUAL_HIGH_GEAR_SCALE;
-      break;
-    default:
-      /* DIRECT=0 保留旧协议的连续 speed_scale 行为。 */
-      break;
   }
 
   if (buttons != 0U)
@@ -374,13 +353,35 @@ static bool Communication_HandleManualControl(
   angular_mrad_per_s = (int32_t)(((int64_t)angular_axis *
                                   (int64_t)APP_MAX_ANGULAR_MRAD_PER_S *
                                   (int64_t)speed_scale) / 1000000LL);
+  neutral_command = (linear_mm_per_s == 0) && (angular_mrad_per_s == 0);
 
   if ((communication_context.current_mode == COMMUNICATION_MODE_STANDBY) &&
-      ((linear_mm_per_s != 0) || (angular_mrad_per_s != 0)))
+      !neutral_command)
   {
     /* 预使能阶段只接受中立帧，禁止切 MANUAL 时立即恢复预装的非零速度。 */
     *response_status = CHASSIS_PROTOCOL_STATUS_BAD_STATE;
     return false;
+  }
+
+  /*
+   * MANUAL 会话空闲时不保持 RobotState ACTIVE。第一帧非零控制负责重新申请
+   * 运动使能；因此松手后无需持续发送零速，也不削弱运动期间的超时保护。
+   */
+  RobotState_NotifyCommand(now_ms);
+  if ((communication_context.current_mode == COMMUNICATION_MODE_MANUAL) &&
+      !neutral_command && !communication_context.motion_armed)
+  {
+#if (APP_MOTION_OUTPUT_ENABLED == 0U)
+    *response_status = CHASSIS_PROTOCOL_STATUS_BAD_STATE;
+    return false;
+#else
+    if (!RobotState_RequestEnable(now_ms))
+    {
+      *response_status = CHASSIS_PROTOCOL_STATUS_BAD_STATE;
+      return false;
+    }
+    communication_context.motion_armed = true;
+#endif
   }
 
   communication_context.command.sample_time_ms = now_ms;
@@ -390,13 +391,24 @@ static bool Communication_HandleManualControl(
   communication_context.command.twist.angular_accel_mrad_per_s2 = 0;
   communication_context.command.twist.ttl_ms = ttl_ms;
   communication_context.command.twist.flags = manual_flags;
-  RobotState_NotifyCommand(now_ms);
-  if ((linear_mm_per_s == 0) && (angular_mrad_per_s == 0))
+  if (neutral_command)
   {
-    /* 与 ROS Twist 保持同一恢复语义：中立摇杆只清命令超时故障。 */
+    /*
+     * 中立帧既是超时恢复握手，也是 MANUAL 松手事务。先发布禁用零目标，
+     * 再退出 ACTIVE；current_mode 仍保留 MANUAL，下一次按下可自动重新使能。
+     */
     RobotState_ClearFaults(ROBOT_FAULT_COMMAND_TIMEOUT);
+    if (communication_context.current_mode == COMMUNICATION_MODE_MANUAL)
+    {
+      communication_context.motion_armed = false;
+    }
   }
   Communication_PublishCommand();
+  if (neutral_command &&
+      (communication_context.current_mode == COMMUNICATION_MODE_MANUAL))
+  {
+    RobotState_RequestDisable();
+  }
   Communication_RecordAcceptedCommand(now_ms, event->frame.sequence);
 
   if (Communication_FrameHasAckRequest(&event->frame))
@@ -498,8 +510,9 @@ static bool Communication_HandleLiftControl(
 /**
  * @brief 执行底盘运行模式切换和使能申请。
  *
- * ACTIVE/MANUAL/DOCK_ASSIST 必须已有新鲜速度命令，避免一条孤立使能命令恢复
- * 历史速度。FAULT_RESET/ESTOP 路径始终撤销 motion_armed；清故障仅作用于
+ * ACTIVE/DOCK_ASSIST 立即申请使能；MANUAL 只建立会话，收到第一帧非零手动
+ * 指令时才申请使能。三者切换前都必须已有新鲜速度命令，避免恢复历史速度。
+ * FAULT_RESET/ESTOP 路径始终撤销 motion_armed；清故障仅作用于
  * ROBOT_FAULT_CLEARABLE_MASK，不会绕过仍然存在的安全条件。
  */
 static bool Communication_HandleMode(const ChassisProtocolEvent *event,
@@ -578,7 +591,6 @@ static bool Communication_HandleMode(const ChassisProtocolEvent *event,
       break;
 
     case COMMUNICATION_MODE_ACTIVE:
-    case COMMUNICATION_MODE_MANUAL:
     case COMMUNICATION_MODE_DOCK_ASSIST:
       if (!RobotState_RequestEnable(now_ms))
       {
@@ -588,6 +600,18 @@ static bool Communication_HandleMode(const ChassisProtocolEvent *event,
       communication_context.motion_armed = request_enable;
       communication_context.current_mode = mode;
       communication_context.current_source = source;
+      accepted = true;
+      break;
+
+    case COMMUNICATION_MODE_MANUAL:
+      /*
+       * 选择 MANUAL 只建立人工控制会话，不在零输入时长期占用 ACTIVE。
+       * 后续第一帧非零 MANUAL 控制会申请使能，松手零帧会再次撤销使能。
+       */
+      communication_context.motion_armed = false;
+      communication_context.current_mode = mode;
+      communication_context.current_source = source;
+      RobotState_RequestDisable();
       accepted = true;
       break;
 

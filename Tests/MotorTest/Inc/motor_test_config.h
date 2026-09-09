@@ -7,9 +7,8 @@
  * 疑似堵转或反馈短暂不可用时，将异常压缩进周期 PID 行的 diag 位图，不因这些
  * 诊断项自动结束运行。USART3 同时接受速度和 PID 在线调节命令。
  *
- * 这里把“PID 起步前馈”和“诊断 fallback”明确拆开：正常闭环起步仍使用较温和
- * 的 45% 前馈；当霍尔/闭环暂时不可用时，为了验证 PWM、RZ7889 和电机后级，
- * fallback 使用 90% 的固定诊断占空比。90% 同时也是当前 MotorTest 的总输出上限。
+ * 这里把“PID 起步前馈”和“反馈异常处理”明确拆开：正常闭环起步使用 45%
+ * 前馈；霍尔/闭环不可用时输出归零，避免调参期间脱离反馈继续驱动。
  */
 #ifndef MOTOR_TEST_CONFIG_H
 #define MOTOR_TEST_CONFIG_H
@@ -21,8 +20,8 @@
 #define MOTOR_TEST_RZ7889_SKIP_LIFT          1U
 /** @brief RZ7889/PID 允许的总输出绝对上限；10000=100%，当前 9000=90%。 */
 #define MOTOR_TEST_DUTY                    9000U
-/** @brief 左右轮目标速度，单位 milli-rpm；40000=40 rpm。 */
-#define MOTOR_TEST_TARGET_RPM_MILLI       40000
+/** @brief 上电目标速度；保持 0，必须通过串口 speed 命令显式启动。 */
+#define MOTOR_TEST_TARGET_RPM_MILLI           0
 /** @brief 增量式 PID 参数，实际增益按控制器约定除以 10000。 */
 #define MOTOR_TEST_PID_KP                   500
 #define MOTOR_TEST_PID_KI                    10
@@ -35,14 +34,12 @@
  */
 #define MOTOR_TEST_PID_START_DUTY          4500U
 /**
- * @brief 反馈异常/闭环不可用时的固定诊断输出，9000=90%。
+ * @brief 反馈异常/闭环不可用时的安全输出，0 表示立即滑行停车。
  *
- * 目的不是让控制更稳，而是让现场能明确验证：CTRL 已请求高占空比以后，TIM2/
- * TIM3 CCR、PA7/PA6/PA3/PA2、RZ7889 FI/BI 和电机后级到底有没有动作。
- * 进入 fallback 后仍持续输出精简 PID/速度/霍尔遥测，不自动停机。目标为零时
- * fallback 也输出零，保证 stop 命令不会因反馈异常重新驱动电机。
+ * 进入 fallback 后仍持续输出精简 PID/速度/霍尔遥测，但不再用固定高占空比
+ * 掩盖反馈故障。需要单独验证 PWM/驱动后级时应使用专用开环硬件测试。
  */
-#define MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY 9000U
+#define MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY    0U
 /**
  * @brief PID 反馈新鲜度阈值，单位 ms。
  * @note 超过该时间会进入诊断 fallback 并报警，但 MotorTest 不因此自动结束。

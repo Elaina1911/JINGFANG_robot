@@ -118,8 +118,10 @@
 
 遥控建图时使用 `CMD_MANUAL_CONTROL`，它是对上述连续速度命令的便捷输入，不是
 另一条控制链。下位机在 `MANUAL` 模式接受正常输入；在 `STANDBY` 只接受零速
-中立帧，用于安全建立新鲜命令后再切换模式。它仍使用相同的 latest-value 邮箱、
-8 位序号、TTL、加速度限制、ToF/急停安全闸门。
+中立帧，用于安全建立新鲜命令后再切换模式。选择 `MANUAL` 只建立会话，不立即
+使能电机：第一帧非零手动命令自动申请使能，中立帧立即撤销使能但保留 MANUAL
+会话。它仍使用相同的 latest-value 邮箱、8 位序号、TTL、加速度限制、ToF/急停
+安全闸门。
 
 ### 1.1 `CMD_MANUAL_CONTROL`
 
@@ -147,8 +149,8 @@ payload 固定 12 字节。摇杆轴和方向键二选一：当 `buttons != 0` �
 - 同一轴的相反方向不能同时置位；前进/后退可与左/右组合实现弧线运动。
 
 例如 70% 前进：`linear_axis=1000, angular_axis=0, speed_scale=700`；右转：
-`buttons=RIGHT, speed_scale=500`。松杆必须发送轴值 0、按钮 0 的周期帧，不能
-依赖 TTL 到期才停车。
+`buttons=RIGHT, speed_scale=500`。松杆必须立即发送一帧轴值 0、按钮 0 的中立帧，
+随后空闲时无需持续发送零速；不能把 TTL 到期当作正常停车手段。
 
 ### 2. `CMD_MODE`
 
@@ -264,6 +266,35 @@ payload 固定 12 字节。摇杆轴和方向键二选一：当 `buttons != 0` �
 电机动作：正式固件不会因速度帧自动使能，而且运动命令默认在 250 ms 后失效。
 建议先用本节流程完成裸串口联调，再接入 ROS2 节点。
 
+### 0. 对接边界与最短成功路径
+
+上位机只发送车体目标，不发送左右轮 PWM，也不在 RK3576 重复实现轮速 PID：
+
+```text
+导航器 /cmd_vel
+    │  linear.x、angular.z
+    ▼
+唯一 UART bridge：单位换算、SEQ、编码、ACK 事务、重连
+    │  0x10 CMD_CHASSIS_TWIST + 0x11 CMD_MODE
+    ▼
+STM32：状态机、安全门、差速运动学、双轮 PID、PWM
+    │
+    └─ 0x80/0x81/0x82/0x83/0x89/0x8A 遥测返回上位机
+```
+
+导航模式最短成功路径固定为：
+
+1. 收到合法 `0x80`，证明 MCU TX、波特率和上行解析正常；
+2. 从 `0x80.last_cmd_seq` 同步全局下行 SEQ；
+3. 发送零 `0x10` 并确认 ACK；
+4. 发送 `0x11 mode=ACTIVE(1), source=ROS(1)` 并确认 ACK；
+5. 以 20~50 Hz 连续发送非零 `0x10`；
+6. 同时确认 `0x80.motion_allowed=1`，并用 `0x8A` 检查目标、PID 和最终输出；
+7. 导航取消、`/cmd_vel` 超时、串口异常或进程退出时立即发送零 `0x10`，再请求
+   STANDBY。
+
+任何一步失败都停在零速，不允许跳过 ACK/状态确认后继续发非零目标。
+
 ### 1. 串口和接线
 
 当前正式上位机通信口为 `USART3`：
@@ -281,6 +312,26 @@ payload 固定 12 字节。摇杆轴和方向键二选一：当 `buttons != 0` �
 这些字节不是文本，直接用串口助手的文本窗口查看会显示“乱码”，应使用 HEX 模式或
 协议解析程序。看到周期性 `AA 55 02 ...` 只能证明下位机 TX 正常，不能证明它已经
 接受上位机命令。
+
+Linux 首次对接建议先确认稳定设备路径和独占关系：
+
+```bash
+PORT=/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0
+readlink -f "$PORT"                 # 例如 /dev/ttyUSB1
+ls -l "$PORT"
+sudo fuser -v "$PORT"              # 有输出表示已被进程占用
+stty -F "$PORT" 921600 cs8 -cstopb -parenb raw -echo
+timeout 3s cat "$PORT" | xxd -g 1 -l 128
+```
+
+抓包前必须停止 `uart_mcu_bridge`、串口助手和其他测试脚本。正常裸接收应看到重复的
+`aa 55 02`；3 秒完全没有字节时，不要继续查 ROS service，应先查端口是否选错、
+PB10/PB11 是否交叉、是否共地、MCU 是否运行，以及冷启动后是否必须复位。只看到
+`Connected UART V2 transport` 仅证明 Linux 成功打开设备文件，不证明 MCU 有回包。
+
+若多个转换器都使用相同 VID/PID，`by-id` 名字仍可能不足以区分，应结合
+`udevadm info --query=property --name "$PORT"` 的 `ID_PATH` 绑定物理 USB 口，不能长期
+依赖 `/dev/ttyUSB0`、`/dev/ttyUSB1` 的枚举顺序。
 
 ### 2. 上位机必须实现的帧打包
 
@@ -315,6 +366,32 @@ CRC 输入从 `VER` 开始，到 payload 最后一个字节结束，不包含 `A
 `0xFFFF`，多项式为 `0xA001`，结果低字节先发送。不要对 Python/C 结构体内存直接
 计算 CRC，因为结构体填充和端序可能不同。
 
+#### 2.1 接收端必须是增量流解析器
+
+UART 的一次 `read()` 不等于一帧，实际会出现半包、粘包、一个字节一个字节到达，
+以及错误字节后紧跟合法帧。上位机接收器必须维护持久缓冲区并循环执行：
+
+1. 搜索 `AA 55`；找不到时最多保留末尾一个 `AA`；
+2. 至少收到 8 字节后读取 `LEN`，`LEN > 64` 时丢一个字节重新搜头；
+3. 等待 `10 + LEN` 字节，不足时保留缓冲区等待下一次 `read()`；
+4. 校验版本、固定 TYPE 对应长度和 CRC；失败时从当前候选头之后重新同步；
+5. 一次 read 含多帧时必须全部解析，不能只处理第一帧；
+6. 分别累计有效帧、CRC、长度、版本、丢弃字节和序号空洞。
+
+禁止用“读到 `AA55` 后再阻塞读固定长度”的临时写法：断线或错 LEN 会长期卡住唯一
+reader。仓库的 `Tools/serial_diagnostic/protocol.py::StreamParser` 是可测试参考实现。
+
+#### 2.2 推荐线程与队列模型
+
+- 只有一个 reader 持有串口读路径并驱动增量解析器；
+- 只有一个 writer 从有界队列取帧并写串口；所有业务命令都经过它分配全局 SEQ；
+- 高频速度采用 latest-value 槽，新的 `/cmd_vel` 覆盖尚未发送的旧值，禁止 FIFO
+  积压历史速度；
+- 模式、急停、参数等控制面命令走独立低频事务队列，按 `ref_type/ref_seq` 等待响应；
+- reader 只解析和投递快照，ROS 发布、日志落盘等耗时工作不能阻塞串口读取；
+- 队列满、写超时、设备拔出均进入统一断链路径：撤销非零目标、清空待发送速度、
+  尝试零速/停机并关闭失效句柄。
+
 ### 3. 全局 SEQ 管理
 
 除幂等查询 `CMD_PARAM_GET` 外，所有上位机命令共用一个 8 位递增序号。底盘速度、
@@ -331,9 +408,11 @@ class CommandSequence:
 ```
 
 串口节点启动或重连时，先读取一帧 `TELEM_BASE_STATE(0x80)`，取其
-`last_cmd_seq` 低 8 位作为 `last_seq`。如果 `last_cmd_age_ms=65535`，表示本次下位机
-启动后还没有接受过命令，可以从任意初始 SEQ 开始。这样可以避免上位机进程重启后
-从 0 重新计数，被仍在运行的下位机判成旧帧。
+`last_cmd_seq` 低 8 位作为 `last_seq`，下一条命令统一使用
+`(last_seq + 1) & 0xFF`。`last_cmd_age_ms=65535` 既可能表示本次启动后从未接受命令，
+也可能表示旧命令年龄已经饱和到 `uint16` 上限，不能单凭该字段改从 0 开始计数。
+从未接受命令时 `last_cmd_seq` 上报 0，从 1 开始仍是合法新序号。这样可避免上位机
+进程重启后误把仍在运行的下位机已有序号当成空状态。
 
 - 新序号：相对最近序号前进 `1..127`，接受；
 - 相同序号：只作为重传，不重复执行，也不会刷新运动 TTL；
@@ -341,18 +420,44 @@ class CommandSequence:
 - 只有一处代码可以写串口；遥控节点、导航节点和升降节点必须通过同一发送仲裁器
   取得 SEQ 并排队发送。
 
+#### 典型错误：话题与服务各自计数
+
+例如 bridge 先把 `/cmd_vel` 的零速编码成 `SEQ=2` 并被底盘接受，随后
+`/chassis/set_mode` 又把 ACTIVE 编码成 `SEQ=1`。此时下位机返回：
+
+```text
+status=3 (BAD_STATE)
+detail=2
+```
+
+这里 `detail=2` 是下位机最近接受的全局命令序号，说明被拒绝的 `SEQ=1` 已经过期；
+它不是 ROS 2 service 的参数错误，也不是 ToF 或电机故障。修复位置应在 bridge：
+`cmd_vel` 订阅回调、模式/急停/参数 service 和升降控制必须把“待发送命令”交给同一个
+writer，由 writer 在真正出队发送时分配 SEQ。不能在各回调中提前取号，否则并发回调
+即使共享一个原子计数器，也可能以 `SEQ=2 -> SEQ=1` 的顺序写入串口。
+
+若现场已经出现该错误，应等待最新 `0x80`，从其 `last_cmd_seq + 1` 恢复；不要把
+ACTIVE 原样重复发送，因为相同的旧 SEQ 仍会被拒绝。
+
+`PARAM_GET(0x13)` 是例外：它是幂等查询，不推进 MCU 的状态命令序号窗口。它可以
+使用任意帧头 SEQ，但仍建议由统一 writer 发出并按 `PARAM_VALUE.param_id` 关联，避免
+多个调用方争抢响应。
+
 ### 4. 人工遥控建图的正确启动流程
 
-当前正式固件不支持“发一帧非零摇杆命令便自动运动”。必须依次完成以下步骤：
+当前正式固件采用“MANUAL 会话 + 按需运动使能”。必须先建立会话，再发送非零
+控制：
 
 1. 等待并解析 `TELEM_BASE_STATE(0x80)`，确认串口方向和协议版本正确；
 2. 在 `STANDBY` 发送一帧零速 `CMD_MANUAL_CONTROL(0x15)`，建议请求 ACK；
 3. 使用更大的全局 SEQ 发送 `CMD_MODE(0x11)`，`mode=MANUAL(2)`、
    `source=REMOTE(6)`，并请求 ACK；
-4. 收到该 MODE 的成功 ACK，或从 `0x80` 确认 `robot_state=ACTIVE(2)`、
-   `mode=MANUAL(2)` 和 `motion_allowed=1`；
-5. 以 20~50 Hz 连续发送非零 `CMD_MANUAL_CONTROL`；
-6. 松开摇杆时立即持续发送零速至少 2~3 帧，然后再降低发送频率；
+4. 收到该 MODE 的成功 ACK，或从 `0x80` 确认 `robot_state=STANDBY(1)`、
+   `mode=MANUAL(2)` 且无阻断故障；
+5. 按下期间以 20~50 Hz 连续发送非零 `CMD_MANUAL_CONTROL`；第一帧会自动申请
+   运动使能，随后 `0x80` 应显示 `robot_state=ACTIVE(2)`、`motion_allowed=1`；
+6. 松开摇杆时立即发送一帧中立命令；固件撤销使能并回到 STANDBY，空闲期间无需
+   继续发送零速；
 7. 退出遥控时先发送零速，再发送 `CMD_MODE(mode=STANDBY)`。
 
 推荐状态机：
@@ -365,9 +470,10 @@ class CommandSequence:
    │ ACK(OK)
    ▼
 发送 MANUAL 模式 0x11 + ACK_REQ
-   │ ACK(OK) 且 0x80.motion_allowed=1
+   │ ACK(OK) 且 0x80=MANUAL/STANDBY
    ▼
-20~50 Hz 连续发送 0x15 ──松杆/断开──> 零速 ──> STANDBY
+按住：20~50 Hz 非零 0x15 ──松杆──> 一帧零速 ──> MANUAL/STANDBY
+               └────断链/超时────> FAULT 并停车
 ```
 
 构造函数示例：
@@ -378,10 +484,10 @@ TYPE_MANUAL = 0x15
 
 def manual_frame(seq, linear_axis=0, angular_axis=0,
                  speed_scale=0, ttl_ms=150, control_flags=0,
-                 buttons=0, speed_gear=0, ack=False):
-    payload = struct.pack('<hhHHBBBB', linear_axis, angular_axis,
+                 buttons=0, ack=False):
+    payload = struct.pack('<hhHHBBH', linear_axis, angular_axis,
                           speed_scale, ttl_ms, control_flags,
-                          buttons, speed_gear, 0)
+                          buttons, 0)
     return build_frame(TYPE_MANUAL, seq, FLAG_ACK_REQ if ack else 0,
                        payload)
 
@@ -391,20 +497,24 @@ def mode_frame(seq, mode, source=6, mode_flags=0, ack=True):
                        payload)
 ```
 
-三档控制时 `speed_gear=1/2/3` 分别代表低/中/高档，`speed_scale` 必须为 0；连续
-比例控制时 `speed_gear=0`，由 `speed_scale=0..1000` 决定比例。方向键和摇杆轴
-二选一，不能同时非零。
+速度由 `speed_scale=0..1000` 连续决定比例。方向键和摇杆轴二选一，不能同时
+非零；末尾 `reserved` 必须为 0。
 
 ### 5. ROS 导航控制流程
 
 ROS2 导航使用 `CMD_CHASSIS_TWIST(0x10)`，上位机发送车体线速度和角速度，下位机
 完成差速轮速换算与两轮 PID，不要把左右 PWM 或已经换算好的左右轮速塞进该消息。
 
-1. 先发送一帧零 `CMD_CHASSIS_TWIST`；
-2. 用更大 SEQ 发送 `CMD_MODE(mode=ACTIVE, source=ROS)`；
-3. MODE 成功后按 20~50 Hz 将 `/cmd_vel` 转成 `vx_mm_s` 和 `wz_mrad_s`；
-4. `/cmd_vel` 超时、导航取消或节点退出时，立即发送零 Twist；
-5. 最后切回 `STANDBY`。
+1. 等待 `0x80` 并同步 SEQ；若当前不是 STANDBY，先请求 STANDBY 并等待 ACK；
+2. 用新 SEQ 发送零 `CMD_CHASSIS_TWIST`，设置 `ACK_REQ`；
+3. 收到与该 TYPE/SEQ 匹配的 ACK 后，用更大 SEQ 发送
+   `CMD_MODE(mode=ACTIVE, source=ROS)`；
+4. 收到 MODE ACK 后才允许消费非零 `/cmd_vel`；按 20~50 Hz 转成 `vx_mm_s` 和
+   `wz_mrad_s`，高频帧通常不请求逐帧 ACK；
+5. `0x80` 应转为 `robot_state=ACTIVE(2)`、`mode=ACTIVE(1)`、`source=ROS(1)`、
+   `motion_allowed=1`；若没有，保持零速并按第 10 节诊断；
+6. `/cmd_vel` 超时、导航取消、串口断开或节点退出时，立即发送零 Twist；
+7. 对正常退出，零 Twist 可请求 ACK，确认后再切回 `STANDBY`。
 
 单位换算必须在上位机显式完成：
 
@@ -417,6 +527,50 @@ wz_mrad_s = round(cmd_vel.angular.z * 1000.0)   # rad/s -> mrad/s
 下位机静默裁剪，上位机应先限幅并记录告警。MODE 只需在进入运行模式时发送一次，
 但 Twist 必须持续刷新。
 
+推荐桥接参数如下：
+
+| 参数 | 推荐值 | 原因 |
+| --- | --- | --- |
+| 串口 | 921600、8N1、无流控 | 与正式 USART3 固件一致 |
+| Twist 发送频率 | 20 Hz（可提高到 50 Hz） | 低于 150 ms TTL，且调度余量充足 |
+| 帧内 `ttl_ms` | 150 ms | 丢失约 3 个 20 Hz 周期后停车 |
+| `/cmd_vel` 输入超时 | 100~150 ms | 上游停止时主动零速，不等待 MCU 硬超时 |
+| ACK 超时 | 100 ms | 低频事务使用；最多重传 2 次 |
+| 串口读超时 | 10~30 ms | 兼顾快速退出和低 CPU 占用 |
+
+以 `0x80.last_cmd_seq=0x10` 为例，完整导航启动/停车帧如下，可用于串口助手 HEX
+发送或单元测试黄金向量：
+
+```text
+# SEQ=0x11：零 Twist，ACK_REQ
+AA 55 02 10 11 01 0C 00 00 00 00 00 00 00 00 00 96 00 00 00 F1 41
+
+# SEQ=0x12：ACTIVE + source=ROS(1)，ACK_REQ
+AA 55 02 11 12 01 04 00 01 01 00 00 D0 30
+
+# SEQ=0x13：前进 200 mm/s，ttl=150 ms，不逐帧 ACK
+AA 55 02 10 13 00 0C 00 C8 00 00 00 00 00 00 00 96 00 00 00 53 BE
+
+# SEQ=0x14：零 Twist，ACK_REQ
+AA 55 02 10 14 01 0C 00 00 00 00 00 00 00 00 00 96 00 00 00 32 12
+
+# SEQ=0x15：STANDBY + source=ROS(1)，ACK_REQ
+AA 55 02 11 15 01 04 00 00 01 00 00 90 2A
+```
+
+这些 SEQ 只是示例，正式程序必须从刚收到的 `0x80.last_cmd_seq` 接续，不能硬编码。
+可先用仓库单文件 `Tools/linux_uart_drive.py` 脱离 ROS 验证同一条 `0x10 + ACTIVE`
+链路：
+
+```bash
+python3 -m pip install pyserial
+python3 linux_uart_drive.py \
+  --port /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0 \
+  --action forward --speed 200 --duration 2
+```
+
+该脚本中的 `--speed 200` 就是 `200 mm/s = 0.2 m/s`，不使用 `0x15 MANUAL`。
+
 ### 6. TTL、刷新频率和“只动一下”问题
 
 下位机采用下面两个超时中的较小值：
@@ -425,10 +579,11 @@ wz_mrad_s = round(cmd_vel.angular.z * 1000.0)   # rad/s -> mrad/s
 effective_timeout = min(固件命令超时 250 ms, 帧内非零 ttl_ms)
 ```
 
-`ttl_ms=0` 表示使用固件默认的 250 ms，不表示永久有效。建议速度帧填写
+`ttl_ms=0` 表示使用固件默认的 250 ms，不表示永久有效。非零速度帧建议填写
 `ttl_ms=150` 并以 20~50 Hz 发送。不要只在摇杆值变化时发送：持续按住不动时也必须
-刷新新 SEQ 的速度帧。若上位机只发送单帧，正式固件会在超时后立即滑行停车；这与
-无超时的专项电机测试固件行为不同。
+刷新新 SEQ 的速度帧。MANUAL 松手时发送一帧中立命令立即撤销运动使能，之后空闲无需
+保活；ACTIVE/Twist 和正在运动的 MANUAL 若只发送单帧，正式固件会在超时后立即
+滑行停车。这与无超时的专项电机测试固件行为不同。
 
 ### 7. ACK/NACK 的使用方法
 
@@ -438,15 +593,24 @@ effective_timeout = min(固件命令超时 250 ms, 帧内非零 ttl_ms)
   自己的头部 SEQ；
 - CRC、版本或固定长度错误不会返回 NACK，因为下位机不能信任损坏帧的身份；
 - `BAD_STATE` 常见于未按顺序切模式、命令已超时、处于故障/急停或发送了旧 SEQ；
-- `BAD_RANGE` 常见于轴值越界、保留字段非零、方向键冲突或档位与 speed_scale
-  同时生效。
+- `BAD_RANGE` 常见于轴值越界、保留字段非零或方向键冲突。
 
 建议低频命令等待 ACK 的超时设为 100 ms，最多重传 2 次。重传必须使用原 SEQ；
 如果仍失败，停止发送非零速度并进入重连诊断，不能不断生成新 SEQ 掩盖问题。
 
+ACK/NACK 帧头自己的 SEQ 是 MCU 的上行序号，不能拿它匹配请求。必须解码 12 字节
+payload 中的 `ref_type` 和 `ref_seq`。等待表建议使用 `(ref_type, ref_seq)` 作为键；
+超时重传原始字节串，不能重新分配 SEQ，否则一次事务可能被执行两次。
+
+协议状态码只有 `0..7`。ROS service 返回的 `status=129`、消息
+`chassis response timeout` 是 bridge 本地超时，不是 STM32 NACK；它表示 bridge 在期限
+内没有匹配到响应，应继续区分“MCU 完全无上行字节”“有遥测但命令无 ACK”和“ACK
+已到但 bridge 关联错误”。
+
 ### 8. 命令超时、故障和重连恢复
 
-速度命令超时会锁存 `COMMAND_TIMEOUT` 并使状态进入 `FAULT`。新的、通过序号和
+ACTIVE 运动期间速度命令超时会锁存 `COMMAND_TIMEOUT` 并使状态进入 `FAULT`；
+MANUAL 中立帧会先主动撤销使能，因此待命期间没有持续命令也不会超时。新的、通过序号和
 字段校验的**零速** `CMD_CHASSIS_TWIST` 或中立 `CMD_MANUAL_CONTROL` 会清除这一项
 超时故障；非零速度帧不会清除任何锁存故障。这样既能用明确的零速握手恢复，又不会
 在链路恢复瞬间沿用旧动作。推荐恢复顺序为：
@@ -467,6 +631,30 @@ effective_timeout = min(固件命令超时 250 ms, 帧内非零 ttl_ms)
 串口断开重连后不要立即发送缓存中的最后一条非零速度。应重新读取 `0x80`、同步
 全局 SEQ，并从上述零速和模式握手流程重新开始。
 
+#### 8.1 冷启动、重连和进程退出的判定
+
+必须分别测试“按复位启动”和“整机断电再上电”。如果冷启动 3 秒无任何 `AA 55 02`
+而按复位后立即出现遥测，问题位于 MCU 电源/复位/晶振或固件启动阶段，不应在 ROS
+脚本里加 sleep 掩盖。建议保留以下现场证据：稳定设备路径、原始 128 字节、上电方式、
+按复位前后对比和 bridge 日志。
+
+重连状态机至少包含：
+
+```text
+CONNECTED
+  ├─ 读/写异常、遥测超时 ─> DISCONNECTED：停止速度定时器、清空非零 latest-value
+  └─ 正常退出 ───────────> 发送零速 + STANDBY（有时间时等待 ACK）
+
+DISCONNECTED
+  └─ 重新打开设备 ───────> WAIT_BASE：禁止发送缓存速度
+
+WAIT_BASE
+  └─ 收到 0x80 ──────────> 同步 SEQ，再走零速 → MODE 握手
+```
+
+操作系统已拔掉设备时，最终零速可能无法发出，因此 MCU 的 TTL/250 ms 超时仍是最后
+一道保护；但这不能替代上位机在正常退出路径主动停车。
+
 ### 9. 升降杆控制
 
 升降杆可以在 `STANDBY` 独立运行，不需要先进入 ACTIVE/MANUAL。发送 UP/DOWN 后
@@ -484,7 +672,7 @@ effective_timeout = min(固件命令超时 250 ms, 帧内非零 ttl_ms)
 | 检查 | 正常值 | 异常说明 |
 | --- | --- | --- |
 | `0x80.link_status.CMD_RX_ALIVE` | 1 | 0 表示下位机尚未接受任何合法命令 |
-| `0x80.last_cmd_age_ms` | 持续小于有效 TTL | 65535 表示从未接受；持续增大表示上位机未刷新 |
+| `0x80.last_cmd_age_ms` | 持续小于有效 TTL | 65535 表示从未接受或年龄已饱和；持续增大表示上位机未刷新 |
 | `0x80.robot_state` | ACTIVE | STANDBY 表示没有成功使能；FAULT/ESTOP 先处理故障 |
 | `0x80.mode` | MANUAL 或 ACTIVE | 模式与命令来源不匹配 |
 | `0x80.motion_allowed` | 1 | 0 表示最终安全状态不允许输出 |
@@ -499,6 +687,24 @@ effective_timeout = min(固件命令超时 250 ms, 帧内非零 ttl_ms)
 `0x81.status_flags=0x0F、source_flags=0x03` 表示两路 AB 霍尔服务快照有效且完成
 运动学换算；轮速为零本身只表示当前没有检测到运动，不能单独推导为霍尔初始化失败。
 
+建议按以下分层顺序定位，避免把所有问题都归因于 ToF：
+
+| 现象 | 所在层级 | 下一步 |
+| --- | --- | --- |
+| 设备文件无法打开 | Linux 权限/占用/枚举 | `ls -l`、`groups`、`fuser -v`、`readlink -f` |
+| 打开成功但无任何字节 | MCU TX/接线/冷启动 | 裸 `cat | xxd`，对比上电与复位 |
+| 有 `0x80`，但 CRC 大量错误 | 波特率/电平/接地/解析 | 确认 921600 8N1、3.3 V、CRC 覆盖范围 |
+| 遥测正常，命令没有 ACK | MCU RX/SEQ/命令格式 | 检查 PB11、固定 payload 长度、SEQ 和 CRC |
+| 收到 NACK `status=3`，`detail` 大于被拒绝的 `ref_seq` | bridge 写入顺序倒退 | `detail` 是最近接受的 SEQ；检查是否零速 `SEQ=2` 后又发送 ACTIVE `SEQ=1`，将所有发送收口到单 writer 出队取号 |
+| MODE ACK 成功但 `motion_allowed=0` | 状态机/安全门 | 解码阻断掩码、急停和关键故障，不只看 raw faults |
+| `0x8A target=0` | 命令/模式/TTL | 检查单位、发送频率、ACTIVE/source |
+| target 非零、controller duty 为 0 | PID/反馈/控制器 | 检查 `0x81` 有效位和反馈年龄 |
+| accepted duty 非零、轮不转 | 电机硬件 | 检查驱动、电源、PWM、方向和电机线 |
+
+当前建图策略中 ToF/IMU 故障仍会出现在 `active_faults` 便于诊断，但配置为非阻断时
+不会进入最终 blocking mask。不能仅凭 `active_faults=0x20` 推导“运动一定被 ToF
+禁止”，必须结合 `motion_inhibits`、策略配置和 `motion_allowed`。
+
 ### 11. 上位机最小验收清单
 
 1. 能从任意分片位置搜索 `AA 55`，支持半包、粘包、错头和 CRC 错误重同步；
@@ -509,6 +715,13 @@ effective_timeout = min(固件命令超时 250 ms, 帧内非零 ttl_ms)
 6. 所有命令由一个全局 SEQ 分配器和一个串口写线程发送；
 7. 能显示 NACK 的 `ref_type/ref_seq/status/detail`，并保存 `0x80/0x8A` 用于现场诊断；
 8. 升降杆按住时持续刷新、松开立即 STOP，且不把 `0x89` 当作高度反馈。
+9. 冷启动和按复位启动均能在 3 秒内收到 `0x80`，无需人工二次复位；
+10. bridge 进程重启后从 `last_cmd_seq + 1` 恢复，不因 `last_cmd_age_ms=65535`
+    错误回到 SEQ 0；
+11. 500 Hz 零 Twist + 逐帧 ACK 压测至少 60 秒，ACK/NACK、CRC、长度、版本、序号
+    空洞和最大延迟均有统计，结束后确认 STANDBY；
+12. ROS 测试脚本只有在 MODE `success=true` 后才进入非零步骤，失败立即退出；后台
+    零速 publisher 必须在非零 publisher 启动前停止，禁止两个发布者互相覆盖。
 
 ## 实现版帧定义
 
@@ -666,7 +879,8 @@ effective_timeout = min(固件命令超时 250 ms, 帧内非零 ttl_ms)
 
 遥控建图专用的 12 字节速度输入。下位机在 `MANUAL` 接受正常输入；`STANDBY`
 只允许预装一帧经过 ±50 死区处理后为零的中立命令，非零输入返回
-`NACK(status=BAD_STATE)`。其他模式一律拒绝。该命令不自动切换模式，也不绕过
+`NACK(status=BAD_STATE)`。其他模式一律拒绝。MANUAL 第一帧非零命令会申请运动
+使能，中立命令会撤销运动使能并保留 MANUAL 模式。该命令不自动切换模式，也不绕过
 `APP_MOTION_OUTPUT_ENABLED`、急停、关键故障或命令超时。当前建图调试版本中 IMU/ToF
 离线和 ToF 障碍只上报诊断，不阻断人工遥控。
 
@@ -678,15 +892,12 @@ effective_timeout = min(固件命令超时 250 ms, 帧内非零 ttl_ms)
 | 6 | `ttl_ms` | `uint16` | ms | 0 使用默认超时；建议 100~200 |
 | 8 | `flags` | `uint8` | bit0..2 | 与 Twist 的 HOLD_YAW/SOFT_STOP/RESET_INTEGRATOR 相同 |
 | 9 | `buttons` | `uint8` | bit0..3 | 方向键；与轴值二选一 |
-| 10 | `speed_gear` | `uint8` | 0..3 | 0=连续比例，1=低档，2=中档，3=高档 |
-| 11 | `reserved` | `uint8` | 0 | 必须为 0 |
+| 10 | `reserved` | `uint16` | 0 | 必须为 0 |
 
 `buttons` 定义：`0x01=FORWARD`、`0x02=REVERSE`、`0x04=LEFT`、`0x08=RIGHT`。
 同一轴的相反按键不能同时置位；前进/后退可以与左/右组合形成弧线。轴模式
-要求 `buttons=0`，按钮模式要求两个轴都是 0。`speed_gear=0` 时沿用连续
-`speed_scale`；档位为 1/2/3 时 `speed_scale` 必须填 0，由下位机分别使用
-30%/60%/100% 固定比例。三个比例由固件配置宏控制，上位机不得自行重复缩放。
-速度换算如下，其中产品硬上限
+要求 `buttons=0`，按钮模式要求两个轴都是 0。两种模式都使用连续的
+`speed_scale=0..1000`，末尾 `reserved` 必须为 0。速度换算如下，其中产品硬上限
 当前为 `APP_MAX_LINEAR_MM_PER_S=250`、`APP_MAX_ANGULAR_MRAD_PER_S=1000`：
 
 ```text
@@ -694,39 +905,34 @@ vx_mm_s = linear_axis  * 250  * speed_scale / 1,000,000
 wz_mrad_s = angular_axis * 1000 * speed_scale / 1,000,000
 ```
 
-例如 70% 前进为 `linear_axis=1000, angular_axis=0, speed_scale=700, speed_gear=0`；
-中档原地右转为 `linear_axis=0, angular_axis=0, speed_scale=0, buttons=RIGHT,
-speed_gear=2`。当前三档最大线速度约为 75/150/250 mm/s，最大角速度约为
-300/600/1000 mrad/s。
-遥控端建议 20~50 Hz 发送，松杆必须发送全零帧；不要依赖 TTL 到期才停车。
+例如 70% 前进为 `linear_axis=1000, angular_axis=0, speed_scale=700`；
+30% 原地右转为 `linear_axis=0, angular_axis=0, speed_scale=300, buttons=RIGHT`。
+遥控端在按住/非零期间应以 20~50 Hz 发送，松杆必须立即发送一帧全零命令；该帧
+会主动停车并回到待命，松手后无需继续发送零速，也不要依赖 TTL 到期才停车。
 
-三档方向键前进完整示例（TTL 150 ms，无逐帧 ACK）：
+连续 30% 方向键前进完整示例（TTL 150 ms，无逐帧 ACK）：
 
 ```text
-# 低档 30%，SEQ=0x30
-AA 55 02 15 30 00 0C 00 00 00 00 00 00 00 96 00 00 01 01 00 9B B6
-# 中档 60%，SEQ=0x31
-AA 55 02 15 31 00 0C 00 00 00 00 00 00 00 96 00 00 01 02 00 5A D6
-# 高档 100%，SEQ=0x32
-AA 55 02 15 32 00 0C 00 00 00 00 00 00 00 96 00 00 01 03 00 1B B7
+# speed_scale=300，SEQ=0x30
+AA 55 02 15 30 00 0C 00 00 00 00 00 2C 01 96 00 00 01 00 00 88 AB
 ```
 
 推荐启动时序：
 
 1. 在 `STANDBY` 发送零轴、零按钮的 `CMD_MANUAL_CONTROL`；
 2. 使用更大的新 `SEQ` 发送 `CMD_MODE(mode=MANUAL, source=REMOTE)`；
-3. 收到成功 ACK 或在 `TELEM_BASE_STATE` 看到 `MANUAL/ACTIVE` 后，才发送非零轴；
-4. 运行期间 20~50 Hz 连续发送，所有控制命令共用同一个单调递增的 8 位 `SEQ`；
-5. 松杆立即发零控制；退出遥控时先发零控制，再切 `STANDBY`。
+3. 收到成功 ACK 或在 `TELEM_BASE_STATE` 看到 `MANUAL/STANDBY` 后，才发送非零轴；
+4. 按住期间 20~50 Hz 连续发送，所有控制命令共用同一个单调递增的 8 位 `SEQ`；
+5. 松杆立即发一帧零控制，随后停止发送；下次非零帧会自动重新使能；
+6. 退出遥控时先发零控制，再切 `STANDBY`。
 
 上位机打包建议（Python）：
 
 ```python
 payload = struct.pack(
-    '<hhHHBBBB',
+    '<hhHHBBH',
     linear_axis, angular_axis, speed_scale, ttl_ms,
-    control_flags, buttons, speed_gear,
-    0,
+    control_flags, buttons, 0,
 )
 ```
 
@@ -760,7 +966,8 @@ AA 55 02 15 14 00 0C 00 00 00 00 00 F4 01 96 00 00 08 00 00 4F 48
 - 建图遥控节点和 ROS 导航节点必须在上位机侧仲裁，不能各自独立写同一串口；
 - `speed_scale=0` 永远得到零速；超范围轴、保留位、冲突按键均返回 `BAD_RANGE`；
 - 模式错误、STANDBY 中非零控制、运动门禁关闭均返回 `BAD_STATE`；
-- 收到模式 ACK 之前不得发送非零速度，收到 NACK 时保持持续发送零速或停止发送。
+- 收到模式 ACK 之前不得发送非零速度；收到 NACK 时发送一次中立命令后停止发送，
+  进入重连诊断。
 
 #### 2.7 `CMD_LIFT_CONTROL` `0x16`
 
