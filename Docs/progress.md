@@ -41,7 +41,7 @@
 
 | 日期 | 内容 | 验证 |
 | --- | --- | --- |
-| 2026-09-10 | 修复电机 PID 测试固件 USART3 文本命令接收：从 10 ms 单字节寄存器轮询改为 256 字节 ReceiveToIdle circular DMA 环，并补齐错误恢复与覆盖丢弃；更新发布 HEX | J-Link 证实旧版 RX 寄存器收到首字符但整行在 921600 下 overrun；修复后 COM29 实板通过 `show`、PID 改参回读、`speed 5` 目标生效、`stop` 归零，以及 6 条命令单次连续写入测试 |
+| 2026-09-10 | 修复电机 PID 测试固件 USART3 文本命令接收：从 10 ms 单字节寄存器轮询改为 256 字节 ReceiveToIdle circular DMA 环，并补齐错误恢复与覆盖丢弃；增加 VOFA+ JustFloat 四通道 50 Hz 目标/实际轮速波形；更新发布 HEX | J-Link 证实旧版 RX 寄存器收到首字符但整行在 921600 下 overrun；修复后 COM29 实板通过 `show`、PID 改参回读、`speed 5` 目标生效、`stop` 归零、6 条命令单次连续写入及 JustFloat 帧解码测试 |
 | 2026-09-09 | 补全 UART V2 上位机/ROS bridge 对接教程：串口独占与冷启动、流式解析、全局 SEQ、导航模式握手、ACK 事务、断线恢复、黄金帧和分层排障；增加 Linux 裸串口导航脚本与 Windows 500 Hz 压测工具 | 明确复现并定位 bridge 先发零速 `SEQ=2`、后发 ACTIVE `SEQ=1` 的跨回调乱序，固件按全局序号窗口返回 `BAD_STATE/detail=2` 符合协议；本机 COM29 500 Hz/10 s 压测约 5000 个逐帧 ACK 且错误项全为 0；固件主机测试 27/27、Python 测试 40/40、Debug/Release 全目标构建通过 |
 | 2026-09-08 | 建立 `stable-2026-09-08` 稳定基线：TIM4/TIM8 AB 霍尔、USART3 命令链、IMU 数据链和 Windows 串口诊断上位机 | 实板确认 IMU、左右霍尔及串口命令均正常；左轮编码器反馈层启用方向反相；固件 Debug/Release 构建通过，固件主机测试 27/27、上位机测试 27/27 通过 |
 | 2026-09-07 | 按 2026-08-17 主控板修正 AB 霍尔资源：左轮 PD12/PD13、右轮 PC6/PC7；由 TIM7 GPIO 轮询迁移为 TIM4/TIM8 Encoder Mode TI12 | CubeMX CLI 成功加载并生成；正式固件及全部硬件测试目标编译通过；主机测试 27/27 通过；实板确认右轮前进为正、后退为负，左轮反馈方向需反相，正式配置已启用左编码器方向反相 |

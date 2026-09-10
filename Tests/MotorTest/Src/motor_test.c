@@ -54,6 +54,10 @@
 #define MOTOR_TEST_COMMAND_RX_BUFFER_SIZE      256U
 #define MOTOR_TEST_COMMAND_RX_SIGNAL_DATA       (1UL << 0)
 #define MOTOR_TEST_COMMAND_RX_SIGNAL_ERROR      (1UL << 1)
+/** VOFA+ JustFloat 输出频率和固定帧布局：4 个 float32 + 0x7F800000 帧尾。 */
+#define MOTOR_TEST_VOFA_PERIOD_MS                 20U
+#define MOTOR_TEST_VOFA_CHANNEL_COUNT              4U
+#define MOTOR_TEST_VOFA_FRAME_SIZE                20U
 /** 在线目标轮速绝对值上限，单位 rpm。 */
 #define MOTOR_TEST_COMMAND_MAX_ABS_RPM      100L
 /** 在线 PID 原始增益上限；实际增益为原始值除以 10000。 */
@@ -65,6 +69,9 @@ static uint32_t encoder_next_log_ms;
 #if defined(MOTOR_TEST_RZ7889)
 /** 运行期 PID/HALL 精简遥测下一次输出时间。 */
 static uint32_t diagnostic_next_log_ms;
+static uint32_t vofa_next_output_ms;
+/** true 时 USART3 TX 只发送 JustFloat，禁止文本污染波形。 */
+static bool motor_test_vofa_enabled;
 
 /** USART3 RX DMA 缓冲放入不可缓存 RAM_D2，避免 H7 D-cache 读到旧数据。 */
 #if defined(__GNUC__)
@@ -130,6 +137,13 @@ static void MotorTest_Log(const char *format, ...)
   {
     return;
   }
+
+#if defined(MOTOR_TEST_RZ7889)
+  if (motor_test_vofa_enabled)
+  {
+    return;
+  }
+#endif
 
   va_start(arguments, format);
   length = vsnprintf(buffer, sizeof(buffer), format, arguments);
@@ -489,7 +503,7 @@ static void MotorTestConsole_Help(void)
 {
   MotorTest_Log(
     "CMD speed <rpm> | speed <left_rpm> <right_rpm> | "
-    "pid <kp> <ki> <kd> | stop | show | help\r\n"
+    "pid <kp> <ki> <kd> | vofa on | vofa off | stop | show | help\r\n"
     "RANGE speed=-100..100 rpm, pid_raw=0..100000, actual_gain=raw/10000\r\n");
 }
 
@@ -576,6 +590,21 @@ static void MotorTestConsole_Execute(char *line,
 
   if (*command == '\0')
   {
+    return;
+  }
+
+  if (strcmp(command, "vofa on") == 0)
+  {
+    MotorTest_Log(
+      "OK vofa=on protocol=JustFloat rate_hz=50 channels=left_target,left_actual,right_target,right_actual\r\n");
+    vofa_next_output_ms = Platform_TimeMilliseconds();
+    motor_test_vofa_enabled = true;
+    return;
+  }
+  if (strcmp(command, "vofa off") == 0)
+  {
+    motor_test_vofa_enabled = false;
+    MotorTest_Log("OK vofa=off\r\n");
     return;
   }
 
@@ -687,6 +716,8 @@ static void MotorTestConsole_Poll(MotorTestConsole *console,
     console->discarding = false;
     if (!PlatformUartDmaRx_Recover(&motor_test_command_rx))
     {
+      /* RX 已无法接收 vofa off，主动退出二进制模式后暴露致命诊断。 */
+      motor_test_vofa_enabled = false;
       MotorTest_Log("ERR uart_rx_recover_failed errors=0x%08lX\r\n",
                     (unsigned long)errors);
       return;
@@ -936,6 +967,34 @@ static void MotorTest_LogRuntime(
 }
 
 /**
+ * @brief 输出 VOFA+ JustFloat 四通道波形，通道顺序固定且单位均为 rpm。
+ *
+ * JustFloat 使用小端 float32，最后追加字节 `00 00 80 7F`。STM32H723 为
+ * little-endian，因此通过 memcpy 明确组帧，避免结构体填充和别名问题。
+ */
+static void MotorTestVofa_Send(const WheelSpeedSetpoint *setpoint,
+                               const WheelSpeedControllerOutput *output)
+{
+  uint8_t frame[MOTOR_TEST_VOFA_FRAME_SIZE];
+  float channels[MOTOR_TEST_VOFA_CHANNEL_COUNT];
+  static const uint8_t tail[4] = {0x00U, 0x00U, 0x80U, 0x7FU};
+
+  if ((setpoint == NULL) || (output == NULL))
+  {
+    return;
+  }
+
+  channels[0] = (float)setpoint->rpm_milli[WHEEL_ID_LEFT] / 1000.0F;
+  channels[1] = (float)output->measured_rpm_milli[WHEEL_ID_LEFT] / 1000.0F;
+  channels[2] = (float)setpoint->rpm_milli[WHEEL_ID_RIGHT] / 1000.0F;
+  channels[3] = (float)output->measured_rpm_milli[WHEEL_ID_RIGHT] / 1000.0F;
+  (void)memcpy(frame, channels, sizeof(channels));
+  (void)memcpy(&frame[sizeof(channels)], tail, sizeof(tail));
+  (void)HAL_UART_Transmit(&huart3, frame, sizeof(frame),
+                          MOTOR_TEST_UART_TIMEOUT_MS);
+}
+
+/**
  * @brief RZ7889 主线：反馈正常时 PID，反馈异常时零输出并持续诊断。
  * @param duration_ms 0=持续运行；非 0=到时后正常 coast。
  * @return 只有任务自身无法继续时才 false；普通运行期 WARN 不会导致 false。
@@ -954,6 +1013,8 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
 
   MotorTest_ResetControllerForStart(controller, &setpoint);
   diagnostic_next_log_ms = start_ms;
+  vofa_next_output_ms = start_ms;
+  motor_test_vofa_enabled = false;
 
   MotorTest_Log(
     "[OK] motor PID start target=%ld/%ld milli-rpm "
@@ -1048,7 +1109,14 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
     diagnostic_flags |=
       MotorTest_UpdateStallDiagnostics(now_ms, &output, stall_since_ms);
 
-    if ((int32_t)(now_ms - diagnostic_next_log_ms) >= 0)
+    if (motor_test_vofa_enabled &&
+        ((int32_t)(now_ms - vofa_next_output_ms) >= 0))
+    {
+      MotorTestVofa_Send(&setpoint, &output);
+      vofa_next_output_ms = now_ms + MOTOR_TEST_VOFA_PERIOD_MS;
+    }
+    else if (!motor_test_vofa_enabled &&
+             ((int32_t)(now_ms - diagnostic_next_log_ms) >= 0))
     {
       MotorTest_LogRuntime(now_ms,
                            &setpoint,

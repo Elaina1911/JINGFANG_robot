@@ -100,6 +100,27 @@ help
 执行半条命令。启动日志出现 `[OK] USART3 command DMA ready` 才表示命令接收链
 已经建立；只看到周期 PID 日志仅能证明 TX 正常，不能证明 RX 正常。
 
+### VOFA+ 四通道波形
+
+VOFA+ 新建串口设备时选择 `JustFloat`，串口仍为 `921600, 8N1, 无流控`。发送：
+
+```text
+vofa on
+```
+
+固件随后以 50 Hz 输出 4 个 little-endian `float32`，并追加 JustFloat 帧尾
+`00 00 80 7F`。通道顺序和单位固定为：
+
+1. 左轮目标转速，rpm；
+2. 左轮实际转速，rpm；
+3. 右轮目标转速，rpm；
+4. 右轮实际转速，rpm。
+
+开启后普通文本日志和命令回显会暂停，避免污染波形；USART3 RX 仍接受
+`speed`、`pid`、`stop`。在 VOFA+ 命令发送框中以 ASCII 加换行发送
+`vofa off` 可恢复文本日志。第一次 `OK vofa=on ...` 是切换前的文本确认，
+JustFloat 会从随后第一个合法帧尾重新同步。
+
 ## 4. 周期遥测
 
 固件每 200 ms 只输出一行与调速直接相关的数据：

@@ -8,7 +8,7 @@ PID 的离地调试，不是正式产品固件。烧录地址由 HEX 文件携�
 SHA-256：
 
 ```text
-F433C95674F68700A9E6FA82B33FB3613047079FD91599AD6156342D809E2AE8  JINGFANG_motor_pid_uart_tuning.hex
+8ABD675931FA731C2972BF6755DC92AAEEC5839411EC91B58B6D85BF9DAB19DF  JINGFANG_motor_pid_uart_tuning.hex
 ```
 
 ## 安全行为
@@ -38,6 +38,10 @@ pid 500 10 0
 
 本版使用 256 字节 ReceiveToIdle circular DMA 接收命令，已在 COM29 实板验证
 单条命令和多条命令连续写入；启动时应看到 `[OK] USART3 command DMA ready`。
+
+发送 `vofa on` 可切换为 VOFA+ `JustFloat` 四通道 50 Hz 波形，依次为左目标、
+左实际、右目标、右实际，单位均为 rpm；发送 `vofa off` 恢复文本输出。波形模式
+下仍可发送 `speed`、`pid` 和 `stop`，但为保证数据流纯净，不输出文本回显。
 
 - `speed` 的范围为 -100..100 rpm；双参数依次为左轮、右轮；
 - `pid` 依次为 Kp、Ki、Kd，输入范围均为 0..100000，实际增益为输入值除以
