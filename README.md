@@ -1448,14 +1448,14 @@ Firmware/App/Inc/app_config.h
 ### 14.3 轮速 PID
 
 ```c
-#define APP_WHEEL_SPEED_CONTROLLER_KP 1000
-#define APP_WHEEL_SPEED_CONTROLLER_KI 0
+#define APP_WHEEL_SPEED_CONTROLLER_KP 2000
+#define APP_WHEEL_SPEED_CONTROLLER_KI 40
 #define APP_WHEEL_SPEED_CONTROLLER_KD 0
 ```
 
 注释定义实际增益需要除以 10000。
 
-没有台架数据时不要大幅修改。
+当前对应实际增益 `Kp=0.2`、`Ki=0.004`、`Kd=0`，左右轮共用该组默认值。
 
 ### 14.4 航向保持
 
