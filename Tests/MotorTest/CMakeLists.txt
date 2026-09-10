@@ -60,6 +60,8 @@ target_compile_definitions(JINGFANG_motor_test PRIVATE
 )
 target_sources(JINGFANG_motor_test PRIVATE
     ../LiftTest/Src/lift_test.c
+    ../../Firmware/Platform/Src/dma_ring_cursor.c
+    ../../Firmware/Platform/Src/platform_uart_dma_rx.c
     ../../Firmware/Control/Src/incremental_pid.c
     ../../Firmware/Control/Src/wheel_speed_controller.c
     ../../Firmware/Devices/Motor/Src/rz7889.c

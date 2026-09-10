@@ -191,7 +191,10 @@ void App_Run(void *argument)
     "[INFO] runtime feedback/direction/overspeed/stall WARN does NOT auto stop\r\n");
 #if defined(MOTOR_TEST_RZ7889)
   MotorTestApp_Log(
-    "[INFO] normal PID start=45%%, diagnostic fallback=90%%, total limit=90%%\r\n");
+    "[INFO] PID start=%u/10000, feedback-fault fallback=%u/10000, limit=%u/10000\r\n",
+    (unsigned int)MOTOR_TEST_PID_START_DUTY,
+    (unsigned int)MOTOR_TEST_DIAGNOSTIC_FALLBACK_DUTY,
+    (unsigned int)MOTOR_TEST_DUTY);
 #endif
   MotorTestApp_Log(
     "[INFO] MotorTest skips unrelated Platform_Init I2C/CRC setup\r\n");
@@ -227,8 +230,8 @@ void App_Run(void *argument)
   else
   {
     /*
-     * 故意不 Panic：编码器失败时更需要继续给电机明确的 90% fallback，观察
-     * PWM 和 RZ7889 后级，把“霍尔问题”和“电机驱动问题”拆开定位。
+     * 故意不 Panic：编码器失败时继续输出诊断，但反馈异常策略保持零输出，
+     * 不允许调参固件脱离闭环驱动电机。
      */
     MotorTestApp_Log(
       "[WARN] Encoder_Start failed: TIM4 state=%u CR1=0x%08lX, TIM8 state=%u CR1=0x%08lX\r\n",
@@ -237,7 +240,7 @@ void App_Run(void *argument)
       (unsigned int)htim8.State,
       (unsigned long)TIM8->CR1);
     MotorTestApp_Log(
-      "[WARN] continue without closed-loop feedback; 90%% fallback diagnostic will run\r\n");
+      "[WARN] continue without closed-loop feedback; fallback output remains zero\r\n");
   }
 
   /* 4. MotorOutput/RZ7889/PWM 是电机动作诊断的必要资源。 */

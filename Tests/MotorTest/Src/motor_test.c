@@ -26,6 +26,7 @@
 #include "motor_output.h"
 #include "motor_test_config.h"
 #include "platform.h"
+#include "platform_uart_dma_rx.h"
 #include "robot_state.h"
 #include "tim.h"
 #include "usart.h"
@@ -49,6 +50,10 @@
 #define MOTOR_TEST_COMMAND_MAX_LENGTH       95U
 /** 单个 10 ms 周期最多读取的串口字节数，避免连续输入挤占控制周期。 */
 #define MOTOR_TEST_COMMAND_MAX_BYTES_PER_CYCLE 64U
+/** 文本命令 DMA 环容量；必须为 2 的幂且足以容纳多条连续命令。 */
+#define MOTOR_TEST_COMMAND_RX_BUFFER_SIZE      256U
+#define MOTOR_TEST_COMMAND_RX_SIGNAL_DATA       (1UL << 0)
+#define MOTOR_TEST_COMMAND_RX_SIGNAL_ERROR      (1UL << 1)
 /** 在线目标轮速绝对值上限，单位 rpm。 */
 #define MOTOR_TEST_COMMAND_MAX_ABS_RPM      100L
 /** 在线 PID 原始增益上限；实际增益为原始值除以 10000。 */
@@ -61,10 +66,19 @@ static uint32_t encoder_next_log_ms;
 /** 运行期 PID/HALL 精简遥测下一次输出时间。 */
 static uint32_t diagnostic_next_log_ms;
 
+/** USART3 RX DMA 缓冲放入不可缓存 RAM_D2，避免 H7 D-cache 读到旧数据。 */
+#if defined(__GNUC__)
+__attribute__((section(".dma_buffer.motor_test_rx"), aligned(32)))
+#endif
+static uint8_t motor_test_command_rx_buffer[MOTOR_TEST_COMMAND_RX_BUFFER_SIZE];
+
+/** 文本控制台独占的 USART3 circular DMA 接收实例。 */
+static PlatformUartDmaRx motor_test_command_rx;
+
 /**
  * @brief USART3 行命令接收状态。
  *
- * 命令在控制任务中轮询接收并立即执行，不跨任务共享，因此不需要锁或队列。
+ * DMA 中断只推进生产游标，命令仍在控制任务中消费并立即执行，不跨任务共享。
  * 当一行超过缓冲区时进入丢弃状态，直到收到换行再报告一次错误。
  */
 typedef struct
@@ -396,7 +410,7 @@ static uint32_t MotorTest_GetFeedbackDiagnostics(
  * @brief 按当前目标方向恢复 PID 起步前馈；零速目标保持零输出。
  *
  * fallback 期间不用 PID。反馈恢复后再次进入闭环前，先把 PID 历史重置到较温和
- * 的 45%，避免从 90% fallback 的历史状态直接接回闭环。
+ * 的 45%，避免从异常反馈期间的控制器历史状态直接接回闭环。
  */
 static void MotorTest_ResetControllerForStart(
   WheelSpeedController *controller,
@@ -424,35 +438,32 @@ static void MotorTest_ResetControllerForStart(
   }
 }
 
-/**
- * @brief 非阻塞读取一个 USART3 字节，并清除会阻塞后续接收的串口错误标志。
- * @param[out] byte 收到的字节。
- * @return RX FIFO 中存在一个可读字节时返回 true，否则返回 false。
- */
+/** @brief 启动 USART3 ReceiveToIdle circular DMA 文本接收环。 */
+static bool MotorTestConsole_Start(void)
+{
+  if (!PlatformUartDmaRx_Init(&motor_test_command_rx,
+                              &huart3,
+                              motor_test_command_rx_buffer,
+                              MOTOR_TEST_COMMAND_RX_BUFFER_SIZE,
+                              MOTOR_TEST_COMMAND_RX_SIGNAL_DATA,
+                              MOTOR_TEST_COMMAND_RX_SIGNAL_ERROR))
+  {
+    return false;
+  }
+
+  return PlatformUartDmaRx_Start(&motor_test_command_rx, osThreadGetId());
+}
+
+/** @brief 从 USART3 DMA 环消费一个字节，不阻塞控制任务。 */
 static bool MotorTestConsole_ReadByte(uint8_t *byte)
 {
-  uint32_t status;
-
-  if ((byte == NULL) || (huart3.Instance == NULL))
+  if ((byte == NULL) ||
+      !PlatformUartDmaRx_Peek(&motor_test_command_rx, 0U, byte))
   {
     return false;
   }
 
-  status = READ_REG(huart3.Instance->ISR);
-  if ((status & (USART_ISR_PE | USART_ISR_FE | USART_ISR_NE | USART_ISR_ORE)) != 0U)
-  {
-    WRITE_REG(huart3.Instance->ICR,
-              USART_ICR_PECF | USART_ICR_FECF |
-              USART_ICR_NECF | USART_ICR_ORECF);
-  }
-
-  if ((READ_REG(huart3.Instance->ISR) & USART_ISR_RXNE_RXFNE) == 0U)
-  {
-    return false;
-  }
-
-  *byte = (uint8_t)READ_REG(huart3.Instance->RDR);
-  return true;
+  return PlatformUartDmaRx_Consume(&motor_test_command_rx, 1U);
 }
 
 /** @brief 输出当前双轮目标和两路共用的 PID 原始增益。 */
@@ -659,11 +670,41 @@ static void MotorTestConsole_Poll(MotorTestConsole *console,
                                   WheelSpeedController *controller,
                                   WheelSpeedSetpoint *setpoint)
 {
+  size_t dropped_bytes = 0U;
   uint32_t processed = 0U;
+  uint32_t errors;
   uint8_t byte;
 
   if ((console == NULL) || (controller == NULL) || (setpoint == NULL))
   {
+    return;
+  }
+
+  errors = PlatformUartDmaRx_TakeErrors(&motor_test_command_rx);
+  if (PlatformUartDmaRx_ErrorRequiresRecovery(errors))
+  {
+    console->length = 0U;
+    console->discarding = false;
+    if (!PlatformUartDmaRx_Recover(&motor_test_command_rx))
+    {
+      MotorTest_Log("ERR uart_rx_recover_failed errors=0x%08lX\r\n",
+                    (unsigned long)errors);
+      return;
+    }
+    MotorTest_Log("WARN uart_rx_recovered errors=0x%08lX\r\n",
+                  (unsigned long)errors);
+  }
+
+  if (PlatformUartDmaRx_TrimOverrun(&motor_test_command_rx, &dropped_bytes))
+  {
+    size_t remaining = PlatformUartDmaRx_Available(&motor_test_command_rx);
+
+    /* 覆盖后不解析残缺行，清空当前快照，等待下一条完整命令。 */
+    (void)PlatformUartDmaRx_Consume(&motor_test_command_rx, remaining);
+    console->length = 0U;
+    console->discarding = false;
+    MotorTest_Log("ERR uart_rx_overrun dropped=%lu\r\n",
+                  (unsigned long)dropped_bytes);
     return;
   }
 
@@ -713,10 +754,10 @@ static void MotorTestConsole_Poll(MotorTestConsole *console,
 }
 
 /**
- * @brief 生成 90% 固定 fallback 诊断输出。
+ * @brief 生成反馈异常时的安全 fallback 输出，当前配置为零占空比。
  *
  * 反馈 unavailable/invalid/stale、方向明显错误、反馈超速或 PID 更新失败时，
- * MotorTest 不退出，而是用这个输出继续验证 PWM/RZ7889/电机后级。
+ * MotorTest 不退出，但将输出安全归零并继续保留反馈与控制诊断。
  */
 static void MotorTest_BuildFallbackOutput(
   const WheelSpeedSetpoint *setpoint,
@@ -955,7 +996,7 @@ static bool MotorTest_RunPidSegment(WheelSpeedController *controller,
 
     /*
      * 方向明显错误或反馈超速时不继续让 PID 追这个错误反馈，否则 PID 可能越推
-     * 越大。测试仍然不停，只是切到固定 90% fallback，继续观察硬件链路。
+     * 越大。测试仍然不停，但切换到零输出 fallback 并继续观察反馈诊断。
      */
     feedback_usable = feedback_available &&
       ((diagnostic_flags &
@@ -1130,6 +1171,15 @@ bool MotorTest_RunBlocking(const MotorTestConfig *config)
     (long)MOTOR_TEST_PID_KD,
     (unsigned int)MOTOR_TEST_PID_FEEDBACK_TIMEOUT_MS,
     (unsigned int)config->duty);
+
+  if (!MotorTestConsole_Start())
+  {
+    MotorTest_Log("[FATAL] USART3 command DMA start failed\r\n");
+    MotorOutput_Coast();
+    return false;
+  }
+  MotorTest_Log("[OK] USART3 command DMA ready, rx_buffer=%u\r\n",
+                (unsigned int)MOTOR_TEST_COMMAND_RX_BUFFER_SIZE);
 
   target_rpm_milli = config->target_rpm_milli;
   sequence_ok = MotorTest_Settle(config->settle_ms) &&

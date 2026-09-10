@@ -8,7 +8,7 @@ PID 的离地调试，不是正式产品固件。烧录地址由 HEX 文件携�
 SHA-256：
 
 ```text
-BD0AC4ED9470704538EDB16DC5CDDF0565FA2FF6D5FD088ECDD3C2CF42F4EEA5  JINGFANG_motor_pid_uart_tuning.hex
+F433C95674F68700A9E6FA82B33FB3613047079FD91599AD6156342D809E2AE8  JINGFANG_motor_pid_uart_tuning.hex
 ```
 
 ## 安全行为
@@ -35,6 +35,9 @@ speed 15
 speed 15 20
 pid 500 10 0
 ```
+
+本版使用 256 字节 ReceiveToIdle circular DMA 接收命令，已在 COM29 实板验证
+单条命令和多条命令连续写入；启动时应看到 `[OK] USART3 command DMA ready`。
 
 - `speed` 的范围为 -100..100 rpm；双参数依次为左轮、右轮；
 - `pid` 依次为 Kp、Ki、Kd，输入范围均为 0..100000，实际增益为输入值除以
