@@ -245,8 +245,10 @@ static int TestManualJoystickScaling(void)
 
   CHECK(Communication_HandleCommandFrame(&event, 200U));
   CHECK(test_command_publish_count == 1U);
-  CHECK(test_last_published_command.twist.linear_mm_per_s == 100);
-  CHECK(test_last_published_command.twist.angular_mrad_per_s == -200);
+  CHECK(test_last_published_command.twist.linear_mm_per_s ==
+        (APP_MAX_LINEAR_MM_PER_S * 500 * 800) / 1000000);
+  CHECK(test_last_published_command.twist.angular_mrad_per_s ==
+        (APP_MAX_ANGULAR_MRAD_PER_S * -250 * 800) / 1000000);
   return 0;
 }
 
