@@ -10,7 +10,7 @@ truth-table logic remain below this layer.
 
 AB Hall encoder feedback now exists as a 10 ms service snapshot. The
 HAL-independent `WheelSpeedEstimator` converts TIM4/TIM8 hardware quadrature counts
-using 12 pole pairs, x4 decode and the 30:1 reduction, or 1440 counts per
+using 12 pole pairs, x4 decode and the 56:1 reduction, or 2688 counts per
 wheel mechanical revolution.
 The control side also has a source-agnostic `WheelSpeedFeedbackSnapshot`, an
 incremental PID core and a two-wheel `WheelSpeedController`. Those pieces can

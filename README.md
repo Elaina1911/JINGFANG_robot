@@ -1485,7 +1485,7 @@ SPI、磁编码器方向与轮周长实测后，正式 App 会切换到两路 MT
 
 ```c
 #define APP_ENCODER_POLE_PAIRS 12U
-#define APP_ENCODER_GEAR_RATIO 30U
+#define APP_ENCODER_GEAR_RATIO 56U
 #define APP_ENCODER_COUNTS_PER_REVOLUTION \
   (APP_ENCODER_POLE_PAIRS * 4U * APP_ENCODER_GEAR_RATIO)
 ```
@@ -1493,10 +1493,10 @@ SPI、磁编码器方向与轮周长实测后，正式 App 会切换到两路 MT
 因此：
 
 ```text
-12 × 4 × 30 = 1440 count / 车轮机械圈
+12 × 4 × 56 = 2688 count / 车轮机械圈
 ```
 
-注意：这里不是“电机轴一圈”的计数，而是当前 30:1 减速之后的**车轮机械圈**计数基线。
+注意：这里不是“电机轴一圈”的计数，而是当前 56:1 减速之后的**车轮机械圈**计数基线。
 
 ### 14.7 当前方向配置
 
@@ -2411,8 +2411,8 @@ APP_ENCODER_RIGHT_DIRECTION_INVERTED = false
 
 ```text
 APP_ENCODER_POLE_PAIRS = 12
-APP_ENCODER_GEAR_RATIO = 30
-APP_ENCODER_COUNTS_PER_REVOLUTION = 1440
+APP_ENCODER_GEAR_RATIO = 56
+APP_ENCODER_COUNTS_PER_REVOLUTION = 2688
 ```
 
 同时检查轮周长：
@@ -2799,7 +2799,7 @@ cmake --list-presets
 8. `TELEM_BASE_STATE` 的 state/faults/inhibits/motion_allowed；
 9. 上位机最后发送的 TYPE/SEQ/payload；
 10. 如果是运动问题，说明是否已经做悬空轮测试；
-11. 如果是里程计问题，说明当前反馈源；MT6701 检查安装和方向，AB 霍尔检查 12 极对、30:1、1440 count/轮圈；
+11. 如果是里程计问题，说明当前反馈源；MT6701 检查安装和方向，AB 霍尔检查 12 极对、56:1、2688 count/轮圈；
 12. 如果是升降杆问题，说明烧录的是正式固件还是 `JINGFANG_lift_test`。
 
 这些信息通常足以快速判断问题属于：

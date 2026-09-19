@@ -240,7 +240,7 @@ time, last edge period, phase state and invalid-transition counters.
 It also exports a source-agnostic wheel-speed snapshot so the control layer can
 accept AB Hall or magnetic encoder feedback through the same contract.
 `WheelSpeedEstimator` uses the user-specified 12 pole pairs with x4 decode and
-the 30:1 motor-to-wheel reduction, therefore 1440 counts per wheel mechanical
+the 56:1 motor-to-wheel reduction, therefore 2688 counts per wheel mechanical
 revolution. It uses window averaging when
 multiple counts arrive in one service interval, latest-edge period estimation
 for single-count low-speed updates, and a configurable timeout before reporting

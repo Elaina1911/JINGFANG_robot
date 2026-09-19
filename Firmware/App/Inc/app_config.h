@@ -146,7 +146,7 @@
  * @brief 仅在 APP_WHEEL_FEEDBACK_SOURCE 为 AB_HALL 时参与正式反馈。
  * @{ */
 #define APP_ENCODER_POLE_PAIRS                12U /**< AB 霍尔电机极对数。 */
-#define APP_ENCODER_GEAR_RATIO                30U /**< 电机轴到车轮轴的减速比，按 30:1 计算。 */
+#define APP_ENCODER_GEAR_RATIO                56U /**< 电机轴到车轮轴的减速比，按 56:1 计算。 */
 #define APP_ENCODER_COUNTS_PER_REVOLUTION \
   (APP_ENCODER_POLE_PAIRS * 4U * APP_ENCODER_GEAR_RATIO) /**< 每车轮机械圈计数。 */
 #define APP_ENCODER_STOP_TIMEOUT_MS          1000U /**< 无新边沿判定停止的超时，单位 ms。 */
