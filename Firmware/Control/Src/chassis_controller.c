@@ -66,6 +66,46 @@ static ChassisTwist ChassisController_ClampTwist(
 }
 
 /**
+ * @brief 将左右轮目标按同一比例压缩到单轮机械转速上限内。
+ *
+ * 线速度和角速度分别限幅后，差速叠加仍可能让外侧轮超过电机额定最高转速。
+ * 因此在运动学换算完成后再检查左右轮峰值；若任一路超限，两路同时按相同比例
+ * 缩小，既保证任一电机不超过 max_wheel_rpm_milli，又尽量保持原来的转弯曲率。
+ */
+static void ChassisController_LimitWheelSetpoint(
+    const ChassisController *controller,
+    WheelSpeedSetpoint *setpoint)
+{
+  uint32_t left_abs;
+  uint32_t right_abs;
+  uint32_t peak_abs;
+  uint32_t limit;
+
+  if ((controller == NULL) || (setpoint == NULL) ||
+      (controller->config.max_wheel_rpm_milli <= 0))
+  {
+    return;
+  }
+
+  left_abs = Chassis_AbsInt32(setpoint->rpm_milli[WHEEL_ID_LEFT]);
+  right_abs = Chassis_AbsInt32(setpoint->rpm_milli[WHEEL_ID_RIGHT]);
+  peak_abs = (left_abs > right_abs) ? left_abs : right_abs;
+  limit = (uint32_t)controller->config.max_wheel_rpm_milli;
+
+  if ((peak_abs == 0U) || (peak_abs <= limit))
+  {
+    return;
+  }
+
+  setpoint->rpm_milli[WHEEL_ID_LEFT] = (int32_t)(
+      ((int64_t)setpoint->rpm_milli[WHEEL_ID_LEFT] * (int64_t)limit) /
+      (int64_t)peak_abs);
+  setpoint->rpm_milli[WHEEL_ID_RIGHT] = (int32_t)(
+      ((int64_t)setpoint->rpm_milli[WHEEL_ID_RIGHT] * (int64_t)limit) /
+      (int64_t)peak_abs);
+}
+
+/**
  * @brief 计算本条命令生效的加速度上限。
  * @note 命令只能收紧全局限制；传 0 或负数表示使用全局配置，不能放宽机械上限。
  */
@@ -352,6 +392,7 @@ bool ChassisController_Init(ChassisController *controller,
       (config->command_timeout_ms == 0U) ||
       (config->max_linear_mm_per_s <= 0) ||
       (config->max_angular_mrad_per_s <= 0) ||
+      (config->max_wheel_rpm_milli <= 0) ||
       (config->max_linear_accel_mm_per_s2 == 0U) ||
       (config->max_angular_accel_mrad_per_s2 == 0U) ||
       (config->heading_feedback_timeout_ms == 0U) ||
@@ -455,6 +496,12 @@ bool ChassisController_Update(ChassisController *controller,
     ChassisController_Reset(controller);
     return false;
   }
+
+  /*
+   * 底盘线/角速度各自合法，不代表差速叠加后的单轮目标仍低于电机上限。
+   * 在进入轮速 PID 前做最后一道 160 rpm 机械限幅。
+   */
+  ChassisController_LimitWheelSetpoint(controller, &wheel_setpoint);
 
   output->command_valid = true;
   output->wheel_setpoint = wheel_setpoint;

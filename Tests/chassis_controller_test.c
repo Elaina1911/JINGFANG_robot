@@ -42,6 +42,7 @@ static ChassisController NewController(void)
     .command_timeout_ms = 100U,
     .max_linear_mm_per_s = 250,
     .max_angular_mrad_per_s = 1000,
+    .max_wheel_rpm_milli = 160000,
     .max_linear_accel_mm_per_s2 = 25000U,
     .max_angular_accel_mrad_per_s2 = 50000U,
     .heading_hold_enabled = true,
@@ -122,6 +123,32 @@ static void Test_ValidMotion(void)
   assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_RIGHT] == 72000);
   assert(output.wheel_output.duty[WHEEL_ID_LEFT] == 4800);
   assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 7200);
+}
+
+/** @brief 验证差速叠加超限时左右轮按比例压缩，任一路都不超过机械转速上限。 */
+static void Test_WheelSpeedLimit(void)
+{
+  ChassisController controller = NewController();
+  ChassisCommand command = NewCommand(20U, true, 1000, 2000);
+  WheelSpeedFeedbackSnapshot feedback = NewFeedback(20U);
+  ChassisControllerOutput output;
+
+  /* 将夹具单轮上限临时收紧到 60 rpm，便于构造 48/72 rpm 的超限场景。 */
+  controller.config.max_wheel_rpm_milli = 60000;
+
+  assert(ChassisController_Update(&controller, &command, &feedback, NULL,
+                                  25U, &output));
+  assert(ChassisController_Update(&controller, &command, &feedback, NULL,
+                                  35U, &output));
+
+  /*
+   * 原始运动学目标为 48/72 rpm。右轮超过 60 rpm 后，两路按 60/72 同比例
+   * 缩放为 40/60 rpm，既守住单轮上限又保持左右轮速度比例。
+   */
+  assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_LEFT] == 40000);
+  assert(output.wheel_setpoint.rpm_milli[WHEEL_ID_RIGHT] == 60000);
+  assert(output.wheel_output.duty[WHEEL_ID_LEFT] == 4000);
+  assert(output.wheel_output.duty[WHEEL_ID_RIGHT] == 6000);
 }
 
 /** @brief 验证线速度和角速度均遵守每周期斜率限制。 */
@@ -352,6 +379,7 @@ static void Test_Int32MinHeadingThresholds(void)
 int main(void)
 {
   Test_ValidMotion();
+  Test_WheelSpeedLimit();
   Test_SlewLimit();
   Test_SoftStop();
   Test_HeadingHold();

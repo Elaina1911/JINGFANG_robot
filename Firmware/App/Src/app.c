@@ -50,6 +50,7 @@ static const ChassisControllerConfig app_chassis_controller_config = {
   .command_timeout_ms = APP_COMMAND_TIMEOUT_MS,
   .max_linear_mm_per_s = APP_MAX_LINEAR_MM_PER_S,
   .max_angular_mrad_per_s = APP_MAX_ANGULAR_MRAD_PER_S,
+  .max_wheel_rpm_milli = APP_MAX_WHEEL_RPM_MILLI,
   .max_linear_accel_mm_per_s2 = APP_MAX_LINEAR_ACCEL_MM_PER_S2,
   .max_angular_accel_mrad_per_s2 = APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2,
   .heading_hold_enabled = APP_HEADING_HOLD_ENABLED,

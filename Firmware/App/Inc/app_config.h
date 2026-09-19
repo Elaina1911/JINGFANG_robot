@@ -60,7 +60,8 @@
 #define APP_HEADING_PID_KD                       0 /**< 航向 PID 微分增益，实际值除以 10000。 */
 #define APP_HEADING_PID_OUTPUT_MIN            -500 /**< 航向修正角速度下限，单位 mrad/s。 */
 #define APP_HEADING_PID_OUTPUT_MAX             500 /**< 航向修正角速度上限，单位 mrad/s。 */
-#define APP_MAX_LINEAR_MM_PER_S               250 /**< 底盘线速度硬上限，单位 mm/s。 */
+#define APP_MAX_WHEEL_RPM_MILLI             160000 /**< 单轮目标硬上限，160000=160 rpm；直行/转向叠加后仍不得超过。 */
+#define APP_MAX_LINEAR_MM_PER_S              1088 /**< 直线速度硬上限，按 160 rpm × 408 mm / 60 = 1088 mm/s。 */
 #define APP_MAX_ANGULAR_MRAD_PER_S           1000 /**< 底盘角速度硬上限，单位 mrad/s。 */
 #define APP_MAX_LINEAR_ACCEL_MM_PER_S2      25000U /**< 线速度变化率硬上限，单位 mm/s²。 */
 #define APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2   50000U /**< 角速度变化率硬上限，单位 mrad/s²。 */
@@ -181,7 +182,8 @@
 #error "APP PID output limits are invalid"
 #endif
 
-#if (APP_MAX_LINEAR_MM_PER_S <= 0) || (APP_MAX_ANGULAR_MRAD_PER_S <= 0) || \
+#if (APP_MAX_WHEEL_RPM_MILLI <= 0) || (APP_MAX_LINEAR_MM_PER_S <= 0) || \
+    (APP_MAX_ANGULAR_MRAD_PER_S <= 0) || \
     (APP_MAX_LINEAR_ACCEL_MM_PER_S2 == 0U) || \
     (APP_MAX_ANGULAR_ACCEL_MRAD_PER_S2 == 0U) || \
     (APP_MANUAL_AXIS_DEADZONE < 0) || \

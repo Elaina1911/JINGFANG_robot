@@ -30,6 +30,8 @@ typedef struct
   int32_t max_linear_mm_per_s;
   /** 角速度上限，单位 mrad/s。 */
   int32_t max_angular_mrad_per_s;
+  /** 单轮目标速度绝对值上限，单位 milli-rpm。 */
+  int32_t max_wheel_rpm_milli;
   /** 线速度最大变化率，单位 mm/s²。 */
   uint32_t max_linear_accel_mm_per_s2;
   /** 角速度最大变化率，单位 mrad/s²。 */
