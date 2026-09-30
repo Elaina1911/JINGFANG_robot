@@ -127,8 +127,8 @@
 #define APP_OBSTACLE_SAMPLE_TIMEOUT_MS        150U /**< 单路样本最大允许年龄，单位 ms。 */
 #define APP_OBSTACLE_RECOVERY_INITIAL_DELAY_MS 500U /**< ToF 启动/读错后的初始退避，单位 ms。 */
 #define APP_OBSTACLE_RECOVERY_MAX_DELAY_MS   5000U /**< ToF 指数退避最大值，单位 ms。 */
-#define APP_OBSTACLE_FRONT_STOP_DISTANCE_MM    300U /**< 左前/中前/右前进入阻挡的距离阈值，单位 mm。 */
-#define APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM 400U /**< 前方三路解除阻挡的滞回阈值，单位 mm。 */
+#define APP_OBSTACLE_FRONT_STOP_DISTANCE_MM    100U /**< 左前/中前/右前进入阻挡的距离阈值，单位 mm；10 cm 内判定前方障碍。 */
+#define APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM 150U /**< 前方三路解除阻挡的滞回阈值，单位 mm；退到 15 cm 外才解除。 */
 #define APP_OBSTACLE_SIDE_STOP_DISTANCE_MM     200U /**< 左右正侧向进入阻挡的距离阈值，单位 mm。 */
 #define APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM  300U /**< 左右正侧向解除阻挡的滞回阈值，单位 mm。 */
 /** @} */
