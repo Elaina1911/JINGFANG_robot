@@ -1205,7 +1205,9 @@ AA 55 VER TYPE SEQ FLAGS LEN_L LEN_H PAYLOAD... CRC_L CRC_H
 | `0x87` | `NACK` |
 | `0x88` | `PARAM_VALUE` |
 
-`0x84 TELEM_BATTERY` 目前仅保留编号，没有真实电池采样，不应等待它作为链路健康判断。
+`0x84 TELEM_BATTERY` 已接入 PF13 电池 ADC，每秒发送电压、3S 电压估算 SOC
+和告警；未测量的电流/温度使用未知哨兵，充放电状态仍为未知。健康判断必须检查
+ONLINE/SAMPLE_FAULT，不能只看收到帧。详见 [主线电池监测](Docs/battery_monitor.md)。
 
 ---
 
@@ -1448,14 +1450,14 @@ Firmware/App/Inc/app_config.h
 ### 14.3 轮速 PID
 
 ```c
-#define APP_WHEEL_SPEED_CONTROLLER_KP 2000
-#define APP_WHEEL_SPEED_CONTROLLER_KI 40
+#define APP_WHEEL_SPEED_CONTROLLER_KP 1000
+#define APP_WHEEL_SPEED_CONTROLLER_KI 20
 #define APP_WHEEL_SPEED_CONTROLLER_KD 0
 ```
 
 注释定义实际增益需要除以 10000。
 
-当前对应实际增益 `Kp=0.2`、`Ki=0.004`、`Kd=0`，左右轮共用该组默认值。
+当前对应实际增益 `Kp=0.1`、`Ki=0.002`、`Kd=0`，左右轮共用该组默认值。
 
 ### 14.4 航向保持
 
@@ -1529,13 +1531,13 @@ SPI、磁编码器方向与轮周长实测后，正式 App 会切换到两路 MT
 ### 14.8 ToF 阈值
 
 ```text
-前方停止    300 mm
-前方释放    400 mm
-侧方停止    200 mm
-侧方释放    300 mm
+前方停止     50 mm
+前方释放     51 mm（即 >50 mm）
+侧方停止     50 mm
+侧方释放     51 mm（即 >50 mm）
 ```
 
-前方阈值同时用于左前、中前、右前三路，任一路阻挡都会触发下位机安全停车；侧方阈值只用于最外侧两路，阻挡结果回传给上位机但不冒充前方障碍。释放距离大于停止距离是为了形成滞回，避免抖动。
+前方阈值同时用于左前、中前、右前三路；侧方阈值用于最外侧两路。五路均在距离 `≤50 mm` 时进入阻挡，`>50 mm` 时解除阻挡。
 
 ### 14.9 遥测周期
 
@@ -2466,11 +2468,14 @@ status：
 
 `SAVE` 被拒绝是当前设计行为。
 
-## 21.22 为什么没有电池遥测
+## 21.22 电池遥测和电量估算
 
-`TELEM_BATTERY` 只是协议保留号。
-
-当前没有真实电压、电流、SOC 采样，所以不会正常发送 0x84。
+主线每 1000 ms 发送 `TELEM_BATTERY(0x84)`；电压来自 PF13/ADC2，充电输入
+来自 PF10/ADC3。SOC 为三串锂电的电压估算，低电/欠压初值为 10.8/10.2 V，
+连续确认且只告警。电流、温度和实际充放电状态尚无测量依据，明确标为未知。
+主线已自动控制 PG6 充电 MOS：对接后切到 STANDBY，输入电压达标、车轮静止
+且采样正常后导通；运动前关闭并等待 50 ms。详见 [充电通路控制](Docs/charging_control.md)。
+参数、异常处理及实车验收见 [主线电池监测](Docs/battery_monitor.md)。
 
 ## 21.23 LiftTest 烧进去左右轮为什么没反应
 

@@ -27,7 +27,7 @@ typedef struct
  * 表项固定为 256 个，未注册 TYPE 保持 direction=0。该表位于只读 Flash，
  * 用约 1 KB 空间换掉每帧最多 14 项的线性搜索；payload 长度和方向继续由
  * 同一份事实维护，避免解析与编码出现不一致。
- * @note 保留电池 TYPE 以维持编号兼容，但没有电池采样实现时不主动发送。
+ * @note 电池遥测使用既有 0x84/16 字节定义，未知测量值采用协议文档哨兵。
  */
 static const ChassisProtocolTypeDescriptor
     chassis_protocol_types[UINT8_MAX + 1U] = {

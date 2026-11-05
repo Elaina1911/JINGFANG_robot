@@ -207,6 +207,28 @@ static void Test_MappingPolicyOnlyBypassesOptionalSensors(void)
   assert(!snapshot.motion_allowed);
 }
 
+/** @brief 复现通信恢复后仍被锁存故障阻断，证明普通零速清超时并不能恢复使能。 */
+static void Test_CommunicationFaultNeedsExplicitRecovery(void)
+{
+  assert(RobotState_Init(250U));
+  RobotState_RaiseFault(ROBOT_FAULT_COMMUNICATION);
+  /* 模拟接收到零速帧：刷新命令并只清超时。 */
+  RobotState_NotifyCommand(100U);
+  RobotState_ClearFaults(ROBOT_FAULT_COMMAND_TIMEOUT);
+  assert(!RobotState_RequestEnable(100U));
+  RobotStateSnapshot snapshot = RobotState_GetSnapshot(100U);
+  assert(snapshot.state == ROBOT_STATE_FAULT);
+  assert(snapshot.active_faults == ROBOT_FAULT_COMMUNICATION);
+  RobotState_ClearFaults(ROBOT_FAULT_COMMUNICATION);
+  assert(RobotState_GetSnapshot(100U).state == ROBOT_STATE_STANDBY);
+  assert(!RobotState_IsMotionAllowed(100U)); /* 故障清除不能自动恢复旧输出 */
+  assert(RobotState_RequestEnable(100U));
+  /* 同时存在硬件故障时，通信故障的清除不得越过其他安全条件。 */
+  RobotState_RaiseFault(ROBOT_FAULT_COMMUNICATION | ROBOT_FAULT_HARDWARE);
+  RobotState_ClearFaults(ROBOT_FAULT_COMMUNICATION);
+  assert(!RobotState_RequestEnable(100U));
+}
+
 /** @brief 运行本文件的全部回归用例；任一 assert 失败都会返回非零结果。 */
 int main(void)
 {
@@ -219,6 +241,7 @@ int main(void)
   Test_RecoveredObstacleFaultDoesNotAutoEnable();
   Test_ClearAbsentFaultKeepsActive();
   Test_MappingPolicyOnlyBypassesOptionalSensors();
+  Test_CommunicationFaultNeedsExplicitRecovery();
   puts("robot_state_test: PASS");
   return 0;
 }

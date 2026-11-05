@@ -11,6 +11,9 @@
 #include <string.h>
 
 #include "communication_internal.h"
+#include "app_config.h"
+#include "battery.h"
+#include "charge_control.h"
 
 #define CHECK(condition)                                                        \
   do                                                                            \
@@ -28,6 +31,23 @@ CommunicationContext communication_context;
 static uint32_t test_param_value_count;
 static uint16_t test_param_value_id;
 static uint32_t test_param_value_raw;
+static BatterySnapshot battery_snapshot;
+static bool battery_readable;
+uint16_t ChargeControl_GetStatus(uint32_t now_ms)
+{ (void)now_ms; return CHARGE_STATUS_INITIALIZED | CHARGE_STATUS_ENABLED; }
+
+bool Battery_GetSnapshot(uint32_t now_ms, BatterySnapshot *snapshot)
+{
+  (void)now_ms;
+  *snapshot = battery_snapshot;
+  return battery_readable;
+}
+
+uint16_t Communication_ComputeSampleAgeMs(uint32_t now, uint32_t stamp)
+{
+  int32_t age = (int32_t)(now - stamp);
+  return age <= 0 ? 0U : (age > UINT16_MAX ? UINT16_MAX : (uint16_t)age);
+}
 
 static bool TestReadBytes(const ChassisProtocolFrameView *frame,
                           size_t offset, uint8_t *destination, size_t length)
@@ -170,11 +190,76 @@ static int TestVerifyAndLength(void)
   return 0;
 }
 
+static int TestBatteryThresholdsReadOnly(void)
+{
+  uint8_t payload[8] = {0};
+  ChassisProtocolEvent event = {0};
+  uint8_t status;
+  event.frame.payload[0].data = payload;
+  event.frame.payload_span_count = 1U;
+  for (unsigned i = 0U; i < 2U; ++i)
+  {
+    const uint16_t id = i ? COMMUNICATION_PARAM_BATTERY_CRITICAL : COMMUNICATION_PARAM_BATTERY_LOW;
+    WriteU16Le(payload, id);
+    payload[2] = 2U;
+    event.frame.payload[0].length = 4U;
+    CHECK(Communication_HandleParamGet(&event, 0, &status));
+    CHECK(test_param_value_id == id);
+    CHECK(test_param_value_raw == (i ? APP_BATTERY_CRITICAL_MV : APP_BATTERY_LOW_MV));
+    event.frame.payload[0].length = 8U;
+    WriteU32Le(payload + 4, 9000U);
+    CHECK(!Communication_HandleParamSet(&event, 0, &status));
+    CHECK(status == CHASSIS_PROTOCOL_STATUS_DENIED);
+  }
+  return 0;
+}
+
+static int TestBatteryAdcReadOnlyDiagnostics(void)
+{
+  uint8_t payload[8] = {0};
+  ChassisProtocolEvent event = {0};
+  uint8_t status;
+  const uint16_t expected[] = {38434, 2200, APP_BATTERY_REFERENCE_MV,
+                               0x0388, 360, 12000, 3};
+  event.frame.payload[0].data = payload;
+  event.frame.payload_span_count = 1U;
+  battery_readable = true;
+  battery_snapshot = (BatterySnapshot){.raw = {38434, 2200}, .valid_mask = 3,
+    .flags = 0x88, .sample_time_ms = {640, 640}, .voltage_mv = {7800, 12000}};
+  for (unsigned i = 0U; i < 7U; ++i)
+  {
+    WriteU16Le(payload, (uint16_t)(COMMUNICATION_PARAM_BATTERY_ADC_RAW + i));
+    payload[2] = 2U;
+    event.frame.payload[0].length = 4U;
+    CHECK(Communication_HandleParamGet(&event, 1000U, &status));
+    CHECK(test_param_value_raw == expected[i]);
+    event.frame.payload[0].length = 8U;
+    CHECK(!Communication_HandleParamSet(&event, 1000U, &status));
+    CHECK(status == CHASSIS_PROTOCOL_STATUS_DENIED);
+  }
+  battery_readable = false;
+  WriteU16Le(payload, COMMUNICATION_PARAM_BATTERY_ADC_RAW);
+  event.frame.payload[0].length = 4U;
+  CHECK(Communication_HandleParamGet(&event, 1000U, &status));
+  CHECK(test_param_value_raw == UINT16_MAX);
+  WriteU16Le(payload, COMMUNICATION_PARAM_BATTERY_ADC_STATUS);
+  CHECK(Communication_HandleParamGet(&event, 1000U, &status));
+  CHECK(test_param_value_raw == BATTERY_FLAG_SAMPLE_FAULT);
+  battery_readable = true;
+  battery_snapshot.valid_mask = 1U;
+  WriteU16Le(payload, COMMUNICATION_PARAM_CHARGE_ADC_RAW);
+  CHECK(Communication_HandleParamGet(&event, 1000U, &status));
+  CHECK(test_param_value_raw == UINT16_MAX);
+  return 0;
+}
+
 int main(void)
 {
   memset(&communication_context, 0, sizeof(communication_context));
   CHECK(TestEightByteParamSet() == 0);
   CHECK(TestVerifyAndLength() == 0);
+  CHECK(TestBatteryThresholdsReadOnly() == 0);
+  CHECK(TestBatteryAdcReadOnlyDiagnostics() == 0);
   puts("communication_parameters_test: PASS");
   return 0;
 }

@@ -48,6 +48,7 @@ typedef struct
 #define osError ((osStatus_t)-1)
 #define osWaitForever UINT32_MAX
 #define osPriorityAboveNormal 0
+#define osPriorityLow (-2)
 #define osMutexPrioInherit UINT32_C(0x00000001)
 #define osFlagsWaitAny UINT32_C(0x00000000)
 #define osFlagsError UINT32_C(0x80000000)
@@ -65,6 +66,8 @@ osStatus_t osMutexAcquire(osMutexId_t mutex_id, uint32_t timeout);
 osStatus_t osMutexRelease(osMutexId_t mutex_id);
 osStatus_t osMutexDelete(osMutexId_t mutex_id);
 osStatus_t osDelay(uint32_t ticks);
+osStatus_t osDelayUntil(uint32_t ticks);
+uint32_t osKernelGetTickCount(void);
 osSemaphoreId_t osSemaphoreNew(uint32_t max_count, uint32_t initial_count,
                                const osSemaphoreAttr_t *attributes);
 osStatus_t osSemaphoreAcquire(osSemaphoreId_t semaphore_id, uint32_t timeout);

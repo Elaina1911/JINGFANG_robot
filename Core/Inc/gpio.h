@@ -39,6 +39,8 @@ extern "C" {
 void MX_GPIO_Init(void);
 
 /* USER CODE BEGIN Prototypes */
+/** @brief 无 RTOS/HAL 等待地关闭 PG6，供异常和启动失败路径调用。 */
+void ChargeMos_EmergencyOff(void);
 
 /* USER CODE END Prototypes */
 

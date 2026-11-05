@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import deque
 import queue
 import re
+import struct
 import threading
 import time
 import tkinter as tk
@@ -25,8 +26,10 @@ except ImportError:  # 启动脚本会安装依赖；直接运行时给出可理
     list_ports = None
 
 from health import HealthLevel, HealthResult, diagnose_frame, stale_result
+from control_diagnostics import control_reason, control_report
+from battery_diagnostics import BATTERY_DIAGNOSTIC_PARAMS, battery_report
 from protocol import (
-    ACK, CMD_ESTOP, CMD_LIFT, CMD_MANUAL, CMD_MODE, CMD_TWIST,
+    ACK, CMD_ESTOP, CMD_LIFT, CMD_MANUAL, CMD_MODE, CMD_TWIST, CMD_PARAM_GET, PARAM_VALUE,
     FLAG_ACK_REQ, NACK, TELEM_BASE, TELEM_BATTERY, TELEM_IMU,
     TELEM_LIFT, TELEM_MOTOR, TELEM_TOF, TELEM_WHEEL, TYPE_NAMES,
     StreamParser, decode_payload, encode_frame, pack_estop, pack_lift,
@@ -163,8 +166,10 @@ BIT_DEFINITIONS: dict[tuple[int, str], dict[int, str]] = {
         0x04: "右侧触发", 0x08: "ToF 导致全局运动抑制",
     },
     (TELEM_BATTERY, "battery_flags"): {
-        0x01: "低电量", 0x02: "危急电量", 0x04: "充电中",
+        0x01: "低电量", 0x02: "危急电量", 0x04: "充电通路已使能（非电流确认）",
         0x08: "电池在线", 0x10: "BMS 故障",
+        0x20: "充电输入有电（非充电确认）", 0x40: "ADC 采样故障/过期",
+        0x80: "电量为电压估算",
     },
     (TELEM_LIFT, "status_flags"): {
         0x01: "服务已初始化", 0x02: "已收到命令",
@@ -179,7 +184,7 @@ BIT_DEFINITIONS: dict[tuple[int, str], dict[int, str]] = {
     },
 }
 
-BATTERY_STATE_NAMES = {0: "未知", 1: "放电", 2: "充电", 3: "满电", 4: "故障"}
+BATTERY_STATE_NAMES = {0: "未知", 1: "放电", 2: "充电模式（通路使能）", 3: "满电", 4: "故障"}
 LIFT_ACTION_NAMES = {0: "STOP", 1: "UP", 2: "DOWN"}
 
 
@@ -311,10 +316,16 @@ def format_value(field: str, value: Any, frame_type: int) -> str:
     if field == "voltage_mv":
         return f"{value / 1000:.3f} V"
     if field == "current_ma":
+        if value == -32768:
+            return "未知（未测量）"
         return f"{value} mA"
     if field == "soc_x10":
+        if value == 65535:
+            return "未知"
         return f"{value / 10:.1f}%"
     if field == "temp_cdeg":
+        if frame_type == TELEM_BATTERY and value == -32768:
+            return "未知（未测量）"
         return f"{value / 100:.2f} °C"
     if field == "ref_type" and isinstance(value, int):
         return f"0x{value:02X} · {TYPE_NAMES.get(value, 'UNKNOWN')}"
@@ -411,6 +422,10 @@ class DiagnosticApp(ctk.CTk):
         # 只允许本次连接中由用户明确完成握手后进入人工控制。即使刚连接时
         # 下位机仍短暂报告 MANUAL，也不能沿用上一客户端留下的运动权限。
         self.manual_activation_pending = False
+        self.last_control_failure_report: str | None = None
+        self.battery_diagnostic_values: dict[int, int] = {}
+        self.battery_diagnostic_pending = False
+        self.battery_diagnostic_timer: str | None = None
         self.held_button = 0
         self.held_lift = 0
         self.manual_timer: str | None = None
@@ -515,7 +530,13 @@ class DiagnosticApp(ctk.CTk):
 
         self.seq_label = ctk.CTkLabel(sidebar, text="控制序号：等待 0x80 同步", justify="left", text_color=AMBER, wraplength=282)
         self.seq_label.grid(row=10, column=0, sticky="sw", padx=22, pady=(28, 8))
-        ctk.CTkLabel(sidebar, text="921600 · 8N1 · 无流控\n所有命令共享全局 SEQ", justify="left", text_color=MUTED, font=("Microsoft YaHei UI", 11)).grid(row=11, column=0, sticky="sw", padx=22, pady=(0, 24))
+        ctk.CTkButton(sidebar, text="复制遥控诊断", height=38,
+                      command=self._copy_control_diagnosis, fg_color=PANEL_2,
+                      hover_color=BORDER).grid(row=11, column=0, sticky="ew", padx=18, pady=(0, 10))
+        ctk.CTkButton(sidebar, text="读取并复制电量诊断", height=38,
+                      command=self._read_battery_diagnostics, fg_color=PANEL_2,
+                      hover_color=BORDER).grid(row=12, column=0, sticky="ew", padx=18, pady=(0, 10))
+        ctk.CTkLabel(sidebar, text="921600 · 8N1 · 无流控\n所有命令共享全局 SEQ", justify="left", text_color=MUTED, font=("Microsoft YaHei UI", 11)).grid(row=13, column=0, sticky="sw", padx=22, pady=(0, 24))
         sidebar.grid_rowconfigure(10, weight=1)
 
     def _build_telemetry_tab(self, tab: ctk.CTkFrame) -> None:
@@ -562,7 +583,8 @@ class DiagnosticApp(ctk.CTk):
         tab.grid_rowconfigure(0, weight=1)
         manual = self._panel(tab, "底盘手动控制", 0, 0)
         ctk.CTkLabel(manual, text="首次按方向键自动进入 MANUAL；按住时以 20 Hz 发送，松手只发送一次零速。", text_color=MUTED, wraplength=470, justify="left").grid(row=1, column=0, columnspan=3, sticky="w", padx=18, pady=(0, 12))
-        self.manual_status = ctk.CTkLabel(manual, text="先连接并同步控制序号", text_color=AMBER)
+        self.manual_status = ctk.CTkLabel(manual, text="先连接并同步控制序号", text_color=AMBER,
+                                         wraplength=450, justify="left")
         self.manual_status.grid(row=2, column=0, columnspan=3, pady=(0, 10))
         self.enter_manual_button = ctk.CTkButton(manual, text="零速握手并进入 MANUAL", command=self._enter_manual, fg_color=BLUE)
         self.enter_manual_button.grid(row=3, column=0, columnspan=3, sticky="ew", padx=18, pady=(0, 14))
@@ -771,6 +793,12 @@ class DiagnosticApp(ctk.CTk):
             self.latest[frame.type] = decoded
             self.received_at[frame.type] = received
             self.last_frames[frame.type] = (frame.sequence, frame.flags)
+            if frame.type == PARAM_VALUE and self.battery_diagnostic_pending:
+                param_id = int(decoded.get("param_id", -1))
+                if param_id in BATTERY_DIAGNOSTIC_PARAMS and decoded.get("value_type") == 2:
+                    self.battery_diagnostic_values[param_id] = int(decoded["value_raw"])
+                    if len(self.battery_diagnostic_values) == len(BATTERY_DIAGNOSTIC_PARAMS):
+                        self._finish_battery_diagnostics()
             if frame.type == TELEM_BASE and self.sequence is None and "last_cmd_seq" in decoded:
                 self.sequence = (int(decoded.get("last_cmd_seq", 0)) + 1) & 0xFF
                 self.seq_label.configure(text=f"控制序号：已同步，下一个 0x{self.sequence:02X}", text_color=GREEN)
@@ -795,12 +823,20 @@ class DiagnosticApp(ctk.CTk):
         description = pending[1] if pending else TYPE_NAMES.get(ref_type, f"0x{ref_type:02X}")
         if frame_type == NACK or int(data.get("status", 0)) != 0:
             if ref_type in (CMD_MANUAL, CMD_MODE, CMD_TWIST):
+                # 在发送停机帧前冻结现场，避免后续遥测/复位覆盖拒绝时的证据。
+                self.last_control_failure_report = (
+                    f"拒绝应答：{data!r}\n" + control_report(
+                        self.latest, self.received_at, time.monotonic(), self.sequence))
                 self._set_manual_ready(False)
                 self.manual_activation_pending = False
                 self._send_manual_neutral()
             self._append_log(f"ERROR {description} 被拒绝：status={data.get('status')} detail=0x{int(data.get('detail', 0)):08X}")
             if ref_type in (CMD_MANUAL, CMD_MODE, CMD_TWIST):
-                self.manual_status.configure(text="底盘命令被拒绝，保持零速并检查诊断", text_color=RED)
+                stamp = self.received_at.get(TELEM_BASE)
+                age = None if stamp is None else time.monotonic() - stamp
+                reason = control_reason(self.latest.get(TELEM_BASE), age)
+                self.manual_status.configure(text=reason + "\n点击左侧“复制遥控诊断”保留现场。", text_color=RED)
+                self._append_log("DIAG  " + self.last_control_failure_report)
         else:
             self._append_log(f"INFO  {description} ACK，SEQ=0x{ref_seq:02X}")
             if (ref_type == CMD_MODE and pending and "MANUAL" in pending[1]
@@ -808,6 +844,42 @@ class DiagnosticApp(ctk.CTk):
                 self._set_manual_ready(True)
                 self.manual_activation_pending = False
                 self.manual_status.configure(text="MANUAL 已确认，当前零速待命", text_color=GREEN)
+
+    def _read_battery_diagnostics(self) -> None:
+        if self.battery_diagnostic_pending:
+            return
+        if self.session is None or self.sequence is None:
+            messagebox.showwarning("尚未就绪", "请连接设备，等待基础状态完成序号同步。")
+            return
+        self.battery_diagnostic_values.clear()
+        self.battery_diagnostic_pending = True
+        # PARAM_GET 成功直接返回 PARAM_VALUE；不建立等待 ACK 的命令项。
+        for param_id, name in BATTERY_DIAGNOSTIC_PARAMS.items():
+            self._send_command(CMD_PARAM_GET, struct.pack("<HBB", param_id, 2, 0),
+                               0, "读取电量诊断：" + name)
+        self.battery_diagnostic_timer = self.after(1500, self._finish_battery_diagnostics)
+
+    def _finish_battery_diagnostics(self) -> None:
+        if not self.battery_diagnostic_pending:
+            return
+        self.battery_diagnostic_pending = False
+        if self.battery_diagnostic_timer is not None:
+            self.after_cancel(self.battery_diagnostic_timer)
+            self.battery_diagnostic_timer = None
+        report = battery_report(self.battery_diagnostic_values, self.latest.get(TELEM_BATTERY))
+        self.clipboard_clear()
+        self.clipboard_append(report)
+        self._append_log("DIAG  " + report)
+        self._append_log("INFO  电量诊断已复制，可直接粘贴；所有查询均为只读")
+
+    def _copy_control_diagnosis(self) -> None:
+        report = control_report(self.latest, self.received_at, time.monotonic(), self.sequence)
+        if self.last_control_failure_report:
+            report = ("最近一次拒绝时的现场（可能早于本次连接）：\n" +
+                      self.last_control_failure_report + "\n\n当前现场：\n" + report)
+        self.clipboard_clear()
+        self.clipboard_append(report)
+        self._append_log("INFO  遥控诊断已复制，可直接粘贴；复制操作未发送命令或清除故障")
 
     def _next_sequence(self) -> int:
         if self.sequence is None:

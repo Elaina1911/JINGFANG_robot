@@ -7,6 +7,8 @@
 #include "app.h"
 
 #include "app_config.h"
+#include "battery.h"
+#include "charge_control.h"
 #include "chassis_command_mailbox.h"
 #include "chassis_controller.h"
 #include "cmsis_os2.h"
@@ -98,6 +100,60 @@ static bool App_GetWheelFeedback(WheelSpeedFeedbackSnapshot *feedback)
 #endif
 }
 
+static bool App_SampleFresh(uint32_t now_ms, uint32_t sample_ms, uint32_t timeout_ms)
+{
+  const int32_t age = (int32_t)(now_ms - sample_ms);
+  return (age <= 0) || ((uint32_t)age < timeout_ms);
+}
+
+/** @brief 充电通路维护先于底盘/升降输出；本任务是唯一普通 GPIO 写入者。 */
+static void App_UpdateCharging(uint32_t now_ms)
+{
+  BatterySnapshot battery = {0};
+  ChassisCommandSnapshot command = {0};
+  WheelSpeedFeedbackSnapshot wheels = {0};
+  LiftActuatorSnapshot lift = {0};
+  const RobotStateSnapshot robot = RobotState_GetSnapshot(now_ms);
+  ChargeControlInput input = {0};
+  if (Battery_GetSnapshot(now_ms, &battery))
+  {
+    input.samples_valid = (battery.valid_mask == 3U) &&
+        App_SampleFresh(now_ms, battery.latest_sample_time_ms[0], APP_CHARGE_SAMPLE_TIMEOUT_MS) &&
+        App_SampleFresh(now_ms, battery.latest_sample_time_ms[1], APP_CHARGE_SAMPLE_TIMEOUT_MS);
+    const bool was_enabled = (ChargeControl_GetStatus(now_ms) & CHARGE_STATUS_ENABLED) != 0U;
+    const uint16_t threshold = was_enabled ? APP_CHARGE_INPUT_RELEASE_MV : APP_CHARGE_INPUT_ENABLE_MV;
+    input.input_present = (battery.flags & BATTERY_FLAG_INPUT_PRESENT) != 0U &&
+        battery.latest_voltage_mv[BATTERY_CHANNEL_CHARGE] >= threshold;
+  }
+  if (ChassisCommandMailbox_Read(&command))
+  {
+    const bool fresh = App_SampleFresh(now_ms, command.command.sample_time_ms,
+                                       RobotState_GetCommandTimeout());
+    const bool nonzero = command.command.twist.linear_mm_per_s != 0 ||
+                         command.command.twist.angular_mrad_per_s != 0;
+    input.command_idle = !(fresh && nonzero);
+  }
+  if (App_GetWheelFeedback(&wheels))
+  {
+    input.wheels_stopped = wheels.valid_mask == WHEEL_ID_ALL_MASK &&
+        App_SampleFresh(now_ms, wheels.sample_time_ms, APP_WHEEL_SPEED_CONTROLLER_FEEDBACK_TIMEOUT_MS);
+    for (uint32_t i = 0U; i < WHEEL_ID_COUNT; ++i)
+    {
+      if (wheels.rpm_milli[i] > APP_CHARGE_STOPPED_RPM_MILLI ||
+          wheels.rpm_milli[i] < -APP_CHARGE_STOPPED_RPM_MILLI)
+      { input.wheels_stopped = false; }
+    }
+  }
+  if (LiftActuator_GetSnapshot(now_ms, &lift))
+  {
+    input.lift_idle = lift.actual_action == LIFT_ACTUATOR_ACTION_STOP &&
+        (lift.requested_action == LIFT_ACTUATOR_ACTION_STOP ||
+         lift.command_age_ms >= lift.hold_ms);
+  }
+  input.standby = robot.state == ROBOT_STATE_STANDBY && !robot.estop_latched;
+  ChargeControl_Update(&input, now_ms);
+}
+
 /**
  * @brief 将 IMU 最新姿态转换为控制器需要的 mdeg 航向反馈。
  * @note 只有包含姿态帧且样本时间非零时才标记有效；控制器仍会再次检查年龄。
@@ -168,7 +224,7 @@ static void App_RunControlCycle(ChassisController *controller,
   }
 
   if ((controller == NULL) ||
-      !command_ok || !feedback_ok)
+      !command_ok || !feedback_ok || !ChargeControl_IsMotionReady(now_ms))
   {
     if (controller != NULL)
     {
@@ -238,6 +294,11 @@ void App_Run(void *argument)
     .obstacle_health_blocks_motion = APP_TOF_HEALTH_BLOCKS_MOTION,
     .obstacle_front_blocks_motion = APP_TOF_OBSTACLE_BLOCKS_MOTION
   };
+  static const ChargeControlConfig charge_config = {
+    .qualify_ms = APP_CHARGE_QUALIFY_MS,
+    .update_timeout_ms = APP_CHARGE_CONTROL_TIMEOUT_MS,
+    .off_settle_ms = APP_CHARGE_MOS_OFF_SETTLE_MS
+  };
   static const ObstacleConfig obstacle_config = {
     .poll_period_ms = APP_OBSTACLE_POLL_PERIOD_MS,
     .sample_timeout_ms = APP_OBSTACLE_SAMPLE_TIMEOUT_MS,
@@ -281,6 +342,15 @@ void App_Run(void *argument)
     .report_flags = APP_IMU_REPORT_FLAGS,
     .return_rate_code = APP_IMU_RETURN_RATE_CODE
   };
+  static const BatteryConfig battery_config = {
+    .reference_mv = APP_BATTERY_REFERENCE_MV,
+    .low_mv = APP_BATTERY_LOW_MV,
+    .critical_mv = APP_BATTERY_CRITICAL_MV,
+    .recovery_mv = APP_BATTERY_RECOVERY_MV,
+    .charge_present_mv = APP_BATTERY_CHARGE_PRESENT_MV,
+    .charge_release_mv = APP_BATTERY_CHARGE_RELEASE_MV,
+    .alarm_confirm_batches = APP_BATTERY_ALARM_CONFIRM_BATCHES
+  };
   /** 下一次唤醒的内核 tick，用于保持固定周期而避免相对延时漂移。 */
   uint32_t next_wakeup;
   /** 本次循环采样的本地毫秒时间戳。 */
@@ -299,6 +369,11 @@ void App_Run(void *argument)
   }
   if (!RobotState_ConfigureMotionSafety(&motion_safety_policy))
   {
+    Platform_Panic();
+  }
+  if (!ChargeControl_Init(&charge_config, Platform_TimeMilliseconds()))
+  {
+    RobotState_RaiseFault(ROBOT_FAULT_HARDWARE);
     Platform_Panic();
   }
   if (!MotorOutput_Init(APP_MOTOR_LEFT_DIRECTION_INVERTED,
@@ -332,6 +407,11 @@ void App_Run(void *argument)
     Platform_Panic();
   }
 #endif
+  if (!Battery_Start(&battery_config))
+  {
+    RobotState_RaiseFault(ROBOT_FAULT_INTERNAL);
+    Platform_Panic();
+  }
   if (!Communication_Start(APP_PROTOCOL_MAX_FRAGMENT_SIZE))
   {
     RobotState_RaiseFault(ROBOT_FAULT_COMMUNICATION);
@@ -356,12 +436,25 @@ void App_Run(void *argument)
     now_ms = Platform_TimeMilliseconds();
     /* 先推进故障状态，再采样反馈，执行唯一控制主链，最后复核安全闸门。 */
     RobotState_Update(now_ms);
-    LiftActuator_Update(now_ms, App_LiftSafetyStopRequired(now_ms));
 #if (APP_WHEEL_FEEDBACK_SOURCE == APP_WHEEL_FEEDBACK_MT6701)
     MagneticEncoder_Update(now_ms);
 #else
     Encoder_Update(now_ms);
 #endif
+    App_UpdateCharging(now_ms);
+    const bool lift_safety_stop = App_LiftSafetyStopRequired(now_ms);
+    if (lift_safety_stop || ChargeControl_IsMotionReady(now_ms))
+    {
+      LiftActuator_Update(now_ms, lift_safety_stop);
+    }
+    else
+    {
+      LiftActuatorSnapshot lift = {0};
+      /* RC 等待期间保留尚未执行的请求，TTL 仍正常流逝，不恢复旧方向。 */
+      if (!LiftActuator_GetSnapshot(now_ms, &lift) ||
+          lift.actual_action != LIFT_ACTUATOR_ACTION_STOP)
+      { LiftActuator_Update(now_ms, true); }
+    }
     App_RunControlCycle(&chassis_controller, now_ms);
     MotorOutput_EnforceSafety(now_ms);
 

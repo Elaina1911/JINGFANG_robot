@@ -57,6 +57,11 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Firmware/App/Src/app.c
+    Firmware/Services/Src/battery.c
+    Firmware/Services/Src/charge_control.c
+    Firmware/Platform/Src/platform_charge.c
+    Firmware/Services/Src/battery_monitor.c
+    Firmware/Platform/Src/platform_battery.c
     Firmware/Platform/Src/platform.c
     Firmware/Platform/Src/platform_crc.c
     Firmware/Platform/Src/platform_i2c.c

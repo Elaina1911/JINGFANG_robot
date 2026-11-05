@@ -73,6 +73,25 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(result.level, HealthLevel.NOTICE)
         self.assertEqual(fields["voltage_mv"].level, HealthLevel.NORMAL)
 
+    def test_battery_voltage_estimate_and_unknown_fields(self) -> None:
+        result, fields = diagnose_battery({
+            "voltage_mv": 12000, "soc_x10": 800, "battery_flags": 0xA8,
+            "battery_state": 0, "current_ma": -32768, "temp_cdeg": -32768,
+        })
+        self.assertEqual(result.level, HealthLevel.NOTICE)
+        self.assertEqual(fields["soc_x10"].label, "估算")
+        self.assertEqual(fields["current_ma"].label, "未测量")
+        self.assertEqual(fields["battery_state"].label, "未知")
+
+    def test_battery_partial_adc_failure_is_error(self) -> None:
+        result, fields = diagnose_battery({
+            "voltage_mv": 12000, "soc_x10": 800, "battery_flags": 0xC8,
+        })
+        self.assertEqual(result.level, HealthLevel.ERROR)
+        self.assertEqual(fields["battery_flags"].label, "采样故障")
+        _, fields = diagnose_battery({"soc_x10": 65535, "battery_flags": 0x40})
+        self.assertEqual(fields["soc_x10"].label, "未知")
+
     def test_lift_invalid_action_is_error(self) -> None:
         result, fields = diagnose_lift({
             "status_flags": 0x01, "actual_action": 9,

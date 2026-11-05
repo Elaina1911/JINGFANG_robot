@@ -3,6 +3,8 @@
 #include <stdint.h>
 
 #include "app_config.h"
+#include "battery.h"
+#include "charge_control.h"
 #include "chassis_kinematics.h"
 #include "encoder.h"
 #include "imu.h"
@@ -105,9 +107,10 @@ bool Communication_SendBaseState(uint32_t now_ms)
 {
   uint8_t payload[24];
   RobotStateSnapshot robot_snapshot;
-  WheelSpeedFeedbackSnapshot wheel_feedback;
-  ImuSnapshot imu_snapshot;
-  ObstacleSnapshot obstacle_snapshot;
+  WheelSpeedFeedbackSnapshot wheel_feedback = {0};
+  ImuSnapshot imu_snapshot = {0};
+  ObstacleSnapshot obstacle_snapshot = {0};
+  BatterySnapshot battery_snapshot = {0};
   uint32_t last_cmd_age_ms;
   uint16_t last_cmd_age_u16;
   uint16_t last_cmd_seq_u16;
@@ -158,6 +161,11 @@ bool Communication_SendBaseState(uint32_t now_ms)
        APP_OBSTACLE_SAMPLE_TIMEOUT_MS))
   {
     link_status |= UINT8_C(0x20);
+  }
+  if (Battery_GetSnapshot(now_ms, &battery_snapshot) &&
+      ((battery_snapshot.flags & BATTERY_FLAG_ONLINE) != 0U))
+  {
+    link_status |= UINT8_C(0x40);
   }
 
   Communication_WriteU32Le(&payload[0], now_ms);
@@ -486,6 +494,34 @@ bool Communication_SendLiftState(uint32_t now_ms)
                                   payload, sizeof(payload));
 }
 
+/** @brief 固定 16B 电池帧；无测量能力的字段使用明确的未知哨兵。 */
+bool Communication_SendBattery(uint32_t now_ms)
+{
+  uint8_t payload[16] = {0};
+  BatterySnapshot snapshot = {.soc_x10 = UINT16_MAX,
+                               .flags = BATTERY_FLAG_SAMPLE_FAULT};
+  if (!Battery_GetSnapshot(now_ms, &snapshot))
+  {
+    snapshot = (BatterySnapshot){.soc_x10 = UINT16_MAX,
+                                  .flags = BATTERY_FLAG_SAMPLE_FAULT};
+  }
+  Communication_WriteU32Le(&payload[0], snapshot.sample_time_ms[BATTERY_CHANNEL_PACK]);
+  const uint16_t charge_status = ChargeControl_GetStatus(now_ms);
+  const bool charge_enabled = (charge_status & CHARGE_STATUS_ENABLED) != 0U;
+  if (charge_enabled) { snapshot.flags |= BATTERY_FLAG_CHARGE_ENABLED; }
+  Communication_WriteU16Le(&payload[4],
+      (snapshot.flags & BATTERY_FLAG_ONLINE) ? snapshot.voltage_mv[0] : 0U);
+  Communication_WriteI16Le(&payload[6], INT16_MIN); /* 电流未测量 */
+  Communication_WriteU16Le(&payload[8], snapshot.soc_x10);
+  payload[10] = charge_enabled ? 2U : 0U; /* 2=充电通路使能；不能确认电流或已充满 */
+  if ((charge_status & (CHARGE_STATUS_GPIO_ERROR | CHARGE_STATUS_CONTROL_STALE)) != 0U)
+  { payload[10] = 4U; }
+  payload[11] = snapshot.flags;
+  Communication_WriteI16Le(&payload[12], INT16_MIN); /* 温度未测量 */
+  return Communication_SendFrame(CHASSIS_PROTOCOL_TELEM_BATTERY,
+      CHASSIS_PROTOCOL_FLAG_RESPONSE, payload, sizeof(payload));
+}
+
 /** @brief 按 uint32_t tick 回绕安全地计算距离截止时间的剩余毫秒数。 */
 static uint32_t Communication_TimeUntil(uint32_t now_ms, uint32_t deadline_ms)
 {
@@ -536,6 +572,11 @@ void Communication_SendDueTelemetry(uint32_t now_ms)
     communication_context.next_tof_ms = now_ms +
         communication_context.telemetry_tof_period_ms;
   }
+  if ((int32_t)(now_ms - communication_context.next_battery_ms) >= 0)
+  {
+    (void)Communication_SendBattery(now_ms);
+    communication_context.next_battery_ms = now_ms + APP_TELEMETRY_BATTERY_PERIOD_MS;
+  }
 
 }
 
@@ -557,5 +598,6 @@ uint32_t Communication_NextTelemetryWaitMs(uint32_t now_ms)
   wait_ms = Communication_MinWait(
       wait_ms,
       Communication_TimeUntil(now_ms, communication_context.next_tof_ms));
-  return wait_ms;
+  return Communication_MinWait(wait_ms,
+      Communication_TimeUntil(now_ms, communication_context.next_battery_ms));
 }

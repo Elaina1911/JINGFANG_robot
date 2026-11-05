@@ -3,6 +3,8 @@
 #include <stdint.h>
 
 #include "app_config.h"
+#include "battery.h"
+#include "charge_control.h"
 
 /**
  * @file communication_parameters.c
@@ -99,7 +101,6 @@ bool Communication_HandleParamGet(const ChassisProtocolEvent *event,
   uint8_t value_flags = COMMUNICATION_PARAM_VALUE_FLAG_APPLIED;
   uint32_t value_raw = 0U;
 
-  (void)now_ms;
   if ((event == NULL) || (response_status == NULL))
   {
     return false;
@@ -163,6 +164,66 @@ bool Communication_HandleParamGet(const ChassisProtocolEvent *event,
       value_raw = APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM;
       value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
       break;
+
+    case COMMUNICATION_PARAM_BATTERY_LOW:
+      value_type = 2U;
+      value_raw = APP_BATTERY_LOW_MV;
+      value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
+      break;
+
+    case COMMUNICATION_PARAM_BATTERY_CRITICAL:
+      value_type = 2U;
+      value_raw = APP_BATTERY_CRITICAL_MV;
+      value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
+      break;
+
+    case COMMUNICATION_PARAM_CHARGE_CONTROL_STATUS:
+      value_type = 2U;
+      value_raw = ChargeControl_GetStatus(now_ms);
+      value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
+      break;
+
+    case COMMUNICATION_PARAM_ADC_REFERENCE_MV:
+      value_type = 2U;
+      value_raw = APP_BATTERY_REFERENCE_MV;
+      value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
+      break;
+
+    case COMMUNICATION_PARAM_BATTERY_ADC_RAW:
+    case COMMUNICATION_PARAM_CHARGE_ADC_RAW:
+    case COMMUNICATION_PARAM_BATTERY_ADC_STATUS:
+    case COMMUNICATION_PARAM_BATTERY_SAMPLE_AGE:
+    case COMMUNICATION_PARAM_CHARGE_VOLTAGE_MV:
+    {
+      BatterySnapshot snapshot = {.soc_x10 = UINT16_MAX,
+                                   .flags = BATTERY_FLAG_SAMPLE_FAULT};
+      const bool readable = Battery_GetSnapshot(now_ms, &snapshot);
+      value_type = 2U;
+      value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
+      /* 无效 raw/电压/年龄使用 65535，不能用旧值冒充当前采样。 */
+      value_raw = UINT16_MAX;
+      if (param_id == COMMUNICATION_PARAM_BATTERY_ADC_STATUS)
+      {
+        value_raw = readable ? ((uint16_t)snapshot.valid_mask << 8U) | snapshot.flags :
+                               BATTERY_FLAG_SAMPLE_FAULT;
+      }
+      else if (readable)
+      {
+        if ((param_id == COMMUNICATION_PARAM_BATTERY_ADC_RAW) &&
+            ((snapshot.valid_mask & 1U) != 0U))
+        { value_raw = snapshot.raw[BATTERY_CHANNEL_PACK]; }
+        else if ((param_id == COMMUNICATION_PARAM_CHARGE_ADC_RAW) &&
+                 ((snapshot.valid_mask & 2U) != 0U))
+        { value_raw = snapshot.raw[BATTERY_CHANNEL_CHARGE]; }
+        else if ((param_id == COMMUNICATION_PARAM_BATTERY_SAMPLE_AGE) &&
+                 ((snapshot.valid_mask & 1U) != 0U))
+        { value_raw = Communication_ComputeSampleAgeMs(now_ms, snapshot.sample_time_ms[0]); }
+        else if ((param_id == COMMUNICATION_PARAM_CHARGE_VOLTAGE_MV) &&
+                 ((snapshot.valid_mask & 2U) != 0U))
+        { value_raw = snapshot.voltage_mv[BATTERY_CHANNEL_CHARGE]; }
+      }
+      break;
+    }
 
     case COMMUNICATION_PARAM_COMMAND_TIMEOUT:
       value_type = 2U;
@@ -318,6 +379,15 @@ bool Communication_HandleParamSet(const ChassisProtocolEvent *event,
     case COMMUNICATION_PARAM_TOF_FRONT_RELEASE:
     case COMMUNICATION_PARAM_TOF_SIDE_STOP:
     case COMMUNICATION_PARAM_TOF_SIDE_RELEASE:
+    case COMMUNICATION_PARAM_BATTERY_LOW:
+    case COMMUNICATION_PARAM_BATTERY_CRITICAL:
+    case COMMUNICATION_PARAM_BATTERY_ADC_RAW:
+    case COMMUNICATION_PARAM_CHARGE_ADC_RAW:
+    case COMMUNICATION_PARAM_ADC_REFERENCE_MV:
+    case COMMUNICATION_PARAM_BATTERY_ADC_STATUS:
+    case COMMUNICATION_PARAM_BATTERY_SAMPLE_AGE:
+    case COMMUNICATION_PARAM_CHARGE_VOLTAGE_MV:
+    case COMMUNICATION_PARAM_CHARGE_CONTROL_STATUS:
       writable = false;
       break;
 

@@ -15,7 +15,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                       8U /**< v8：正式通信默认统一为 USART3，UART8 仅保留备用。 */
+#define APP_CONFIG_VERSION                      10U /**< v10：自动控制 PG6 充电通路，轮速 PID 1000/20/0。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -46,8 +46,8 @@
 #define APP_WHEEL_CIRCUMFERENCE_MM             408 /**< 控制运动学使用的实测轮周长，单位 mm。 */
 #define APP_TRACK_WIDTH_MM                     300 /**< 左右动力轮接触点间距，单位 mm。 */
 #define APP_WHEEL_SPEED_CONTROLLER_FEEDBACK_TIMEOUT_MS 100U /**< 轮速反馈最大允许年龄，单位 ms。 */
-#define APP_WHEEL_SPEED_CONTROLLER_KP          2000 /**< 轮速 PID 比例增益，实际值除以 10000；采用最新实车调参结果。 */
-#define APP_WHEEL_SPEED_CONTROLLER_KI            40 /**< 轮速 PID 离散积分增益，实际值除以 10000；控制周期为 10 ms。 */
+#define APP_WHEEL_SPEED_CONTROLLER_KP          1000 /**< 轮速 PID 比例增益，实际值除以 10000；采用最新实车调参结果。 */
+#define APP_WHEEL_SPEED_CONTROLLER_KI            20 /**< 轮速 PID 离散积分增益，实际值除以 10000；控制周期为 10 ms。 */
 #define APP_WHEEL_SPEED_CONTROLLER_KD             0 /**< 轮速 PID 微分增益，实际值除以 10000。 */
 #define APP_WHEEL_SPEED_CONTROLLER_START_DUTY  4500 /**< 非零目标首次进入或换向时的起步前馈，4500 表示 45%。 */
 #define APP_WHEEL_SPEED_CONTROLLER_OUTPUT_MIN  -10000 /**< 轮速 PID 最小输出，-10000 表示反向 100%。 */
@@ -127,10 +127,32 @@
 #define APP_OBSTACLE_SAMPLE_TIMEOUT_MS        150U /**< 单路样本最大允许年龄，单位 ms。 */
 #define APP_OBSTACLE_RECOVERY_INITIAL_DELAY_MS 500U /**< ToF 启动/读错后的初始退避，单位 ms。 */
 #define APP_OBSTACLE_RECOVERY_MAX_DELAY_MS   5000U /**< ToF 指数退避最大值，单位 ms。 */
-#define APP_OBSTACLE_FRONT_STOP_DISTANCE_MM    100U /**< 左前/中前/右前进入阻挡的距离阈值，单位 mm；10 cm 内判定前方障碍。 */
-#define APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM 150U /**< 前方三路解除阻挡的滞回阈值，单位 mm；退到 15 cm 外才解除。 */
-#define APP_OBSTACLE_SIDE_STOP_DISTANCE_MM     200U /**< 左右正侧向进入阻挡的距离阈值，单位 mm。 */
-#define APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM  300U /**< 左右正侧向解除阻挡的滞回阈值，单位 mm。 */
+#define APP_OBSTACLE_FRONT_STOP_DISTANCE_MM     50U /**< 左前/中前/右前进入阻挡的距离阈值，单位 mm。 */
+#define APP_OBSTACLE_FRONT_RELEASE_DISTANCE_MM  51U /**< 前方三路距离大于 50 mm 时解除阻挡。 */
+#define APP_OBSTACLE_SIDE_STOP_DISTANCE_MM      50U /**< 左右正侧向进入阻挡的距离阈值，单位 mm。 */
+#define APP_OBSTACLE_SIDE_RELEASE_DISTANCE_MM   51U /**< 左右正侧向距离大于 50 mm 时解除阻挡。 */
+/** @} */
+
+/** @name 3S 锂电电压诊断（试车参数，告警不自动停车）
+ * @{ */
+#define APP_BATTERY_SAMPLE_PERIOD_MS            20U /**< 32 个样本约 640 ms。 */
+#define APP_BATTERY_SAMPLE_TIMEOUT_MS         2000U
+#define APP_BATTERY_RETRY_MS                  1000U
+#define APP_BATTERY_REFERENCE_MV              3300U /**< 待万用表标定。 */
+#define APP_BATTERY_LOW_MV                   10800U
+#define APP_BATTERY_CRITICAL_MV              10200U
+#define APP_BATTERY_RECOVERY_MV                300U
+#define APP_BATTERY_ALARM_CONFIRM_BATCHES        3U
+#define APP_BATTERY_CHARGE_PRESENT_MV        11500U /**< 仅表示外部输入有电。 */
+#define APP_BATTERY_CHARGE_RELEASE_MV        11000U
+/** 充电使能需在新鲜采样与待机/静止条件下连续确认；退出条件立即关断。 */
+#define APP_CHARGE_QUALIFY_MS                   500U
+#define APP_CHARGE_SAMPLE_TIMEOUT_MS            100U
+#define APP_CHARGE_CONTROL_TIMEOUT_MS           100U
+#define APP_CHARGE_MOS_OFF_SETTLE_MS             50U /**< Q6 栅极 10k/1uF，关断至少等待 5 个 RC。 */
+#define APP_CHARGE_INPUT_ENABLE_MV            13000U /**< IP2365 欠压点 12.75 V，启动留 250 mV 余量。 */
+#define APP_CHARGE_INPUT_RELEASE_MV           12750U /**< 低于欠压点立即关闭 PG6。 */
+#define APP_CHARGE_STOPPED_RPM_MILLI           1000 /**< 轮速绝对值 ≤1 rpm 视为静止。 */
 /** @} */
 
 /** @name 通信轮询与遥测节拍
@@ -140,6 +162,7 @@
 #define APP_TELEMETRY_WHEEL_ODOM_PERIOD_MS     20U /**< 轮速/里程计遥测周期，单位 ms。 */
 #define APP_TELEMETRY_IMU_PERIOD_MS            20U /**< IMU 遥测周期，单位 ms。 */
 #define APP_TELEMETRY_TOF_PERIOD_MS            50U /**< ToF 遥测周期，单位 ms。 */
+#define APP_TELEMETRY_BATTERY_PERIOD_MS      1000U /**< 电池快照遥测周期，单位 ms。 */
 /** @} */
 
 /** @name AB 霍尔反馈标定
@@ -223,6 +246,20 @@
     (APP_TELEMETRY_IMU_PERIOD_MS == 0U) || \
     (APP_TELEMETRY_TOF_PERIOD_MS == 0U)
 #error "APP communication periods must be non-zero"
+#endif
+
+#if (APP_BATTERY_SAMPLE_PERIOD_MS == 0U) || \
+    (APP_BATTERY_SAMPLE_TIMEOUT_MS <= APP_BATTERY_SAMPLE_PERIOD_MS * 32U) || \
+    (APP_BATTERY_RETRY_MS == 0U) || (APP_TELEMETRY_BATTERY_PERIOD_MS == 0U)
+#error "APP battery timing is invalid"
+#endif
+
+#if (APP_CHARGE_QUALIFY_MS == 0U) || \
+    (APP_CHARGE_SAMPLE_TIMEOUT_MS <= APP_BATTERY_SAMPLE_PERIOD_MS) || \
+    (APP_CHARGE_CONTROL_TIMEOUT_MS <= APP_SYSTEM_PERIOD_MS) || \
+    (APP_CHARGE_MOS_OFF_SETTLE_MS < 50U) || (APP_CHARGE_STOPPED_RPM_MILLI < 0) || \
+    (APP_CHARGE_INPUT_ENABLE_MV <= APP_CHARGE_INPUT_RELEASE_MV)
+#error "APP charge timing is invalid"
 #endif
 
 #if (APP_ENCODER_POLE_PAIRS == 0U) || (APP_ENCODER_GEAR_RATIO == 0U) || \

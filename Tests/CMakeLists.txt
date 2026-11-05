@@ -6,6 +6,42 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 enable_testing()
 
+add_executable(charge_control_test charge_control_test.c
+    ../Firmware/Services/Src/charge_control.c)
+target_include_directories(charge_control_test PRIVATE
+    ../Firmware/Services/Inc ../Firmware/Platform/Inc)
+add_test(NAME charge_control_test COMMAND charge_control_test)
+
+add_executable(app_charge_interlock_test app_charge_interlock_test.c
+    ../Firmware/App/Src/app.c ../Firmware/Services/Src/charge_control.c
+    ../Firmware/Services/Src/robot_state.c ../Firmware/Services/Src/chassis_command_mailbox.c)
+target_include_directories(app_charge_interlock_test BEFORE PRIVATE HostStubs
+    ../Firmware/App/Inc ../Firmware/Control/Inc ../Firmware/Services/Inc
+    ../Firmware/Platform/Inc ../Firmware/Devices/Encoder/Inc
+    ../Firmware/Devices/MT6701/Inc ../Firmware/Devices/IMU/Inc)
+add_test(NAME app_charge_interlock_test COMMAND app_charge_interlock_test)
+
+add_executable(battery_monitor_test battery_monitor_test.c
+    ../Firmware/Services/Src/battery_monitor.c)
+target_include_directories(battery_monitor_test PRIVATE ../Firmware/Services/Inc)
+add_test(NAME battery_monitor_test COMMAND battery_monitor_test)
+
+add_executable(battery_service_test battery_service_test.c
+    ../Firmware/Services/Src/battery.c ../Firmware/Services/Src/battery_monitor.c)
+target_include_directories(battery_service_test BEFORE PRIVATE HostStubs
+    ../Firmware/Services/Inc ../Firmware/App/Inc ../Firmware/Platform/Inc)
+add_test(NAME battery_service_test COMMAND battery_service_test)
+
+add_executable(battery_telemetry_test battery_telemetry_test.c
+    ../Firmware/Services/Src/communication_telemetry.c
+    ../Firmware/Control/Src/chassis_kinematics.c)
+target_include_directories(battery_telemetry_test BEFORE PRIVATE HostStubs
+    ../Firmware/App/Inc ../Firmware/Control/Inc ../Firmware/Services/Inc
+    ../Firmware/Services/Src ../Firmware/Protocol/Inc ../Firmware/Platform/Inc
+    ../Firmware/Devices/IMU/Inc ../Firmware/Devices/Encoder/Inc
+    ../Firmware/Devices/MT6701/Inc)
+add_test(NAME battery_telemetry_test COMMAND battery_telemetry_test)
+
 add_executable(robot_state_test
     robot_state_test.c
     ../Firmware/Services/Src/robot_state.c

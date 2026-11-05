@@ -121,5 +121,13 @@ void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 2 */
+void ChargeMos_EmergencyOff(void)
+{
+  if (__HAL_RCC_GPIOG_IS_CLK_ENABLED())
+  {
+    CHARGE_MOS_EN_GPIO_Port->BSRR = (uint32_t)CHARGE_MOS_EN_Pin << 16U;
+    __DSB();
+  }
+}
 
 /* USER CODE END 2 */

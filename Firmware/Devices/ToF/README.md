@@ -60,8 +60,8 @@ Each sensor is on an independent I2C bus, so all five remain at the default
 - VL53L0X timing budget: 33 ms.
 - VL53L1X: Long mode, 33 ms timing budget, 40 ms inter-measurement.
 - Obstacle task poll period: 10 ms; sample timeout: 150 ms.
-- Left-front/front-center/right-front stop/release: 300/400 mm; the two
-  side-facing sensors use 200/300 mm.
+- All five sensors become blocked at `<=50 mm` and release at `>=51 mm`,
+  which implements the requested strict `>50 mm` release boundary.
 - Three consecutive bus/API read failures trigger XSHUT recovery.
 - Recovery delay starts at 500 ms and exponentially backs off to 5 s.
 - A completed invalid optical measurement is immediately unavailable. Its raw

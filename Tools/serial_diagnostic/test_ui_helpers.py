@@ -5,7 +5,7 @@ import struct
 import unittest
 
 from app import (
-    CMD_MANUAL, DiagnosticApp, TELEM_BASE, TELEM_MOTOR, TELEM_TOF,
+    CMD_MANUAL, DiagnosticApp, TELEM_BASE, TELEM_MOTOR, TELEM_TOF, TELEM_BATTERY,
     explain_serial_error,
     format_bitfield, format_value, manual_session_ready,
     port_display_name, port_sort_key,
@@ -13,6 +13,21 @@ from app import (
 
 
 class UiHelperTest(unittest.TestCase):
+    def test_battery_unknowns_are_not_rendered_as_measurements(self) -> None:
+        self.assertEqual(format_value("current_ma", -32768, TELEM_BATTERY), "未知（未测量）")
+        self.assertEqual(format_value("temp_cdeg", -32768, TELEM_BATTERY), "未知（未测量）")
+        self.assertEqual(format_value("soc_x10", 65535, TELEM_BATTERY), "未知")
+        text = format_bitfield(TELEM_BATTERY, "battery_flags", 0xE8)
+        self.assertIn("充电输入有电", text)
+        self.assertIn("电量为电压估算", text)
+        self.assertIn("ADC 采样故障", text)
+
+    def test_charge_enable_is_not_presented_as_measured_current(self) -> None:
+        text = format_bitfield(TELEM_BATTERY, "battery_flags", 0x04)
+        self.assertIn("充电通路已使能", text)
+        self.assertIn("非电流确认", text)
+        self.assertIn("通路使能", format_value("battery_state", 2, TELEM_BATTERY))
+
     def test_manual_session_allows_nonblocking_tof_fault(self) -> None:
         self.assertTrue(manual_session_ready({
             "mode": 2, "robot_state": 1, "active_faults": 0x20,

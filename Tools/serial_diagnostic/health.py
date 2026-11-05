@@ -271,6 +271,14 @@ def diagnose_battery(data: Mapping[str, Any]) -> tuple[HealthResult, dict[str, H
         HealthLevel.ERROR, "异常", "电池电压为零或无效")
     fields["soc_x10"] = NORMAL if 0 <= soc <= 1000 else _result(
         HealthLevel.ERROR, "越界", "SoC 不在 0..100% 范围")
+    if soc == 65535:
+        fields["soc_x10"] = _result(HealthLevel.NOTICE, "未知", "尚无有效电量估算")
+    elif flags & 0x80 and 0 <= soc <= 1000:
+        fields["soc_x10"] = _result(
+            HealthLevel.NOTICE, "估算", "3S 电压估算；负载及充电会影响准确度")
+    for field in ("current_ma", "temp_cdeg"):
+        if data.get(field) == -32768:
+            fields[field] = _result(HealthLevel.NOTICE, "未测量", "硬件尚无该测量值")
     if state not in (0, 1, 2, 3, 4):
         fields["battery_state"] = _result(HealthLevel.ERROR, "越界", "未知电池状态")
     elif state == 4:
@@ -285,11 +293,14 @@ def diagnose_battery(data: Mapping[str, Any]) -> tuple[HealthResult, dict[str, H
         fields["battery_flags"] = _result(HealthLevel.ERROR, "电量危急", "CRITICAL 已置位")
     elif not (flags & 0x08):
         fields["battery_flags"] = _result(HealthLevel.ERROR, "离线", "ONLINE 位未置位")
+    elif flags & 0x40:
+        fields["battery_flags"] = _result(
+            HealthLevel.ERROR, "采样故障", "电池或充电输入 ADC 采样失败/过期")
     elif flags & 0x01:
         fields["battery_flags"] = _result(HealthLevel.NOTICE, "低电量", "LOW 已置位")
     else:
         fields["battery_flags"] = NORMAL
-    return _worst(*fields.values()), fields
+    return _worst(fields["battery_flags"], *fields.values()), fields
 
 
 def diagnose_frame(frame_type: int, data: Mapping[str, Any],

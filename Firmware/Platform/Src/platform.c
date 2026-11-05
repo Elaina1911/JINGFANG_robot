@@ -8,6 +8,7 @@
 
 #include "cmsis_os2.h"
 #include "i2c.h"
+#include "gpio.h"
 #include "main.h"
 #include "platform_crc.h"
 #include "platform_i2c.h"
@@ -71,6 +72,7 @@ uint32_t Platform_MillisecondsToKernelTicks(uint32_t milliseconds)
  */
 void Platform_Panic(void)
 {
+  ChargeMos_EmergencyOff();
   Platform_PanicStopOutputs();
   __disable_irq();
   for (;;)

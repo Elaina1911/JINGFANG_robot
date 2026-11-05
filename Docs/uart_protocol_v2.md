@@ -31,8 +31,8 @@
 - 当前配置：921600（USART3，PB10/PB11，8N1）
 - 兼容低速调试：115200（只适合紧凑遥测）
 
-当前只发送底盘命令、基础状态、odom、IMU、ToF 和故障事件；电池 TYPE 保留但在
-采样硬件接入前不调度、不发送。921600 为当前链路配置，能为 DMA 抖动和后续字段
+当前发送基础状态、odom、IMU、ToF、电机/升降诊断及每秒一帧电池遥测；故障事件
+目前不主动发送，故障从基础状态读取。921600 为当前链路配置，能为 DMA 抖动和后续字段
 保留余量。
 
 ## 帧头
@@ -859,7 +859,7 @@ WAIT_BASE
 - 运行时写入始终立即生效，因此不设置 `APPLY_NOW` 也不会进入暂存状态；
 - 当前没有非易失参数存储，设置 `SAVE` 会返回 `NACK(status=DENIED)`，不会伪报 `PERSISTED`；
 - 设置 `VERIFY` 后返回 `PARAM_VALUE` 回读当前值；未设置时只返回常规 `ACK`（如果请求了 `ACK_REQ`）；
-- 轮距、轮半径、方向和 ToF 阈值目前仅可读，PID、电池阈值等尚未注册到下位机参数服务，不应作为可用参数调用。
+- 轮距、轮半径、方向、ToF 阈值、电池阈值 `0x0040/0x0041` 及 ADC/充电诊断 `0x0042..0x0048` 仅可读；PID 尚未注册到主线参数服务。
 
 #### 2.4 `CMD_PARAM_GET` `0x13`
 
@@ -1209,18 +1209,19 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 
 #### 3.5 `TELEM_BATTERY` `0x84`
 
-该 TYPE 为协议编号兼容而保留。当前工程尚未接入电压、电流和电量采样，因此不会
-调度或发送占位电池帧；接入真实采样模块后再启用。
+主线每 1000 ms 发送。电压来自 PF13/ADC2，SOC 为用户确认的三串锂电电压估算。
+PF10/ADC3 用于充电输入存在检测。无效时仍发送状态帧，必须检查 ONLINE 和
+SAMPLE_FAULT；`stamp_ms` 保留真实电池采样时间，失败不冒充新采样。
 
 | 偏移 | 字段 | 类型 | 说明 |
 | --- | --- | --- | --- |
 | 0 | `stamp_ms` | `uint32` | 本地单调时基 |
-| 4 | `voltage_mv` | `uint16` | 毫伏 |
-| 6 | `current_ma` | `int16` | 毫安 |
-| 8 | `soc_x10` | `uint16` | 0.1% |
+| 4 | `voltage_mv` | `uint16` | 毫伏，无效为 0 |
+| 6 | `current_ma` | `int16` | 毫安；当前未测量，-32768=未知 |
+| 8 | `soc_x10` | `uint16` | 0.1%，65535=未知；检查 SOC_ESTIMATED |
 | 10 | `battery_state` | `uint8` | 充放电状态 |
 | 11 | `battery_flags` | `uint8` | 告警位图 |
-| 12 | `temp_cdeg` | `int16` | 电池温度，0.01 ℃ |
+| 12 | `temp_cdeg` | `int16` | 电池温度，0.01 ℃；当前未测量，-32768=未知 |
 | 14 | `reserved` | `uint16` | 必须为 0 |
 
 `battery_state` 建议值：
@@ -1235,10 +1236,21 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 
 - bit0：`LOW`
 - bit1：`CRITICAL`
-- bit2：`CHARGING`
+- bit2：`CHARGING`，PG6 充电通路软件使能（GPIO 回读成功），非电流确认
 - bit3：`ONLINE`
 - bit4：`BMS_FAULT`
-- bit5..7：保留
+- bit5：`INPUT_PRESENT`，充电输入有电，不代表实际充电
+- bit6：`SAMPLE_FAULT`，任一路 ADC 未就绪、采样失败或过期
+- bit7：`SOC_ESTIMATED`，电量是电压估算，非库仑计结果
+
+PG6 通路使能时 `battery_state=2`、CHARGING 置位，其余为 0（未知）；BMS_FAULT
+不置位，无法确认实际充电电流、满电或 BMS 状态。ONLINE 仅表示电池通道有效，充电通道出错时可同时有 ONLINE 与
+SAMPLE_FAULT。低电/欠压试车初值为 10800/10200 mV，连续 3 批确认；恢复回差
+300 mV，只告警。采样超过 2000 ms 失效。基础帧 link_status.bit6 同步电池有效性。
+完整策略和标定步骤见 [主线电池监测](battery_monitor.md)。新增 bit5..7 和未知值
+哨兵需要上位机适配；帧编号、长度、原字段偏移和 reserved=0 保持兼容。
+自动导通、关断互锁及 `0x0048` 位图见 [充电通路控制](charging_control.md)。
+充电 GPIO 错误或维护周期过期时 `battery_state=4`，不能据此推断 BMS 故障。
 
 #### 3.6 `EVENT_FAULT` `0x85`
 
@@ -1398,8 +1410,15 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 | `0x0031` | `tof_front_release_mm` | `U16` | 前向释放阈值 |
 | `0x0032` | `tof_side_stop_mm` | `U16` | 侧向停车阈值 |
 | `0x0033` | `tof_side_release_mm` | `U16` | 侧向释放阈值 |
-| `0x0040` | `battery_low_mv` | `U16` | 低电阈值 |
-| `0x0041` | `battery_critical_mv` | `U16` | 欠压阈值 |
+| `0x0040` | `battery_low_mv` | `U16` | 低电阈值，当前 10800 mV，只读 |
+| `0x0041` | `battery_critical_mv` | `U16` | 欠压阈值，当前 10200 mV，只读 |
+| `0x0042` | `battery_adc_raw` | `U16` | 电池 ADC2 原始去极值均值，只读，65535=无效 |
+| `0x0043` | `charge_adc_raw` | `U16` | 充电 ADC3 原始去极值均值，只读，65535=无效 |
+| `0x0044` | `adc_reference_mv` | `U16` | 配置参考电压，只读，当前 3300 mV，非实测 |
+| `0x0045` | `battery_adc_status` | `U16` | 高字节 valid_mask、低字节 battery_flags，只读 |
+| `0x0046` | `battery_sample_age_ms` | `U16` | 电池样本年龄，只读，65535=未知/无效 |
+| `0x0047` | `charge_voltage_mv` | `U16` | 充电输入滤波电压，只读，65535=未知/无效 |
+| `0x0048` | `charge_control_status` | `U16` | 充电通路控制状态，只读，位图见充电控制文档 |
 | `0x0050` | `command_timeout_ms` | `U16` | 指令超时 |
 | `0x0051` | `telemetry_period_ms` | `U16` | 遥测周期 |
 | `0x0052` | `wheel_odom_period_ms` | `U16` | 轮速上报周期 |
@@ -1430,7 +1449,7 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 | `TELEM_TOF` | 36 B | 10~20 Hz | 2.9~5.8 kbps |
 | `TELEM_BASE_STATE` | 34 B | 5~10 Hz | 1.4~2.7 kbps |
 | `TELEM_LIFT_STATE` | 22 B | 5~10 Hz | 0.9~1.8 kbps |
-| `TELEM_BATTERY` | 26 B | 暂不发送 | 0 |
+| `TELEM_BATTERY` | 26 B | 1 Hz | 26 B/s |
 
 当前 USART3 固定为 921600、8N1；若临时降到 115200，只应保留紧凑状态和低频遥测，
 不能据此验收正式吞吐指标。

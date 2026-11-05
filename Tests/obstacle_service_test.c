@@ -217,20 +217,20 @@ static int TestConfigValidation(void)
   config.sample_timeout_ms = 150U;
   config.recovery_initial_delay_ms = 500U;
   config.recovery_max_delay_ms = 1000U;
-  config.stop_distance_mm[TOF_BOARD_SENSOR_LEFT_SIDE] = 200U;
-  config.release_distance_mm[TOF_BOARD_SENSOR_LEFT_SIDE] = 300U;
-  config.stop_distance_mm[TOF_BOARD_SENSOR_LEFT_FRONT] = 300U;
-  config.release_distance_mm[TOF_BOARD_SENSOR_LEFT_FRONT] = 400U;
-  config.stop_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] = 300U;
-  config.release_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] = 400U;
-  config.stop_distance_mm[TOF_BOARD_SENSOR_RIGHT_FRONT] = 300U;
-  config.release_distance_mm[TOF_BOARD_SENSOR_RIGHT_FRONT] = 400U;
-  config.stop_distance_mm[TOF_BOARD_SENSOR_RIGHT_SIDE] = 200U;
-  config.release_distance_mm[TOF_BOARD_SENSOR_RIGHT_SIDE] = 300U;
+  config.stop_distance_mm[TOF_BOARD_SENSOR_LEFT_SIDE] = 50U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_LEFT_SIDE] = 51U;
+  config.stop_distance_mm[TOF_BOARD_SENSOR_LEFT_FRONT] = 50U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_LEFT_FRONT] = 51U;
+  config.stop_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] = 50U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] = 51U;
+  config.stop_distance_mm[TOF_BOARD_SENSOR_RIGHT_FRONT] = 50U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_RIGHT_FRONT] = 51U;
+  config.stop_distance_mm[TOF_BOARD_SENSOR_RIGHT_SIDE] = 50U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_RIGHT_SIDE] = 51U;
   config.release_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] =
     config.stop_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER];
   CHECK(!Obstacle_Start(&config));
-  config.release_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] = 400U;
+  config.release_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] = 51U;
   CHECK(Obstacle_Start(&config));
   CHECK(!Obstacle_Start(&config));
   CHECK(captured_task != NULL);
@@ -245,10 +245,10 @@ static int TestBlockedSnapshot(void)
   for (uint32_t index = 0U; index < TOF_BOARD_SENSOR_COUNT; ++index)
   {
     fake_samples[index] =
-      (TofSample){.distance_mm = 450U, .range_status = 0U, .valid = true};
+      (TofSample){.distance_mm = 150U, .range_status = 0U, .valid = true};
   }
-  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].distance_mm = 250U;
-  fake_samples[TOF_BOARD_SENSOR_LEFT_SIDE].distance_mm = 150U;
+  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].distance_mm = 50U;
+  fake_samples[TOF_BOARD_SENSOR_LEFT_SIDE].distance_mm = 50U;
 
   RunOneTaskCycle();
   CHECK(Obstacle_GetSnapshot(&snapshot));
@@ -266,18 +266,12 @@ static int TestBlockedSnapshot(void)
   return 0;
 }
 
-/** @brief 验证中前滞回释放后，正侧向阻挡不会误触发前方停车。 */
-static int TestHysteresisRelease(void)
+/** @brief 验证 50 mm 保持阻挡、51 mm 解除，且正侧向不冒充前方阻挡。 */
+static int TestBoundaryRelease(void)
 {
   ObstacleSnapshot snapshot;
 
-  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].distance_mm = 350U;
-  RunOneTaskCycle();
-  CHECK(Obstacle_GetSnapshot(&snapshot));
-  CHECK((snapshot.blocked_mask &
-         TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT_CENTER)) != 0U);
-
-  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].distance_mm = 450U;
+  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].distance_mm = 51U;
   RunOneTaskCycle();
   CHECK(Obstacle_GetSnapshot(&snapshot));
   CHECK((snapshot.blocked_mask &
@@ -293,14 +287,14 @@ static int TestAngledFrontCoverage(void)
 {
   ObstacleSnapshot snapshot;
 
-  fake_samples[TOF_BOARD_SENSOR_LEFT_FRONT].distance_mm = 250U;
+  fake_samples[TOF_BOARD_SENSOR_LEFT_FRONT].distance_mm = 50U;
   RunOneTaskCycle();
   CHECK(Obstacle_GetSnapshot(&snapshot));
   CHECK((snapshot.blocked_mask &
          TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_LEFT_FRONT)) != 0U);
   CHECK((active_inhibits & ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT) != 0U);
 
-  fake_samples[TOF_BOARD_SENSOR_LEFT_FRONT].distance_mm = 450U;
+  fake_samples[TOF_BOARD_SENSOR_LEFT_FRONT].distance_mm = 51U;
   RunOneTaskCycle();
   CHECK(Obstacle_GetSnapshot(&snapshot));
   CHECK((active_inhibits & ROBOT_MOTION_INHIBIT_OBSTACLE_FRONT) == 0U);
@@ -313,7 +307,7 @@ int main(void)
   CHECK(!Obstacle_GetSnapshot(NULL));
   CHECK(TestConfigValidation() == 0);
   CHECK(TestBlockedSnapshot() == 0);
-  CHECK(TestHysteresisRelease() == 0);
+  CHECK(TestBoundaryRelease() == 0);
   CHECK(TestAngledFrontCoverage() == 0);
   puts("obstacle_service_test: PASS");
   return 0;

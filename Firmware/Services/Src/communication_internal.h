@@ -39,6 +39,15 @@ extern "C" {
 #define COMMUNICATION_PARAM_TOF_FRONT_RELEASE UINT16_C(0x0031)
 #define COMMUNICATION_PARAM_TOF_SIDE_STOP     UINT16_C(0x0032)
 #define COMMUNICATION_PARAM_TOF_SIDE_RELEASE  UINT16_C(0x0033)
+#define COMMUNICATION_PARAM_BATTERY_LOW       UINT16_C(0x0040)
+#define COMMUNICATION_PARAM_BATTERY_CRITICAL  UINT16_C(0x0041)
+#define COMMUNICATION_PARAM_BATTERY_ADC_RAW   UINT16_C(0x0042)
+#define COMMUNICATION_PARAM_CHARGE_ADC_RAW    UINT16_C(0x0043)
+#define COMMUNICATION_PARAM_ADC_REFERENCE_MV  UINT16_C(0x0044)
+#define COMMUNICATION_PARAM_BATTERY_ADC_STATUS UINT16_C(0x0045)
+#define COMMUNICATION_PARAM_BATTERY_SAMPLE_AGE UINT16_C(0x0046)
+#define COMMUNICATION_PARAM_CHARGE_VOLTAGE_MV UINT16_C(0x0047)
+#define COMMUNICATION_PARAM_CHARGE_CONTROL_STATUS UINT16_C(0x0048)
 #define COMMUNICATION_PARAM_COMMAND_TIMEOUT   UINT16_C(0x0050)
 #define COMMUNICATION_PARAM_TELEMETRY_PERIOD  UINT16_C(0x0051)
 #define COMMUNICATION_PARAM_WHEEL_ODOM_PERIOD UINT16_C(0x0052)
@@ -80,6 +89,7 @@ typedef struct
   uint32_t next_wheel_odom_ms; /**< 下一次轮速/里程计发送截止 tick。 */
   uint32_t next_imu_ms; /**< 下一次 IMU 发送截止 tick。 */
   uint32_t next_tof_ms; /**< 下一次 ToF 发送截止 tick。 */
+  uint32_t next_battery_ms; /**< 下一次电池快照发送截止 tick。 */
   uint32_t last_command_frame_ms; /**< 最近一次接受命令的本地 tick。 */
   uint8_t last_command_frame_seq; /**< 最近一次接受命令的 8 位序列号。 */
   bool last_command_frame_valid; /**< 是否已经接受过可用于新旧比较的命令。 */
@@ -214,6 +224,7 @@ bool Communication_SendImu(uint32_t now_ms);
 bool Communication_SendTof(uint32_t now_ms);
 /** @brief 发送升降杆请求、实际输出、TTL 和停机原因。 */
 bool Communication_SendLiftState(uint32_t now_ms);
+bool Communication_SendBattery(uint32_t now_ms);
 /** @brief 按各路 deadline 批量发送到期遥测，随后推进下一截止时间。 */
 void Communication_SendDueTelemetry(uint32_t now_ms);
 /** @brief 计算距离下一路遥测 deadline 的等待毫秒数。 */

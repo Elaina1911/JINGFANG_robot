@@ -400,6 +400,7 @@ static void Communication_InitializeState(uint32_t now_ms)
   communication_context.telemetry_wheel_period_ms = APP_TELEMETRY_WHEEL_ODOM_PERIOD_MS;
   communication_context.telemetry_imu_period_ms = APP_TELEMETRY_IMU_PERIOD_MS;
   communication_context.telemetry_tof_period_ms = APP_TELEMETRY_TOF_PERIOD_MS;
+  communication_context.next_battery_ms = now_ms + APP_TELEMETRY_BATTERY_PERIOD_MS;
   communication_context.next_base_state_ms = now_ms +
       communication_context.telemetry_base_period_ms;
   communication_context.next_wheel_odom_ms = now_ms +

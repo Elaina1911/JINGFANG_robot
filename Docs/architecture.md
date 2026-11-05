@@ -405,9 +405,9 @@ change the blocked hysteresis state.
 
 Three consecutive bus/API read errors shut down the affected sensor. Recovery
 starts after 500 ms and exponentially backs off to 5 s. Left-front,
-front-center and right-front use 300/400 mm stop/release thresholds; any of
+front-center and right-front use 50/51 mm stop/release thresholds; any of
 these three being blocked globally inhibits motion. The two side-facing sensors
-use 200/300 mm and remain directional snapshot information until a future
+use 50/51 mm and remain directional snapshot information until a future
 velocity gate can suppress only motion toward the blocked side. Any sensor
 being unavailable inhibits all motion and raises the auto-recoverable
 obstacle-sensor fault.
@@ -459,6 +459,25 @@ remain regression-tested. Those fields, CRC choice and completion semantics are
 not an active product protocol and must not be extended. The replacement
 protocol must be reviewed before command dispatch, ACK/NACK, persistence or TX
 state is added.
+
+## Battery monitoring
+
+The production App starts a Low-priority battery task with exclusive ADC2/ADC3
+ownership through `platform_battery.c`. `battery_monitor.c` is HAL/RTOS independent
+and owns per-channel trimmed batches, Q8 IIR voltage, provisional 3S voltage SOC,
+alarm confirmation and recovery. Mutex snapshots separate sampling from telemetry;
+ADC failures are retried independently and do not block the motor-control task.
+Expired or invalid samples clear validity instead of reporting historical data as
+healthy. Battery monitoring publishes ADC data; `charge_control.c` owns the PG6
+policy and is updated by the High-priority App loop before actuator writes.
+Fresh input, STANDBY and stopped actuators must remain qualified for 500 ms.
+Loss of input, invalid samples or a motion request disables PG6; 50 ms of gate
+RC settling is required before PWM or lift output. Core error/fault paths also
+reset PG6 without RTOS calls. PF9/DC_EN and PD11/DC_SIG are power-key signals,
+not docking signals. See [charging control](charging_control.md).
+The 16-byte 0x84 frame is sent at 1 Hz, with explicit unknown current/temperature
+and charge-state semantics. See [battery monitoring](battery_monitor.md) for the
+voltage curve, flags, provisional alarm thresholds and pending bench calibration.
 
 ## Pending decisions
 
