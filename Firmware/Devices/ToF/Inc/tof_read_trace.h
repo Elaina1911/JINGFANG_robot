@@ -11,5 +11,6 @@ typedef struct {
   int8_t api_error;
   bool ready;
   bool has_accepted_count;
+  bool ready_rearmed;
 } TofReadTrace;
 #endif

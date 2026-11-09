@@ -10,6 +10,7 @@
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 static uint8_t regs[0x200];
 static bool fail_result, fail_ack;
+static bool ack_deasserts_ready, fail_polarity;
 static uint32_t result_reads, ack_writes;
 
 uint32_t HAL_GetTick(void) { return 0U; }
@@ -23,6 +24,8 @@ int8_t VL53L1X_PlatformBindI2C(I2C_HandleTypeDef *bus)
 int8_t VL53L1_ReadMulti(uint16_t dev, uint16_t reg, uint8_t *data, uint32_t count)
 {
   (void)dev;
+  if (reg == GPIO_HV_MUX__CTRL && fail_polarity)
+  { return VL53L1_ERROR_CONTROL_INTERFACE; }
   if (reg == VL53L1_RESULT__RANGE_STATUS)
   {
     result_reads++;
@@ -56,6 +59,8 @@ int8_t VL53L1_WrByte(uint16_t dev, uint16_t reg, uint8_t data)
   {
     ack_writes++;
     if (fail_ack) { return VL53L1_ERROR_CONTROL_INTERFACE; }
+    if (ack_deasserts_ready)
+    { regs[GPIO__TIO_HV_STATUS] = (regs[GPIO_HV_MUX__CTRL] & 0x10U) ? 1U : 0U; }
   }
   if (reg >= sizeof(regs)) { return VL53L1_ERROR_CONTROL_INTERFACE; }
   regs[reg] = data;
@@ -141,6 +146,22 @@ int main(void)
   SetResult(2U, 100U, 9U); /* Same count before reset must be accepted after reinit. */
   CHECK(TofVl53l1x_Read(&sensor, &sample) == TOF_STATUS_OK);
   CHECK(sample.valid && sensor.last_stream_count == 2U);
+  /* A real ready low/high cycle is independent proof of conversion progress. */
+  regs[GPIO__TIO_HV_STATUS] = 0U; /* Not ready in active-high polarity after reinit. */
+  CHECK(TofVl53l1x_Read(&sensor, &sample) == TOF_STATUS_NOT_READY);
+  CHECK(sensor.ready_rearmed);
+  ack_deasserts_ready = true;
+  for (unsigned i = 0; i < 30U; ++i)
+  {
+    regs[GPIO__TIO_HV_STATUS] = 1U;
+    SetResult(2U, 100U, 9U);
+    CHECK(TofVl53l1x_Read(&sensor, &sample) == TOF_STATUS_OK);
+    CHECK(sample.valid && sample.distance_mm == 100U && sensor.ready_rearmed);
+  }
+  CHECK(sensor.trace.duplicate_count == 30U);
+  fail_polarity = true;
+  CHECK(TofVl53l1x_Read(&sensor, &sample) == TOF_STATUS_BUS_ERROR);
+  CHECK(!sample.valid && sensor.trace.api_error == VL53L1_ERROR_CONTROL_INTERFACE);
   puts("tof_l1x_freshness_test: PASS");
   return 0;
 }

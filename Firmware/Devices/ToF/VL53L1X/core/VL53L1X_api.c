@@ -312,6 +312,8 @@ VL53L1X_ERROR VL53L1X_CheckForDataReady(uint16_t dev, uint8_t *isDataReady)
 	VL53L1X_ERROR status = 0;
 
 	status = VL53L1X_GetInterruptPolarity(dev, &IntPol);
+	if (status != 0)
+		return status;
 	status = VL53L1_RdByte(dev, GPIO__TIO_HV_STATUS, &Temp);
 	/* Read in the register to check if a new value is available */
 	if (status == 0){

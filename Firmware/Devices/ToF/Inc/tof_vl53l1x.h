@@ -48,6 +48,7 @@ typedef struct
   /** 最近已成功读取并确认中断的硬件测量序号（允许 8 位回绕）。 */
   uint8_t last_stream_count;
   bool has_stream_count;
+  bool ready_rearmed; /**< Observed not-ready after the preceding acknowledged result. */
   TofReadTrace trace;
 } TofVl53l1x;
 

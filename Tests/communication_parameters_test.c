@@ -24,6 +24,7 @@ bool Obstacle_GetSnapshot(ObstacleSnapshot *s)
   s->front_center_trace.accepted_stream_count = 6U;
   s->front_center_trace.ready = true;
   s->front_center_trace.has_accepted_count = true;
+  s->front_center_trace.ready_rearmed = true;
   s->front_center_trace.api_error = -13;
   s->front_center_trace.result_count = 19U;
   s->front_center_trace.duplicate_count = 18U;
@@ -281,7 +282,7 @@ static int TestTofReadOnlyDiagnostics(void)
   event.frame.payload[0].data = payload;
   event.frame.payload[0].length = 4U;
   uint8_t status = 0U;
-  const uint32_t expected[] = {0x30000U, 0xF3030607U, 19U, 18U, 10U, 12U, 500U, 900U};
+  const uint32_t expected[] = {0x30000U, 0xF3070607U, 19U, 18U, 10U, 12U, 500U, 900U};
   for (uint16_t i = 0; i < 8U; ++i)
   {
     WriteU16Le(payload, COMMUNICATION_PARAM_TOF_DIAG_FIRST + i);

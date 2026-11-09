@@ -88,7 +88,8 @@ Current and planned execution model:
 | System task | 10 ms | High | Safety state, command timeout and future watchdog supervision; no motor-control calculation after migration |
 | Communication task | UART DMA HT/TC/idle event | AboveNormal | Zero-copy frame decoding and communication error recovery |
 | IMU task | UART DMA HT/TC/idle event | AboveNormal | Fixed 921600 runtime report configuration, report parsing, latest snapshot publication and recovery |
-| Obstacle task | 10 ms poll; sensors measure every 33-40 ms | AboveNormal | ToF lifecycle, freshness validation, recovery and directional snapshot publication |
+| Obstacle task | 10 ms poll; sensors measure every 33-40 ms | AboveNormal | ToF lifecycle owner, readiness/freshness, recovery requests and snapshot publication |
+| ToF recovery task | Queued per-sensor startup requests | Low | Blocking initialization only; atomic completion handoff, no policy or snapshot writes |
 | Telemetry task (planned) | 20-100 ms | BelowNormal | Low-priority status transmission |
 
 Velocity commands must use a latest-value mailbox with a timestamp. They must
@@ -402,6 +403,24 @@ unavailable masks plus distance, raw range status, status and measurement time.
 Data older than 150 ms is unavailable. A completed optical-invalid measurement
 is unavailable immediately and cannot reuse the preceding valid distance or
 change the blocked hysteresis state.
+
+Since config v11, initialization is owned by a separate Low-priority recovery
+task (4096-byte stack), sharing background CPU time with the Low-priority ADC
+task through the configured FreeRTOS time slicing. Main application task stacks
+sum to about 17.5 KiB before kernel task stacks/control blocks; the RTOS heap
+remains 32 KiB. Minimum free heap and stack high-water marks need bench checks.
+The polling task alone owns runtime/policy/snapshot data. Per-device atomic
+states OFFLINE -> QUEUED -> STARTING -> START_DONE -> RUNNING/OFFLINE transfer
+board ownership. The poller skips an initializing device; a slow initialization
+cannot hold the polling task. Startup allocation failure rolls back the worker.
+
+The L1X wrapper uses a changed hardware count OR a witnessed ready
+deassert/reassert cycle as progress. An ACK is followed by one readiness check;
+no busy-wait is added. Equal distances and unchanged counts are acceptable
+when a new ready cycle is observed. A stuck ready level with an unchanged
+count cannot renew the sample. Failed reads, ACKs and polarity checks do not
+publish measurements. This verifies device progress, not physical correctness
+of the ranging value. See `tof_runtime_diagnostics.md` for regression evidence.
 
 Three consecutive bus/API read errors shut down the affected sensor. Recovery
 starts after 500 ms and exponentially backs off to 5 s. Left-front,

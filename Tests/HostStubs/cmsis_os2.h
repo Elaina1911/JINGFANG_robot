@@ -66,6 +66,7 @@ osStatus_t osMutexAcquire(osMutexId_t mutex_id, uint32_t timeout);
 osStatus_t osMutexRelease(osMutexId_t mutex_id);
 osStatus_t osMutexDelete(osMutexId_t mutex_id);
 osStatus_t osDelay(uint32_t ticks);
+osStatus_t osThreadTerminate(osThreadId_t thread_id);
 osStatus_t osDelayUntil(uint32_t ticks);
 uint32_t osKernelGetTickCount(void);
 uint32_t osKernelGetTickFreq(void);

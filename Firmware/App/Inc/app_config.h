@@ -15,7 +15,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                      10U /**< v10：自动控制 PG6 充电通路，轮速 PID 1000/20/0。 */
+#define APP_CONFIG_VERSION                      11U /**< v11：ToF 就绪周期判新与异步恢复；PID 1000/20/0。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 

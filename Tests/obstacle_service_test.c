@@ -30,8 +30,17 @@
   } while (0)
 
 static void (*captured_task)(void *argument);
-static jmp_buf task_exit;
-static bool task_exit_armed;
+static void (*captured_recovery_task)(void *argument);
+static jmp_buf *task_exit;
+static void RunTaskCycle(void (*task)(void *));
+static bool slow_start;
+static bool slow_start_healthy;
+static TofBoardSensor slow_sensor = TOF_BOARD_SENSOR_LEFT_SIDE;
+static bool initializing[TOF_BOARD_SENSOR_COUNT];
+static bool ownership_violation;
+static const char *failed_thread_name;
+static unsigned terminated_threads;
+static int32_t recovery_priority, polling_priority;
 static uint32_t fake_now_ms;
 static TofSample fake_samples[TOF_BOARD_SENSOR_COUNT];
 static TofStatus fake_read_status[TOF_BOARD_SENSOR_COUNT];
@@ -41,7 +50,11 @@ static RobotFaultMask raised_faults;
 static RobotFaultMask cleared_faults;
 static int test_mutex_token;
 bool TofBoard_GetFrontCenterTrace(const TofBoard *board, TofReadTrace *trace)
-{ (void)board; memset(trace, 0, sizeof(*trace)); return true; }
+{
+  (void)board;
+  if (initializing[TOF_BOARD_SENSOR_FRONT_CENTER]) { ownership_violation = true; }
+  memset(trace, 0, sizeof(*trace)); return true;
+}
 
 /** @brief 避障快照读取测试始终运行在模拟任务上下文。 */
 uint32_t __get_IPSR(void)
@@ -55,18 +68,23 @@ osThreadId_t osThreadNew(void (*func)(void *argument),
                          const osThreadAttr_t *attributes)
 {
   (void)argument;
-  (void)attributes;
-  captured_task = func;
+  if (failed_thread_name != NULL && strcmp(attributes->name, failed_thread_name) == 0)
+  { return NULL; }
+  if (strcmp(attributes->name, "tofRecovery") == 0)
+  { captured_recovery_task = func; recovery_priority = attributes->priority; }
+  else { captured_task = func; polling_priority = attributes->priority; }
   return (osThreadId_t)0x1U;
 }
+osStatus_t osThreadTerminate(osThreadId_t id)
+{ (void)id; terminated_threads++; captured_recovery_task = NULL; return osOK; }
 
 /** @brief 在避障任务完成一个轮询周期后跳出无限循环。 */
 osStatus_t osDelay(uint32_t ticks)
 {
   (void)ticks;
-  if (task_exit_armed)
+  if (task_exit != NULL)
   {
-    longjmp(task_exit, 1);
+    longjmp(*task_exit, 1);
   }
   return osOK;
 }
@@ -150,6 +168,31 @@ TofStatus TofBoard_StartSensor(TofBoard *board, TofBoardSensor sensor)
   }
   board->initialized[sensor] = true;
   start_count[sensor]++;
+  if (sensor == slow_sensor && slow_start)
+  {
+    initializing[sensor] = true;
+    board->initialized[sensor] = false;
+    slow_start_healthy = true;
+    const uint32_t other_mask = TOF_BOARD_ALL_SENSORS_MASK & ~TOF_BOARD_SENSOR_MASK(sensor);
+    /* During a 1 s init, preempt the low-priority worker every 10 ms.
+     * The old one-task design cannot run its poller while this call is blocked. */
+    for (unsigned i = 0; i < 100U; ++i)
+    {
+      fake_now_ms += 10U;
+      if (captured_recovery_task != NULL) { RunTaskCycle(captured_task); }
+      ObstacleSnapshot s = {0};
+      if (!Obstacle_GetSnapshot(&s) ||
+          (s.valid_mask & other_mask) != other_mask)
+      { slow_start_healthy = false; }
+      for (unsigned k = 0; k < TOF_BOARD_SENSOR_COUNT; ++k)
+      {
+        if (k != sensor && fake_now_ms - s.sample_time_ms[k] >= 150U)
+        { slow_start_healthy = false; }
+      }
+    }
+    initializing[sensor] = false;
+    return TOF_STATUS_NOT_PRESENT;
+  }
   return TOF_STATUS_OK;
 }
 
@@ -162,6 +205,7 @@ TofStatus TofBoard_Read(TofBoard *board, TofBoardSensor sensor,
   {
     return TOF_STATUS_INVALID_ARGUMENT;
   }
+  if (initializing[sensor]) { ownership_violation = true; }
   if (!board->initialized[sensor])
   {
     return TOF_STATUS_NOT_INITIALIZED;
@@ -202,14 +246,22 @@ void RobotState_ClearFaults(RobotFaultMask faults)
 }
 
 /** @brief 执行一次完整五路 ToF 任务周期，并从 osDelay 跳回测试调用者。 */
+static void RunTaskCycle(void (*task)(void *))
+{
+  jmp_buf local_exit;
+  jmp_buf *previous_exit = task_exit;
+  task_exit = &local_exit;
+  if (setjmp(local_exit) == 0)
+  {
+    task(NULL);
+  }
+  task_exit = previous_exit;
+}
 static void RunOneTaskCycle(void)
 {
-  task_exit_armed = true;
-  if (setjmp(task_exit) == 0)
-  {
-    captured_task(NULL);
-  }
-  task_exit_armed = false;
+  RunTaskCycle(captured_task);
+  if (captured_recovery_task != NULL) { RunTaskCycle(captured_recovery_task); }
+  RunTaskCycle(captured_task);
 }
 
 /** @brief 验证非法阈值和恢复时间配置被拒绝。 */
@@ -236,9 +288,19 @@ static int TestConfigValidation(void)
     config.stop_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER];
   CHECK(!Obstacle_Start(&config));
   config.release_distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] = 51U;
+  failed_thread_name = "tofRecovery";
+  CHECK(!Obstacle_Start(&config));
+  failed_thread_name = "obstacleTask";
+  CHECK(!Obstacle_Start(&config));
+  CHECK(terminated_threads == 1U);
+  failed_thread_name = NULL;
   CHECK(Obstacle_Start(&config));
   CHECK(!Obstacle_Start(&config));
   CHECK(captured_task != NULL);
+  CHECK(recovery_priority == osPriorityLow && recovery_priority < polling_priority);
+  ObstacleSnapshot initial;
+  CHECK(Obstacle_GetSnapshot(&initial));
+  CHECK(initial.valid_mask == 0U && initial.unavailable_mask == TOF_BOARD_ALL_SENSORS_MASK);
   return 0;
 }
 
@@ -255,9 +317,17 @@ static int TestBlockedSnapshot(void)
   fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].distance_mm = 50U;
   fake_samples[TOF_BOARD_SENSOR_LEFT_SIDE].distance_mm = 50U;
 
-  RunOneTaskCycle();
+  RunTaskCycle(captured_task);
   CHECK(Obstacle_GetSnapshot(&snapshot));
-  CHECK(snapshot.sequence == 1U);
+  CHECK(snapshot.initialized_mask == 0U); /* Requests are not initialized devices. */
+  CHECK(snapshot.front_center_start_count == 0U);
+  CHECK(captured_recovery_task != NULL);
+  RunTaskCycle(captured_recovery_task);
+  CHECK(Obstacle_GetSnapshot(&snapshot));
+  CHECK(snapshot.initialized_mask == 0U); /* Completion must be consumed by the owner. */
+  RunTaskCycle(captured_task);
+  CHECK(Obstacle_GetSnapshot(&snapshot));
+  CHECK(snapshot.sequence == 2U);
   CHECK(snapshot.initialized_mask == TOF_BOARD_ALL_SENSORS_MASK);
   CHECK(snapshot.valid_mask == TOF_BOARD_ALL_SENSORS_MASK);
   CHECK(snapshot.unavailable_mask == 0U);
@@ -376,6 +446,74 @@ static int TestNotReadyRecovery(void)
 }
 
 /** @brief 运行五路 ToF 避障服务主机回归测试。 */
+static int TestSlowRecoveryDoesNotStopOtherSensors(void)
+{
+  ObstacleSnapshot s;
+  fake_read_status[TOF_BOARD_SENSOR_LEFT_SIDE] = TOF_STATUS_BUS_ERROR;
+  for (unsigned i = 0; i < 3U; ++i) { fake_now_ms += 10U; RunOneTaskCycle(); }
+  slow_start = true;
+  fake_now_ms += 500U;
+  RunOneTaskCycle();
+  CHECK(slow_start_healthy);
+  CHECK(Obstacle_GetSnapshot(&s));
+  CHECK((s.valid_mask & 0x1EU) == 0x1EU);
+  CHECK(s.unavailable_mask == 1U);
+  CHECK(s.front_center_start_count == 3U); /* Healthy center must not restart. */
+  CHECK(s.front_center_max_poll_gap_ms < 979U);
+  return 0;
+}
+
+static int TestTimestampWrap(void)
+{
+  ObstacleSnapshot s;
+  const TofBoardSensor sensor = TOF_BOARD_SENSOR_FRONT_CENTER;
+  slow_start = false;
+  fake_read_status[sensor] = TOF_STATUS_OK;
+  fake_now_ms = UINT32_MAX - 100U;
+  RunOneTaskCycle();
+  const uint32_t attempts = start_count[sensor];
+  fake_read_status[sensor] = TOF_STATUS_NOT_READY;
+  fake_now_ms = 48U; /* 149 ms after last result, across wrap. */
+  RunOneTaskCycle();
+  CHECK(Obstacle_GetSnapshot(&s));
+  CHECK((s.valid_mask & 4U) != 0U);
+  fake_now_ms = 49U;
+  RunOneTaskCycle();
+  CHECK(Obstacle_GetSnapshot(&s));
+  CHECK(s.status[sensor] == TOF_STATUS_TIMEOUT && (s.unavailable_mask & 4U));
+  fake_now_ms = 548U;
+  RunOneTaskCycle();
+  CHECK(start_count[sensor] == attempts);
+  fake_now_ms = 549U;
+  fake_read_status[sensor] = TOF_STATUS_OK;
+  RunOneTaskCycle();
+  CHECK(start_count[sensor] == attempts + 1U);
+  CHECK(Obstacle_GetSnapshot(&s));
+  CHECK((s.valid_mask & 4U) != 0U);
+  return 0;
+}
+
+static int TestCenterInitializationOwnsDevice(void)
+{
+  slow_start = false;
+  fake_read_status[TOF_BOARD_SENSOR_LEFT_SIDE] = TOF_STATUS_OK;
+  fake_now_ms += 1000U;
+  RunOneTaskCycle(); /* Let the side recover first, so all other sensors are healthy. */
+  fake_read_status[TOF_BOARD_SENSOR_FRONT_CENTER] = TOF_STATUS_BUS_ERROR;
+  for (unsigned i = 0; i < 3U; ++i) { fake_now_ms += 10U; RunOneTaskCycle(); }
+  slow_sensor = TOF_BOARD_SENSOR_FRONT_CENTER;
+  slow_start = true;
+  fake_now_ms += 500U;
+  RunOneTaskCycle();
+  CHECK(slow_start_healthy);
+  CHECK(!ownership_violation); /* Neither read nor trace-copy while worker owns L1X. */
+  slow_start = false;
+  fake_read_status[TOF_BOARD_SENSOR_FRONT_CENTER] = TOF_STATUS_OK;
+  fake_now_ms += 1000U;
+  RunOneTaskCycle();
+  return 0;
+}
+
 int main(void)
 {
   CHECK(!Obstacle_GetSnapshot(NULL));
@@ -385,6 +523,9 @@ int main(void)
   CHECK(TestAngledFrontCoverage() == 0);
   CHECK(TestInvalidMeasurement() == 0);
   CHECK(TestNotReadyRecovery() == 0);
+  CHECK(TestSlowRecoveryDoesNotStopOtherSensors() == 0);
+  CHECK(TestCenterInitializationOwnsDevice() == 0);
+  CHECK(TestTimestampWrap() == 0);
   puts("obstacle_service_test: PASS");
   return 0;
 }

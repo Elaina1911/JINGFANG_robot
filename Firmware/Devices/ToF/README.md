@@ -68,12 +68,24 @@ Each sensor is on an independent I2C bus, so all five remain at the default
   Completed but invalid optical measurements do not trigger repeated resets.
 - The L1X wrapper reads distance, range status and hardware StreamCount from
   the same 17-byte result block. The local ST result structure exposes byte 2
-  (RESULT__STREAM_COUNT at 0x008B). Repeated counters return NOT_READY even if
-  data-ready remains asserted, so I2C success cannot refresh an old sample.
+  (RESULT__STREAM_COUNT at 0x008B). A new result needs a changed count OR an
+  observed ready deassert/reassert cycle. After ACK the wrapper checks ready
+  once without delay; an idle poll can also observe deassertion. Repeated
+  counters with ready stuck asserted return NOT_READY, so I2C success alone
+  cannot refresh an old sample. Repeated counters with a confirmed ready
+  cycle are accepted, including equal distances. A polarity-read error is
+  propagated instead of being overwritten by a later successful GPIO read.
   A changed counter accepts identical distances and 8-bit wraparound; a failed
   read or interrupt acknowledgement does not commit a counter or a sample.
   Reinitialization clears the saved counter. UART 0x83 layout is unchanged.
 - Recovery delay starts at 500 ms and exponentially backs off to 5 s.
+- Blocking initialization runs in a separate Low-priority recovery task with
+  a 4096-byte stack. The AboveNormal poller owns runtime and snapshots; atomic
+  QUEUED/STARTING/START_DONE handoff prevents access to a device during init.
+  The worker never modifies policy or publishes snapshots. Initialized and
+  valid remain false until the poller consumes successful initialization.
+  Other active sensors keep polling during a slow initialization. I2C reads
+  still have bounded transaction waits; this is not a hard 10 ms guarantee.
 - A completed invalid optical measurement is immediately unavailable. Its raw
   range status remains visible in the snapshot, but its distance cannot change
   obstacle hysteresis or borrow the preceding sample's valid timestamp.
@@ -91,7 +103,10 @@ any counter-still-advancing failure still require hardware observation.
 Host regression `tof_l1x_freshness_test` runs the real L1X wrapper and ST result
 decoder against register stubs, including ready asserted with frozen results,
 equal distances with advancing counters, wraparound, optical status 4, failed
-transfer/ACK, and fresh counter state after reinitialization.
+transfer/ACK/polarity errors, confirmed ready cycles with unchanged counters,
+and fresh counter state after reinitialization. Service regression simulates
+a 1 s initialization while the poller runs, checks healthy channels remain
+fresh, and covers lifecycle handoff, thread-creation rollback and tick wrap.
 
 - Pull-up resistance and sensor I/O voltage compatibility.
 - I2C Fast-mode rise time and stable acknowledgement at `0x29` on all five buses.

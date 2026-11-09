@@ -145,7 +145,7 @@ TofStatus TofVl53l1x_Init(TofVl53l1x *sensor,
 
 /**
  * @brief 读取一条 VL53L1X 测量并清除 data-ready 中断。
- * @note 同一结果块读取硬件序号、距离和状态；重复序号按未出新数据处理。
+ * @note 同一结果块读取序号/距离/状态；序号变化或已观察 ready 周期才算新数据。
  *       range status 非 0 时保留原始距离供诊断，但 valid 必须为 false。
  */
 TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
@@ -172,9 +172,13 @@ TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
   }
   if (data_ready == 0U)
   {
+    sensor->ready_rearmed = true;
+    sensor->trace.ready_rearmed = true;
+    (void)TofVl53l1x_MapError(sensor, VL53L1_ERROR_NONE);
     return TOF_STATUS_NOT_READY;
   }
   sensor->trace.ready = true;
+  const bool new_ready_cycle = sensor->ready_rearmed;
 
   error = VL53L1X_GetResult(sensor->address_8bit, &result);
   if (error == VL53L1_ERROR_NONE)
@@ -193,9 +197,19 @@ TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
     return TofVl53l1x_MapError(sensor, error);
   }
 
-  if (sensor->has_stream_count && sensor->last_stream_count == result.StreamCount)
+  /* Confirm ACK deasserted ready before the next conversion. No delay or polling loop. */
+  sensor->ready_rearmed = false;
+  error = VL53L1X_CheckForDataReady(sensor->address_8bit, &data_ready);
+  if (error != VL53L1_ERROR_NONE)
   {
-    /* I2C 成功或 data-ready 卡高不能证明是新量测；不刷新服务层样本时间。 */
+    sensor->trace.ready_rearmed = false;
+    return TofVl53l1x_MapError(sensor, error);
+  }
+  sensor->ready_rearmed = data_ready == 0U;
+  sensor->trace.ready_rearmed = sensor->ready_rearmed;
+  if (sensor->has_stream_count && sensor->last_stream_count == result.StreamCount && !new_ready_cycle)
+  {
+    /* Neither a new hardware count nor an observed ready cycle: do not renew freshness. */
     (void)TofVl53l1x_MapError(sensor, VL53L1_ERROR_NONE);
     return TOF_STATUS_NOT_READY;
   }

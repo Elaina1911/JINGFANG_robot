@@ -23,6 +23,7 @@ static uint32_t Communication_ReadTofDiagnostic(uint16_t index, uint32_t now_ms)
         ((uint32_t)s.front_center_trace.accepted_stream_count << 8) |
         ((uint32_t)s.front_center_trace.ready << 16) |
         ((uint32_t)s.front_center_trace.has_accepted_count << 17) |
+        ((uint32_t)s.front_center_trace.ready_rearmed << 18) |
         ((uint32_t)(uint8_t)s.front_center_trace.api_error << 24);
     case 2: return s.front_center_trace.result_count;
     case 3: return s.front_center_trace.duplicate_count;
