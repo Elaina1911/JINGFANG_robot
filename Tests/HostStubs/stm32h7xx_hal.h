@@ -10,6 +10,9 @@
 
 #include <stdint.h>
 
+typedef struct { uint32_t unused; } I2C_HandleTypeDef;
+uint32_t HAL_GetTick(void);
+
 typedef enum
 {
   HAL_OK = 0,

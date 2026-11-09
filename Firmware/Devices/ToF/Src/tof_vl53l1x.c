@@ -144,12 +144,12 @@ TofStatus TofVl53l1x_Init(TofVl53l1x *sensor,
 
 /**
  * @brief 读取一条 VL53L1X 测量并清除 data-ready 中断。
- * @note range status 非 0 时保留原始距离供诊断，但 valid 必须为 false。
+ * @note 同一结果块读取硬件序号、距离和状态；重复序号按未出新数据处理。
+ *       range status 非 0 时保留原始距离供诊断，但 valid 必须为 false。
  */
 TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
 {
-  uint16_t distance_mm;
-  uint8_t range_status;
+  VL53L1X_Result_t result = {0};
   uint8_t data_ready;
   int8_t error;
 
@@ -173,11 +173,7 @@ TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
     return TOF_STATUS_NOT_READY;
   }
 
-  error = VL53L1X_GetDistance(sensor->address_8bit, &distance_mm);
-  if (error == VL53L1_ERROR_NONE)
-  {
-    error = VL53L1X_GetRangeStatus(sensor->address_8bit, &range_status);
-  }
+  error = VL53L1X_GetResult(sensor->address_8bit, &result);
   if (error == VL53L1_ERROR_NONE)
   {
     error = VL53L1X_ClearInterrupt(sensor->address_8bit);
@@ -187,9 +183,16 @@ TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
     return TofVl53l1x_MapError(sensor, error);
   }
 
-  sample->distance_mm = distance_mm;
-  sample->range_status = range_status;
-  sample->valid = range_status == 0U;
+  if (sensor->has_stream_count && sensor->last_stream_count == result.StreamCount)
+  {
+    /* I2C 成功或 data-ready 卡高不能证明是新量测；不刷新服务层样本时间。 */
+    return TOF_STATUS_NOT_READY;
+  }
+  sensor->last_stream_count = result.StreamCount;
+  sensor->has_stream_count = true;
+  sample->distance_mm = result.Distance;
+  sample->range_status = result.Status;
+  sample->valid = result.Status == 0U;
   return TofVl53l1x_MapError(sensor, VL53L1_ERROR_NONE);
 }
 

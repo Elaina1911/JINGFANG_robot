@@ -6,6 +6,15 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 enable_testing()
 
+# Exercise the real L1X wrapper and ST result decoder against fake registers.
+add_executable(tof_l1x_freshness_test tof_l1x_freshness_test.c
+    ../Firmware/Devices/ToF/Src/tof_vl53l1x.c
+    ../Firmware/Devices/ToF/VL53L1X/core/VL53L1X_api.c)
+target_include_directories(tof_l1x_freshness_test BEFORE PRIVATE HostStubs
+    ../Firmware/Devices/ToF/Inc ../Firmware/Devices/ToF/VL53L1X/core
+    ../Firmware/Devices/ToF/VL53L1X/platform ../Firmware/Platform/Inc)
+add_test(NAME tof_l1x_freshness_test COMMAND tof_l1x_freshness_test)
+
 add_executable(charge_control_test charge_control_test.c
     ../Firmware/Services/Src/charge_control.c)
 target_include_directories(charge_control_test PRIVATE

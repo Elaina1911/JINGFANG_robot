@@ -68,6 +68,7 @@ osStatus_t osMutexDelete(osMutexId_t mutex_id);
 osStatus_t osDelay(uint32_t ticks);
 osStatus_t osDelayUntil(uint32_t ticks);
 uint32_t osKernelGetTickCount(void);
+uint32_t osKernelGetTickFreq(void);
 osSemaphoreId_t osSemaphoreNew(uint32_t max_count, uint32_t initial_count,
                                const osSemaphoreAttr_t *attributes);
 osStatus_t osSemaphoreAcquire(osSemaphoreId_t semaphore_id, uint32_t timeout);

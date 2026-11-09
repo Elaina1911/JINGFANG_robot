@@ -143,6 +143,7 @@ typedef struct {
 	uint16_t Ambient;	/*!< ResultAmbient */
 	uint16_t SigPerSPAD;/*!< ResultSignalPerSPAD */
 	uint16_t NumSPADs;	/*!< ResultNumSPADs */
+	uint8_t StreamCount; /*!< Local extension: RESULT__STREAM_COUNT (0x008B). */
 } VL53L1X_Result_t;
 
 /**

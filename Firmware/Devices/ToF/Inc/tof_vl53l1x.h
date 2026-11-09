@@ -44,6 +44,9 @@ typedef struct
   bool initialized;
   /** 是否已开启连续测距。 */
   bool ranging;
+  /** 最近已成功读取并确认中断的硬件测量序号（允许 8 位回绕）。 */
+  uint8_t last_stream_count;
+  bool has_stream_count;
 } TofVl53l1x;
 
 /**

@@ -66,12 +66,32 @@ Each sensor is on an independent I2C bus, so all five remain at the default
 - Continuous NOT_READY for the sample timeout (150 ms on main) also triggers
   per-sensor XSHUT recovery, including no first measurement after startup.
   Completed but invalid optical measurements do not trigger repeated resets.
+- The L1X wrapper reads distance, range status and hardware StreamCount from
+  the same 17-byte result block. The local ST result structure exposes byte 2
+  (RESULT__STREAM_COUNT at 0x008B). Repeated counters return NOT_READY even if
+  data-ready remains asserted, so I2C success cannot refresh an old sample.
+  A changed counter accepts identical distances and 8-bit wraparound; a failed
+  read or interrupt acknowledgement does not commit a counter or a sample.
+  Reinitialization clears the saved counter. UART 0x83 layout is unchanged.
 - Recovery delay starts at 500 ms and exponentially backs off to 5 s.
 - A completed invalid optical measurement is immediately unavailable. Its raw
   range status remains visible in the snapshot, but its distance cannot change
   obstacle hysteresis or borrow the preceding sample's valid timestamp.
 
 ## Hardware validation still required
+
+StreamCount identifies new hardware results, not physical correctness. If the
+counter advances while an internally incorrect distance stays constant, this
+guard cannot prove a freeze. Equal distances or changing neighboring sensors
+alone are not reset criteria: the five fields of view differ and static targets
+are valid. See [ST UM2356](https://www.st.com/resource/en/user_manual/um2356-vl53l1x-api-user-manual-stmicroelectronics.pdf),
+section 2.6, for the measurement counter semantics. Field reset/recovery and
+any counter-still-advancing failure still require hardware observation.
+
+Host regression `tof_l1x_freshness_test` runs the real L1X wrapper and ST result
+decoder against register stubs, including ready asserted with frozen results,
+equal distances with advancing counters, wraparound, optical status 4, failed
+transfer/ACK, and fresh counter state after reinitialization.
 
 - Pull-up resistance and sensor I/O voltage compatibility.
 - I2C Fast-mode rise time and stable acknowledgement at `0x29` on all five buses.
