@@ -30,6 +30,8 @@ typedef struct
   TofStatus status;
   /** sample 的采集时间，单位 ms；0 表示尚无有效样本。 */
   uint32_t sample_time_ms;
+  /** 启动或最近一条完整量测的时间；无效量测仍证明器件在出数。 */
+  uint32_t last_measurement_ms;
   /** 下一次允许尝试启动该路传感器的 tick，单位 ms。 */
   uint32_t next_recovery_ms;
   /** 当前指数退避步长，单位 ms。 */
@@ -161,6 +163,7 @@ static void Obstacle_TryStartSensor(TofBoardSensor sensor, uint32_t now_ms)
   runtime->read_error_count = 0U;
   runtime->has_valid_sample = false;
   runtime->sample_time_ms = 0U;
+  runtime->last_measurement_ms = now_ms;
   runtime->sample = (TofSample){0};
   if (status == TOF_STATUS_OK)
   {
@@ -179,7 +182,7 @@ static void Obstacle_TryStartSensor(TofBoardSensor sensor, uint32_t now_ms)
 
 /**
  * @brief 读取一路 ToF；连续 3 次非 OK 会关闭该路并进入恢复退避。
- * @note NOT_READY 不计错误，允许 VL53 测量预算尚未完成时正常轮询。
+ * @note NOT_READY 不计总线错误；超过样本超时时间仍未出数则单路退避恢复。
  */
 static void Obstacle_ReadSensor(TofBoardSensor sensor, uint32_t now_ms)
 {
@@ -193,9 +196,19 @@ static void Obstacle_ReadSensor(TofBoardSensor sensor, uint32_t now_ms)
   }
 
   status = TofBoard_Read(&obstacle_context.board, sensor, &sample);
+  now_ms = Platform_TimeMilliseconds();
   runtime->status = status;
   if (status == TOF_STATUS_NOT_READY)
   {
+    if ((uint32_t)(now_ms - runtime->last_measurement_ms) >=
+        obstacle_context.config.sample_timeout_ms)
+    {
+      /* 测距已停滞；与正常预算等待、持续返回无效光学量测分别处理。 */
+      runtime->status = TOF_STATUS_TIMEOUT;
+      runtime->has_valid_sample = false;
+      TofBoard_ShutdownSensor(&obstacle_context.board, sensor);
+      Obstacle_ScheduleRecovery(runtime, now_ms);
+    }
     return;
   }
   if (status != TOF_STATUS_OK)
@@ -214,6 +227,7 @@ static void Obstacle_ReadSensor(TofBoardSensor sensor, uint32_t now_ms)
   }
 
   runtime->read_error_count = 0U;
+  runtime->last_measurement_ms = now_ms;
   runtime->sample = sample;
   runtime->has_valid_sample = sample.valid;
   runtime->sample_time_ms = now_ms;

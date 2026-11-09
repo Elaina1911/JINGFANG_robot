@@ -63,6 +63,9 @@ Each sensor is on an independent I2C bus, so all five remain at the default
 - All five sensors become blocked at `<=50 mm` and release at `>=51 mm`,
   which implements the requested strict `>50 mm` release boundary.
 - Three consecutive bus/API read failures trigger XSHUT recovery.
+- Continuous NOT_READY for the sample timeout (150 ms on main) also triggers
+  per-sensor XSHUT recovery, including no first measurement after startup.
+  Completed but invalid optical measurements do not trigger repeated resets.
 - Recovery delay starts at 500 ms and exponentially backs off to 5 s.
 - A completed invalid optical measurement is immediately unavailable. Its raw
   range status remains visible in the snapshot, but its distance cannot change

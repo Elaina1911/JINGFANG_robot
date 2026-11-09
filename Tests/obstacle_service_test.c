@@ -34,6 +34,8 @@ static jmp_buf task_exit;
 static bool task_exit_armed;
 static uint32_t fake_now_ms;
 static TofSample fake_samples[TOF_BOARD_SENSOR_COUNT];
+static TofStatus fake_read_status[TOF_BOARD_SENSOR_COUNT];
+static uint32_t start_count[TOF_BOARD_SENSOR_COUNT];
 static RobotMotionInhibitMask active_inhibits;
 static RobotFaultMask raised_faults;
 static RobotFaultMask cleared_faults;
@@ -145,6 +147,7 @@ TofStatus TofBoard_StartSensor(TofBoard *board, TofBoardSensor sensor)
     return TOF_STATUS_INVALID_ARGUMENT;
   }
   board->initialized[sensor] = true;
+  start_count[sensor]++;
   return TOF_STATUS_OK;
 }
 
@@ -162,7 +165,7 @@ TofStatus TofBoard_Read(TofBoard *board, TofBoardSensor sensor,
     return TOF_STATUS_NOT_INITIALIZED;
   }
   *sample = fake_samples[sensor];
-  return TOF_STATUS_OK;
+  return fake_read_status[sensor];
 }
 
 bool TofBoard_IsInitialized(const TofBoard *board, TofBoardSensor sensor)
@@ -301,6 +304,72 @@ static int TestAngledFrontCoverage(void)
   return 0;
 }
 
+/** @brief 无效量测保留原始值但不可导航使用，不因光学状态反复重启。 */
+static int TestInvalidMeasurement(void)
+{
+  ObstacleSnapshot snapshot;
+  fake_now_ms = 200U;
+  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER] =
+    (TofSample){.distance_mm = 516U, .range_status = 4U, .valid = false};
+  fake_samples[TOF_BOARD_SENSOR_LEFT_SIDE].valid = false;
+  RunOneTaskCycle();
+  CHECK(Obstacle_GetSnapshot(&snapshot));
+  CHECK(snapshot.unavailable_mask == 5U);
+  CHECK(snapshot.distance_mm[TOF_BOARD_SENSOR_FRONT_CENTER] == 516U);
+  CHECK(snapshot.range_status[TOF_BOARD_SENSOR_FRONT_CENTER] == 4U);
+  CHECK(snapshot.status[TOF_BOARD_SENSOR_FRONT_CENTER] == TOF_STATUS_OK);
+  CHECK((snapshot.valid_mask & 5U) == 0U);
+  fake_now_ms = 400U;
+  RunOneTaskCycle();
+  CHECK(start_count[TOF_BOARD_SENSOR_FRONT_CENTER] == 1U);
+  fake_samples[TOF_BOARD_SENSOR_LEFT_SIDE].valid = true;
+  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].range_status = 0U;
+  fake_samples[TOF_BOARD_SENSOR_FRONT_CENTER].valid = true;
+  fake_now_ms = 410U;
+  RunOneTaskCycle();
+  CHECK(Obstacle_GetSnapshot(&snapshot));
+  CHECK(snapshot.unavailable_mask == 0U);
+  return 0;
+}
+
+/** @brief 出数停滞及重启后从未出数均须恢复；退避期间不影响其他四路。 */
+static int TestNotReadyRecovery(void)
+{
+  ObstacleSnapshot snapshot;
+  const TofBoardSensor sensor = TOF_BOARD_SENSOR_FRONT_CENTER;
+  fake_read_status[sensor] = TOF_STATUS_NOT_READY;
+  fake_now_ms = 559U; /* 最近完整量测 410 ms，尚未超时。 */
+  RunOneTaskCycle();
+  CHECK(Obstacle_GetSnapshot(&snapshot));
+  CHECK(snapshot.initialized_mask == TOF_BOARD_ALL_SENSORS_MASK);
+  fake_now_ms = 560U;
+  RunOneTaskCycle();
+  CHECK(Obstacle_GetSnapshot(&snapshot));
+  CHECK(snapshot.status[sensor] == TOF_STATUS_TIMEOUT);
+  CHECK(snapshot.unavailable_mask == TOF_BOARD_SENSOR_MASK(sensor));
+  CHECK(snapshot.valid_mask == (TOF_BOARD_ALL_SENSORS_MASK & ~TOF_BOARD_SENSOR_MASK(sensor)));
+  fake_now_ms = 1059U;
+  RunOneTaskCycle();
+  CHECK(start_count[sensor] == 1U);
+  fake_now_ms = 1060U;
+  RunOneTaskCycle();
+  CHECK(start_count[sensor] == 2U);
+  fake_now_ms = 1210U; /* 重启成功但从未出数，同样超时。 */
+  RunOneTaskCycle();
+  CHECK(Obstacle_GetSnapshot(&snapshot));
+  CHECK(snapshot.status[sensor] == TOF_STATUS_TIMEOUT);
+  fake_read_status[sensor] = TOF_STATUS_OK;
+  fake_now_ms = 1710U;
+  RunOneTaskCycle();
+  CHECK(start_count[sensor] == 3U);
+  CHECK(start_count[TOF_BOARD_SENSOR_LEFT_SIDE] == 1U);
+  CHECK(Obstacle_GetSnapshot(&snapshot));
+  CHECK(snapshot.valid_mask == TOF_BOARD_ALL_SENSORS_MASK);
+  CHECK(snapshot.unavailable_mask == 0U);
+  CHECK((raised_faults & ROBOT_FAULT_OBSTACLE_SENSOR) == 0U);
+  return 0;
+}
+
 /** @brief 运行五路 ToF 避障服务主机回归测试。 */
 int main(void)
 {
@@ -309,6 +378,8 @@ int main(void)
   CHECK(TestBlockedSnapshot() == 0);
   CHECK(TestBoundaryRelease() == 0);
   CHECK(TestAngledFrontCoverage() == 0);
+  CHECK(TestInvalidMeasurement() == 0);
+  CHECK(TestNotReadyRecovery() == 0);
   puts("obstacle_service_test: PASS");
   return 0;
 }
