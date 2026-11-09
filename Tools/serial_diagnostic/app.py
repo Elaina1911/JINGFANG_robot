@@ -406,7 +406,7 @@ class DiagnosticApp(ctk.CTk):
 
     def __init__(self) -> None:
         super().__init__()
-        self.title(APP_TITLE)
+        self.title(APP_TITLE + " · ToF诊断 r2 · 2026-11-09")
         self.geometry("1460x920")
         self.minsize(1180, 760)
         self.configure(fg_color=BG)
@@ -527,23 +527,26 @@ class DiagnosticApp(ctk.CTk):
         self.connect_button = ctk.CTkButton(sidebar, text="连接设备", height=42, fg_color=BLUE, hover_color="#2468C4", command=self._toggle_connection)
         self.connect_button.grid(row=6, column=0, sticky="ew", padx=18)
 
-        ctk.CTkFrame(sidebar, height=1, fg_color=BORDER).grid(row=7, column=0, sticky="ew", padx=18, pady=22)
-        ctk.CTkLabel(sidebar, text="链路统计", text_color=TEXT, font=("Microsoft YaHei UI", 13, "bold")).grid(row=8, column=0, sticky="w", padx=22)
+        self.tof_diagnostic_button = ctk.CTkButton(
+            sidebar, text="读取并复制ToF诊断", height=42,
+            command=self._read_tof_diagnostics, fg_color=BLUE, hover_color="#2468C4")
+        self.tof_diagnostic_button.grid(row=7, column=0, sticky="ew", padx=18, pady=(10, 0))
+
+        ctk.CTkFrame(sidebar, height=1, fg_color=BORDER).grid(row=8, column=0, sticky="ew", padx=18, pady=22)
+        ctk.CTkLabel(sidebar, text="链路统计", text_color=TEXT, font=("Microsoft YaHei UI", 13, "bold")).grid(row=9, column=0, sticky="w", padx=22)
         self.stats_label = ctk.CTkLabel(sidebar, text="有效帧       0\nCRC 错误      0\n长度错误      0\n版本错误      0\n序号空洞      0\n丢弃字节      0", justify="left", anchor="w", text_color=MUTED, font=("Consolas", 14))
-        self.stats_label.grid(row=9, column=0, sticky="ew", padx=22, pady=(8, 0))
+        self.stats_label.grid(row=10, column=0, sticky="ew", padx=22, pady=(8, 0))
 
         self.seq_label = ctk.CTkLabel(sidebar, text="控制序号：等待 0x80 同步", justify="left", text_color=AMBER, wraplength=282)
-        self.seq_label.grid(row=10, column=0, sticky="sw", padx=22, pady=(28, 8))
+        self.seq_label.grid(row=11, column=0, sticky="sw", padx=22, pady=(28, 8))
         ctk.CTkButton(sidebar, text="复制遥控诊断", height=38,
                       command=self._copy_control_diagnosis, fg_color=PANEL_2,
-                      hover_color=BORDER).grid(row=11, column=0, sticky="ew", padx=18, pady=(0, 10))
-        ctk.CTkButton(sidebar, text="读取并复制ToF诊断", height=38,
-                      command=self._read_tof_diagnostics, fg_color=PANEL_2).pack(fill="x", padx=14, pady=4)
+                      hover_color=BORDER).grid(row=12, column=0, sticky="ew", padx=18, pady=(0, 10))
         ctk.CTkButton(sidebar, text="读取并复制电量诊断", height=38,
                       command=self._read_battery_diagnostics, fg_color=PANEL_2,
-                      hover_color=BORDER).grid(row=12, column=0, sticky="ew", padx=18, pady=(0, 10))
-        ctk.CTkLabel(sidebar, text="921600 · 8N1 · 无流控\n所有命令共享全局 SEQ", justify="left", text_color=MUTED, font=("Microsoft YaHei UI", 11)).grid(row=13, column=0, sticky="sw", padx=22, pady=(0, 24))
-        sidebar.grid_rowconfigure(10, weight=1)
+                      hover_color=BORDER).grid(row=13, column=0, sticky="ew", padx=18, pady=(0, 10))
+        ctk.CTkLabel(sidebar, text="921600 · 8N1 · 无流控\n所有命令共享全局 SEQ", justify="left", text_color=MUTED, font=("Microsoft YaHei UI", 11)).grid(row=14, column=0, sticky="sw", padx=22, pady=(0, 24))
+        sidebar.grid_rowconfigure(11, weight=1)
 
     def _build_telemetry_tab(self, tab: ctk.CTkFrame) -> None:
         tab.grid_columnconfigure(0, weight=1)
