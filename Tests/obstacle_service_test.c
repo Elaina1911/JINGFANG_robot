@@ -40,6 +40,8 @@ static RobotMotionInhibitMask active_inhibits;
 static RobotFaultMask raised_faults;
 static RobotFaultMask cleared_faults;
 static int test_mutex_token;
+bool TofBoard_GetFrontCenterTrace(const TofBoard *board, TofReadTrace *trace)
+{ (void)board; memset(trace, 0, sizeof(*trace)); return true; }
 
 /** @brief 避障快照读取测试始终运行在模拟任务上下文。 */
 uint32_t __get_IPSR(void)
@@ -346,6 +348,9 @@ static int TestNotReadyRecovery(void)
   RunOneTaskCycle();
   CHECK(Obstacle_GetSnapshot(&snapshot));
   CHECK(snapshot.status[sensor] == TOF_STATUS_TIMEOUT);
+  CHECK(snapshot.front_center_recovery_reason == 1U);
+  CHECK(snapshot.front_center_start_count == 1U);
+  CHECK(snapshot.front_center_max_poll_gap_ms == 200U); /* Includes earlier 200 ms test interval. */
   CHECK(snapshot.unavailable_mask == TOF_BOARD_SENSOR_MASK(sensor));
   CHECK(snapshot.valid_mask == (TOF_BOARD_ALL_SENSORS_MASK & ~TOF_BOARD_SENSOR_MASK(sensor)));
   fake_now_ms = 1059U;

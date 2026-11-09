@@ -17,6 +17,13 @@
 #include "platform.h"
 
 #define TOF_BOARD_BOOT_DELAY_MS            5U
+bool TofBoard_GetFrontCenterTrace(const TofBoard *board, TofReadTrace *trace)
+{
+  if (board == NULL || trace == NULL) { return false; }
+  *trace = board->front_center.trace;
+  return true;
+}
+
 #define TOF_BOARD_RESET_DELAY_MS           2U
 #define TOF_BOARD_L0_TIMING_BUDGET_US  33000U
 #define TOF_BOARD_L1_TIMING_BUDGET_MS     33U

@@ -773,6 +773,7 @@ WAIT_BASE
 
 `flags` 位定义：
 
+
 - bit0：`HOLD_YAW`，直行时锁航向
 - bit1：`SOFT_STOP`，一次性请求柔性减速停机
 - bit2：`RESET_INTEGRATOR`，清零控制积分
@@ -1220,6 +1221,9 @@ IMU 原始融合输入，按四元数 + 角速度 + 加速度 + 磁力计发布�
 - bit2：右侧触发；
 - bit3：ToF 导致全局运动抑制，即前方扇区触发或任一路 unavailable；
 - bit4..7：保留
+
+中前出数/恢复诊断可通过只读 U32 参数 `0x0060..0x0067` 查询，
+位布局、计数重置范围和现场步骤见 [ToF 运行诊断](tof_runtime_diagnostics.md)。
 
 #### 3.5 `TELEM_BATTERY` `0x84`
 

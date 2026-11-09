@@ -21,6 +21,7 @@
 static TofStatus TofVl53l1x_MapError(TofVl53l1x *sensor, int8_t error)
 {
   sensor->last_api_error = error;
+  sensor->trace.api_error = error;
   if (error == VL53L1_ERROR_NONE)
   {
     return TOF_STATUS_OK;
@@ -163,6 +164,7 @@ TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
   }
 
   (void)memset(sample, 0, sizeof(*sample));
+  sensor->trace.ready = false;
   error = VL53L1X_CheckForDataReady(sensor->address_8bit, &data_ready);
   if (error != VL53L1_ERROR_NONE)
   {
@@ -172,8 +174,16 @@ TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
   {
     return TOF_STATUS_NOT_READY;
   }
+  sensor->trace.ready = true;
 
   error = VL53L1X_GetResult(sensor->address_8bit, &result);
+  if (error == VL53L1_ERROR_NONE)
+  {
+    sensor->trace.result_count++;
+    sensor->trace.observed_stream_count = result.StreamCount;
+    if (sensor->has_stream_count && sensor->last_stream_count == result.StreamCount)
+    { sensor->trace.duplicate_count++; }
+  }
   if (error == VL53L1_ERROR_NONE)
   {
     error = VL53L1X_ClearInterrupt(sensor->address_8bit);
@@ -186,10 +196,13 @@ TofStatus TofVl53l1x_Read(TofVl53l1x *sensor, TofSample *sample)
   if (sensor->has_stream_count && sensor->last_stream_count == result.StreamCount)
   {
     /* I2C 成功或 data-ready 卡高不能证明是新量测；不刷新服务层样本时间。 */
+    (void)TofVl53l1x_MapError(sensor, VL53L1_ERROR_NONE);
     return TOF_STATUS_NOT_READY;
   }
   sensor->last_stream_count = result.StreamCount;
   sensor->has_stream_count = true;
+  sensor->trace.accepted_stream_count = result.StreamCount;
+  sensor->trace.has_accepted_count = true;
   sample->distance_mm = result.Distance;
   sample->range_status = result.Status;
   sample->valid = result.Status == 0U;

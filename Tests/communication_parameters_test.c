@@ -14,6 +14,25 @@
 #include "app_config.h"
 #include "battery.h"
 #include "charge_control.h"
+#include "obstacle.h"
+static bool tof_readable = true;
+bool Obstacle_GetSnapshot(ObstacleSnapshot *s)
+{
+  *s = (ObstacleSnapshot){0};
+  s->initialized_mask = s->valid_mask = 4U;
+  s->front_center_trace.observed_stream_count = 7U;
+  s->front_center_trace.accepted_stream_count = 6U;
+  s->front_center_trace.ready = true;
+  s->front_center_trace.has_accepted_count = true;
+  s->front_center_trace.api_error = -13;
+  s->front_center_trace.result_count = 19U;
+  s->front_center_trace.duplicate_count = 18U;
+  s->front_center_start_count = 10U;
+  s->front_center_max_poll_gap_ms = 12U;
+  s->front_center_last_measurement_ms = 500U;
+  s->published_time_ms = 900U;
+  return tof_readable;
+}
 
 #define CHECK(condition)                                                        \
   do                                                                            \
@@ -253,6 +272,36 @@ static int TestBatteryAdcReadOnlyDiagnostics(void)
   return 0;
 }
 
+static int TestTofReadOnlyDiagnostics(void)
+{
+  uint8_t payload[8] = {0};
+  ChassisProtocolEvent event = {0};
+  /* Same frame construction used by the other parameter tests. */
+  event.frame.payload_span_count = 1U;
+  event.frame.payload[0].data = payload;
+  event.frame.payload[0].length = 4U;
+  uint8_t status = 0U;
+  const uint32_t expected[] = {0x30000U, 0xF3030607U, 19U, 18U, 10U, 12U, 500U, 900U};
+  for (uint16_t i = 0; i < 8U; ++i)
+  {
+    WriteU16Le(payload, COMMUNICATION_PARAM_TOF_DIAG_FIRST + i);
+    payload[2] = 4U;
+    event.frame.payload[0].length = 4U;
+    CHECK(Communication_HandleParamGet(&event, 1000U, &status));
+    CHECK(test_param_value_raw == expected[i]);
+    event.frame.payload[0].length = 8U;
+    CHECK(!Communication_HandleParamSet(&event, 1000U, &status));
+    CHECK(status == CHASSIS_PROTOCOL_STATUS_DENIED);
+  }
+  tof_readable = false;
+  WriteU16Le(payload, COMMUNICATION_PARAM_TOF_DIAG_FIRST);
+  event.frame.payload[0].length = 4U;
+  CHECK(Communication_HandleParamGet(&event, 1000U, &status));
+  CHECK(test_param_value_raw == UINT32_MAX);
+  tof_readable = true;
+  return 0;
+}
+
 int main(void)
 {
   memset(&communication_context, 0, sizeof(communication_context));
@@ -260,6 +309,7 @@ int main(void)
   CHECK(TestVerifyAndLength() == 0);
   CHECK(TestBatteryThresholdsReadOnly() == 0);
   CHECK(TestBatteryAdcReadOnlyDiagnostics() == 0);
+  CHECK(TestTofReadOnlyDiagnostics() == 0);
   puts("communication_parameters_test: PASS");
   return 0;
 }

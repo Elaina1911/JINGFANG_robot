@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "tof_sensor.h"
+#include "tof_read_trace.h"
 #include "tof_vl53l0x.h"
 #include "tof_vl53l1x.h"
 
@@ -69,5 +70,7 @@ TofStatus TofBoard_Read(TofBoard *board, TofBoardSensor sensor,
                         TofSample *sample);
 /** @brief 查询指定方向最近一次初始化是否成功且未被关闭。 */
 bool TofBoard_IsInitialized(const TofBoard *board, TofBoardSensor sensor);
+/** Called only by the board owner; communication reads the published snapshot. */
+bool TofBoard_GetFrontCenterTrace(const TofBoard *board, TofReadTrace *trace);
 
 #endif /* TOF_BOARD_H */

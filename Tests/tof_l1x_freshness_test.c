@@ -101,6 +101,8 @@ int main(void)
     CHECK(!sample.valid);
   }
   CHECK(ack_writes == 31U); /* Still ACK; never publish the duplicate. */
+  CHECK(sensor.trace.result_count == 31U && sensor.trace.duplicate_count == 30U);
+  CHECK(sensor.trace.ready && sensor.trace.observed_stream_count == 0U);
   SetResult(1U, 367U, 9U);
   CHECK(TofVl53l1x_Read(&sensor, &sample) == TOF_STATUS_OK);
   CHECK(sample.valid && sample.distance_mm == 367U); /* Identical distance, new measurement. */
@@ -116,6 +118,7 @@ int main(void)
   uint32_t ack_before = ack_writes;
   CHECK(TofVl53l1x_Read(&sensor, &sample) == TOF_STATUS_BUS_ERROR);
   CHECK(!sample.valid && sensor.last_stream_count == 1U && ack_writes == ack_before);
+  CHECK(sensor.trace.api_error == VL53L1_ERROR_CONTROL_INTERFACE);
   fail_result = false;
   fail_ack = true;
   CHECK(TofVl53l1x_Read(&sensor, &sample) == TOF_STATUS_BUS_ERROR);
@@ -134,6 +137,7 @@ int main(void)
   CHECK(TofVl53l1x_Init(&sensor, &bus, 0x29U, TOF_VL53L1X_DISTANCE_LONG,
                         33U, 40U) == TOF_STATUS_OK);
   CHECK(!sensor.has_stream_count);
+  CHECK(sensor.trace.result_count == 0U && sensor.trace.duplicate_count == 0U);
   SetResult(2U, 100U, 9U); /* Same count before reset must be accepted after reinit. */
   CHECK(TofVl53l1x_Read(&sensor, &sample) == TOF_STATUS_OK);
   CHECK(sample.valid && sensor.last_stream_count == 2U);

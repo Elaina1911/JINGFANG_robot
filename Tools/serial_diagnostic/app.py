@@ -28,6 +28,7 @@ except ImportError:  # 启动脚本会安装依赖；直接运行时给出可理
 from health import HealthLevel, HealthResult, diagnose_frame, stale_result
 from control_diagnostics import control_reason, control_report
 from battery_diagnostics import BATTERY_DIAGNOSTIC_PARAMS, battery_report
+from tof_diagnostics import TOF_DIAGNOSTIC_PARAMS, tof_report
 from protocol import (
     ACK, CMD_ESTOP, CMD_LIFT, CMD_MANUAL, CMD_MODE, CMD_TWIST, CMD_PARAM_GET, PARAM_VALUE,
     FLAG_ACK_REQ, NACK, TELEM_BASE, TELEM_BATTERY, TELEM_IMU,
@@ -424,6 +425,9 @@ class DiagnosticApp(ctk.CTk):
         self.manual_activation_pending = False
         self.last_control_failure_report: str | None = None
         self.battery_diagnostic_values: dict[int, int] = {}
+        self.tof_diagnostic_values: dict[int, int] = {}
+        self.tof_diagnostic_pending = False
+        self.tof_diagnostic_timer: str | None = None
         self.battery_diagnostic_pending = False
         self.battery_diagnostic_timer: str | None = None
         self.held_button = 0
@@ -533,6 +537,8 @@ class DiagnosticApp(ctk.CTk):
         ctk.CTkButton(sidebar, text="复制遥控诊断", height=38,
                       command=self._copy_control_diagnosis, fg_color=PANEL_2,
                       hover_color=BORDER).grid(row=11, column=0, sticky="ew", padx=18, pady=(0, 10))
+        ctk.CTkButton(sidebar, text="读取并复制ToF诊断", height=38,
+                      command=self._read_tof_diagnostics, fg_color=PANEL_2).pack(fill="x", padx=14, pady=4)
         ctk.CTkButton(sidebar, text="读取并复制电量诊断", height=38,
                       command=self._read_battery_diagnostics, fg_color=PANEL_2,
                       hover_color=BORDER).grid(row=12, column=0, sticky="ew", padx=18, pady=(0, 10))
@@ -694,6 +700,7 @@ class DiagnosticApp(ctk.CTk):
             messagebox.showwarning("波特率无效", "波特率必须是正整数。")
             return
         self.latest.clear()
+        self._cancel_tof_diagnostics()
         self.received_at.clear()
         self.last_frames.clear()
         self.sequence = None
@@ -716,6 +723,7 @@ class DiagnosticApp(ctk.CTk):
         self.after(100, self._close_session)
 
     def _close_session(self) -> None:
+        self._cancel_tof_diagnostics()
         if self.session is not None:
             self.session.close()
 
@@ -741,6 +749,7 @@ class DiagnosticApp(ctk.CTk):
             self.connection_badge.configure(text=f"● 已连接 {event[1]}", text_color=GREEN)
             self._append_log(f"INFO  已连接 {event[1]} @ {event[2]}")
         elif kind == "disconnected":
+            self._cancel_tof_diagnostics()
             self.session = None
             self.sequence = None
             self.manual_ready = False
@@ -793,6 +802,12 @@ class DiagnosticApp(ctk.CTk):
             self.latest[frame.type] = decoded
             self.received_at[frame.type] = received
             self.last_frames[frame.type] = (frame.sequence, frame.flags)
+            if frame.type == PARAM_VALUE and self.tof_diagnostic_pending:
+                param_id = int(decoded.get("param_id", -1))
+                if param_id in TOF_DIAGNOSTIC_PARAMS and decoded.get("value_type") == 4:
+                    self.tof_diagnostic_values[param_id] = int(decoded["value_raw"])
+                    if len(self.tof_diagnostic_values) == len(TOF_DIAGNOSTIC_PARAMS):
+                        self._finish_tof_diagnostics()
             if frame.type == PARAM_VALUE and self.battery_diagnostic_pending:
                 param_id = int(decoded.get("param_id", -1))
                 if param_id in BATTERY_DIAGNOSTIC_PARAMS and decoded.get("value_type") == 2:
@@ -844,6 +859,39 @@ class DiagnosticApp(ctk.CTk):
                 self._set_manual_ready(True)
                 self.manual_activation_pending = False
                 self.manual_status.configure(text="MANUAL 已确认，当前零速待命", text_color=GREEN)
+
+    def _cancel_tof_diagnostics(self) -> None:
+        self.tof_diagnostic_pending = False
+        self.tof_diagnostic_values.clear()
+        if self.tof_diagnostic_timer is not None:
+            self.after_cancel(self.tof_diagnostic_timer)
+            self.tof_diagnostic_timer = None
+
+    def _read_tof_diagnostics(self) -> None:
+        if self.tof_diagnostic_pending:
+            return
+        if self.session is None or self.sequence is None:
+            messagebox.showwarning("尚未就绪", "请连接设备，等待基础状态完成序号同步。")
+            return
+        self.tof_diagnostic_values.clear()
+        self.tof_diagnostic_pending = True
+        for param_id, name in TOF_DIAGNOSTIC_PARAMS.items():
+            self._send_command(CMD_PARAM_GET, struct.pack("<HBB", param_id, 4, 0),
+                               0, "读取ToF诊断：" + name)
+        self.tof_diagnostic_timer = self.after(1500, self._finish_tof_diagnostics)
+
+    def _finish_tof_diagnostics(self) -> None:
+        if not self.tof_diagnostic_pending:
+            return
+        self.tof_diagnostic_pending = False
+        if self.tof_diagnostic_timer is not None:
+            self.after_cancel(self.tof_diagnostic_timer)
+            self.tof_diagnostic_timer = None
+        report = tof_report(self.tof_diagnostic_values, self.latest.get(TELEM_TOF))
+        self.clipboard_clear()
+        self.clipboard_append(report)
+        self._append_log("DIAG  " + report)
+        self._append_log("INFO  ToF诊断已复制，所有查询均为只读")
 
     def _read_battery_diagnostics(self) -> None:
         if self.battery_diagnostic_pending:

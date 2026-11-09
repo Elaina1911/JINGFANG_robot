@@ -42,6 +42,11 @@ typedef struct
   bool has_valid_sample;
   /** 最近一次启动失败；用于区分初始化故障和运行时读故障。 */
   bool start_failed;
+  uint32_t start_count;
+  uint32_t last_poll_ms;
+  uint32_t max_poll_gap_ms;
+  bool poll_seen;
+  uint8_t recovery_reason;
 } ObstacleSensorRuntime;
 
 typedef struct
@@ -157,6 +162,7 @@ static void Obstacle_TryStartSensor(TofBoardSensor sensor, uint32_t now_ms)
     return;
   }
 
+  runtime->start_count++;
   status = TofBoard_StartSensor(&obstacle_context.board, sensor);
   now_ms = Platform_TimeMilliseconds();
   runtime->status = status;
@@ -165,6 +171,7 @@ static void Obstacle_TryStartSensor(TofBoardSensor sensor, uint32_t now_ms)
   runtime->sample_time_ms = 0U;
   runtime->last_measurement_ms = now_ms;
   runtime->sample = (TofSample){0};
+  runtime->poll_seen = false;
   if (status == TOF_STATUS_OK)
   {
     runtime->start_failed = false;
@@ -197,6 +204,10 @@ static void Obstacle_ReadSensor(TofBoardSensor sensor, uint32_t now_ms)
 
   status = TofBoard_Read(&obstacle_context.board, sensor, &sample);
   now_ms = Platform_TimeMilliseconds();
+  if (runtime->poll_seen && (uint32_t)(now_ms - runtime->last_poll_ms) > runtime->max_poll_gap_ms)
+  { runtime->max_poll_gap_ms = now_ms - runtime->last_poll_ms; }
+  runtime->last_poll_ms = now_ms;
+  runtime->poll_seen = true;
   runtime->status = status;
   if (status == TOF_STATUS_NOT_READY)
   {
@@ -205,6 +216,7 @@ static void Obstacle_ReadSensor(TofBoardSensor sensor, uint32_t now_ms)
     {
       /* 测距已停滞；与正常预算等待、持续返回无效光学量测分别处理。 */
       runtime->status = TOF_STATUS_TIMEOUT;
+      runtime->recovery_reason = 1U;
       runtime->has_valid_sample = false;
       TofBoard_ShutdownSensor(&obstacle_context.board, sensor);
       Obstacle_ScheduleRecovery(runtime, now_ms);
@@ -220,6 +232,7 @@ static void Obstacle_ReadSensor(TofBoardSensor sensor, uint32_t now_ms)
     if (runtime->read_error_count >= OBSTACLE_READ_ERROR_LIMIT)
     {
       /* 连续错误后先硬件关闭，避免坏状态持续占用 I2C，再走退避重启。 */
+      runtime->recovery_reason = 2U;
       TofBoard_ShutdownSensor(&obstacle_context.board, sensor);
       Obstacle_ScheduleRecovery(runtime, now_ms);
     }
@@ -245,6 +258,13 @@ static void Obstacle_UpdateSnapshot(uint32_t now_ms)
   bool all_healthy = true;
 
   snapshot.published_time_ms = now_ms;
+  const ObstacleSensorRuntime *center = &obstacle_context.sensor[TOF_BOARD_SENSOR_FRONT_CENTER];
+  (void)TofBoard_GetFrontCenterTrace(&obstacle_context.board, &snapshot.front_center_trace);
+  snapshot.front_center_start_count = center->start_count;
+  snapshot.front_center_max_poll_gap_ms = center->max_poll_gap_ms;
+  snapshot.front_center_last_measurement_ms = center->last_measurement_ms;
+  snapshot.front_center_error_count = center->read_error_count;
+  snapshot.front_center_recovery_reason = center->recovery_reason;
   for (uint32_t index = 0U;
        index < (uint32_t)TOF_BOARD_SENSOR_COUNT;
        ++index)

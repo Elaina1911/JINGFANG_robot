@@ -5,6 +5,35 @@
 #include "app_config.h"
 #include "battery.h"
 #include "charge_control.h"
+#include "obstacle.h"
+
+static uint32_t Communication_ReadTofDiagnostic(uint16_t index, uint32_t now_ms)
+{
+  ObstacleSnapshot s;
+  if (!Obstacle_GetSnapshot(&s)) { return UINT32_MAX; }
+  const uint32_t center = TOF_BOARD_SENSOR_MASK(TOF_BOARD_SENSOR_FRONT_CENTER);
+  switch (index)
+  {
+    case 0: return s.status[TOF_BOARD_SENSOR_FRONT_CENTER] |
+        ((uint32_t)s.front_center_error_count << 8) |
+        ((s.initialized_mask & center) ? (1UL << 16) : 0U) |
+        ((s.valid_mask & center) ? (1UL << 17) : 0U) |
+        ((uint32_t)s.front_center_recovery_reason << 18);
+    case 1: return s.front_center_trace.observed_stream_count |
+        ((uint32_t)s.front_center_trace.accepted_stream_count << 8) |
+        ((uint32_t)s.front_center_trace.ready << 16) |
+        ((uint32_t)s.front_center_trace.has_accepted_count << 17) |
+        ((uint32_t)(uint8_t)s.front_center_trace.api_error << 24);
+    case 2: return s.front_center_trace.result_count;
+    case 3: return s.front_center_trace.duplicate_count;
+    case 4: return s.front_center_start_count;
+    case 5: return s.front_center_max_poll_gap_ms;
+    case 6: return (int32_t)(now_ms - s.front_center_last_measurement_ms) <= 0 ?
+        0U : now_ms - s.front_center_last_measurement_ms;
+    case 7: return s.published_time_ms;
+    default: return UINT32_MAX;
+  }
+}
 
 /**
  * @file communication_parameters.c
@@ -117,6 +146,12 @@ bool Communication_HandleParamGet(const ChassisProtocolEvent *event,
 
   switch (param_id)
   {
+    case 0x0060: case 0x0061: case 0x0062: case 0x0063:
+    case 0x0064: case 0x0065: case 0x0066: case 0x0067:
+      value_type = 4U; /* U32, published evidence, no I2C in communication task. */
+      value_raw = Communication_ReadTofDiagnostic(param_id - COMMUNICATION_PARAM_TOF_DIAG_FIRST, now_ms);
+      value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
+      break;
     case COMMUNICATION_PARAM_WHEEL_BASE_MM:
       value_type = 2U;
       value_raw = APP_TRACK_WIDTH_MM;
@@ -313,6 +348,11 @@ bool Communication_HandleParamSet(const ChassisProtocolEvent *event,
     return false;
   }
 
+  if (param_id >= COMMUNICATION_PARAM_TOF_DIAG_FIRST && param_id <= COMMUNICATION_PARAM_TOF_DIAG_LAST)
+  {
+    *response_status = CHASSIS_PROTOCOL_STATUS_DENIED;
+    return false;
+  }
   /* 目前注册的运行时参数统一使用 U16，避免“接受 U32、回报 U16”的歧义。 */
   if (value_type != 2U)
   {

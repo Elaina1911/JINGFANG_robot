@@ -12,6 +12,7 @@
 
 #include "stm32h7xx_hal.h"
 #include "tof_sensor.h"
+#include "tof_read_trace.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -47,6 +48,7 @@ typedef struct
   /** 最近已成功读取并确认中断的硬件测量序号（允许 8 位回绕）。 */
   uint8_t last_stream_count;
   bool has_stream_count;
+  TofReadTrace trace;
 } TofVl53l1x;
 
 /**

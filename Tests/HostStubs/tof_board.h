@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "../../Firmware/Devices/ToF/Inc/tof_read_trace.h"
 
 typedef enum
 {
@@ -64,5 +65,6 @@ TofStatus TofBoard_StartSensor(TofBoard *board, TofBoardSensor sensor);
 TofStatus TofBoard_Read(TofBoard *board, TofBoardSensor sensor,
                         TofSample *sample);
 bool TofBoard_IsInitialized(const TofBoard *board, TofBoardSensor sensor);
+bool TofBoard_GetFrontCenterTrace(const TofBoard *board, TofReadTrace *trace);
 
 #endif /* JINGFANG_TEST_TOF_BOARD_H */

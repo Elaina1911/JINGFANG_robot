@@ -49,6 +49,12 @@ typedef struct
   uint32_t sample_time_ms[TOF_BOARD_SENSOR_COUNT];
   /** 各路最近一次底层 API 返回状态。 */
   TofStatus status[TOF_BOARD_SENSOR_COUNT];
+  TofReadTrace front_center_trace;
+  uint32_t front_center_start_count;
+  uint32_t front_center_max_poll_gap_ms;
+  uint32_t front_center_last_measurement_ms;
+  uint8_t front_center_error_count;
+  uint8_t front_center_recovery_reason; /**< 0=none, 1=no new result, 2=API errors. */
 } ObstacleSnapshot;
 
 /** @brief 创建 ToF 轮询任务并先置安全禁止位。 */
