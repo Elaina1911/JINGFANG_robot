@@ -51,6 +51,7 @@ CommunicationContext communication_context;
 static uint32_t test_param_value_count;
 static uint16_t test_param_value_id;
 static uint32_t test_param_value_raw;
+static uint8_t test_param_value_type, test_param_value_flags;
 static BatterySnapshot battery_snapshot;
 static bool battery_readable;
 uint16_t ChargeControl_GetStatus(uint32_t now_ms)
@@ -137,8 +138,8 @@ void Communication_SetPeriod(uint32_t *period_ms, uint32_t *next_due_ms,
 bool Communication_SendParamValue(uint16_t param_id, uint8_t value_type,
                                   uint8_t flags, uint32_t value_raw)
 {
-  (void)value_type;
-  (void)flags;
+  test_param_value_type = value_type;
+  test_param_value_flags = flags;
   test_param_value_count++;
   test_param_value_id = param_id;
   test_param_value_raw = value_raw;
@@ -303,6 +304,34 @@ static int TestTofReadOnlyDiagnostics(void)
   return 0;
 }
 
+static int TestChargeVoltageConfigReadOnly(void)
+{
+  uint8_t payload[8] = {0};
+  ChassisProtocolEvent event = {0};
+  event.frame.payload_span_count = 1U;
+  event.frame.payload[0].data = payload;
+  uint8_t status = 0U;
+  const uint32_t expected[] = {12550U, 30000U, 500U};
+  for (uint16_t i = 0; i < 3U; ++i)
+  {
+    WriteU16Le(payload, COMMUNICATION_PARAM_CHARGE_VOLTAGE_STOP + i);
+    payload[2] = i == 0 ? 2U : 4U;
+    event.frame.payload[0].length = 4U;
+    CHECK(Communication_HandleParamGet(&event, 0U, &status));
+    CHECK(test_param_value_raw == expected[i]);
+    CHECK(test_param_value_type == payload[2]);
+    CHECK(test_param_value_flags & COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY);
+    event.frame.payload[0].length = 8U;
+    CHECK(!Communication_HandleParamSet(&event, 0U, &status));
+    CHECK(status == CHASSIS_PROTOCOL_STATUS_DENIED);
+  }
+  event.frame.payload[0].length = 4U;
+  payload[2] = 2U; /* Duration is U32, not silently truncated to U16. */
+  CHECK(!Communication_HandleParamGet(&event, 0U, &status));
+  CHECK(status == CHASSIS_PROTOCOL_STATUS_BAD_RANGE);
+  return 0;
+}
+
 int main(void)
 {
   memset(&communication_context, 0, sizeof(communication_context));
@@ -311,6 +340,7 @@ int main(void)
   CHECK(TestBatteryThresholdsReadOnly() == 0);
   CHECK(TestBatteryAdcReadOnlyDiagnostics() == 0);
   CHECK(TestTofReadOnlyDiagnostics() == 0);
+  CHECK(TestChargeVoltageConfigReadOnly() == 0);
   puts("communication_parameters_test: PASS");
   return 0;
 }

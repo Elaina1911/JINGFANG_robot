@@ -513,7 +513,8 @@ bool Communication_SendBattery(uint32_t now_ms)
       (snapshot.flags & BATTERY_FLAG_ONLINE) ? snapshot.voltage_mv[0] : 0U);
   Communication_WriteI16Le(&payload[6], INT16_MIN); /* 电流未测量 */
   Communication_WriteU16Le(&payload[8], snapshot.soc_x10);
-  payload[10] = charge_enabled ? 2U : 0U; /* 2=充电通路使能；不能确认电流或已充满 */
+  payload[10] = charge_enabled ? 2U :
+      ((charge_status & CHARGE_STATUS_VOLTAGE_STOP) ? 3U : 0U); /* 3=电压达标停充（估算） */
   if ((charge_status & (CHARGE_STATUS_GPIO_ERROR | CHARGE_STATUS_CONTROL_STALE)) != 0U)
   { payload[10] = 4U; }
   payload[11] = snapshot.flags;

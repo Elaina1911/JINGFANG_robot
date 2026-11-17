@@ -860,7 +860,7 @@ WAIT_BASE
 - 运行时写入始终立即生效，因此不设置 `APPLY_NOW` 也不会进入暂存状态；
 - 当前没有非易失参数存储，设置 `SAVE` 会返回 `NACK(status=DENIED)`，不会伪报 `PERSISTED`；
 - 设置 `VERIFY` 后返回 `PARAM_VALUE` 回读当前值；未设置时只返回常规 `ACK`（如果请求了 `ACK_REQ`）；
-- 轮距、轮半径、方向、ToF 阈值、电池阈值 `0x0040/0x0041` 及 ADC/充电诊断 `0x0042..0x0048` 仅可读；PID 尚未注册到主线参数服务。
+- 轮距、轮半径、方向、ToF 阈值、电池阈值 `0x0040/0x0041` 及 ADC/充电诊断 `0x0042..0x004B` 仅可读；PID 尚未注册到主线参数服务。
 
 #### 2.4 `CMD_PARAM_GET` `0x13`
 
@@ -1247,7 +1247,7 @@ SAMPLE_FAULT；`stamp_ms` 保留真实电池采样时间，失败不冒充新采
 - `0`：未知
 - `1`：放电
 - `2`：充电
-- `3`：满电
+- `3`：电压达标停充（估算、锁存），非芯片确认充满；旧版仅命名为满电，须更新显示
 - `4`：故障
 
 `battery_flags` 位定义：
@@ -1261,13 +1261,17 @@ SAMPLE_FAULT；`stamp_ms` 保留真实电池采样时间，失败不冒充新采
 - bit6：`SAMPLE_FAULT`，任一路 ADC 未就绪、采样失败或过期
 - bit7：`SOC_ESTIMATED`，电量是电压估算，非库仑计结果
 
-PG6 通路使能时 `battery_state=2`、CHARGING 置位，其余为 0（未知）；BMS_FAULT
+PG6 通路使能时 `battery_state=2`、CHARGING 置位；v12 电压达标停充锁存时为 3、CHARGING 清零，
+其余为 0（未知，故障为 4）；BMS_FAULT
 不置位，无法确认实际充电电流、满电或 BMS 状态。ONLINE 仅表示电池通道有效，充电通道出错时可同时有 ONLINE 与
 SAMPLE_FAULT。低电/欠压试车初值为 10800/10200 mV，连续 3 批确认；恢复回差
 300 mV，只告警。采样超过 2000 ms 失效。基础帧 link_status.bit6 同步电池有效性。
 完整策略和标定步骤见 [主线电池监测](battery_monitor.md)。新增 bit5..7 和未知值
 哨兵需要上位机适配；帧编号、长度、原字段偏移和 reserved=0 保持兼容。
 自动导通、关断互锁及 `0x0048` 位图见 [充电通路控制](charging_control.md)。
+v12 默认 ≥12550 mV 连续 30000 ms 关闭 PG6，电压回落不重启，移除输入有效确认 500 ms 后
+解除 RAM 锁存；重启后重新判定。SOC 不强制为 100%。三个初值由只读参数 0x0049..0x004B 查询，
+0x0049 的 type_hint=2（U16），0x004A/0x004B 的 type_hint=4（U32）。
 充电 GPIO 错误或维护周期过期时 `battery_state=4`，不能据此推断 BMS 故障。
 
 #### 3.6 `EVENT_FAULT` `0x85`
@@ -1437,6 +1441,9 @@ SAMPLE_FAULT。低电/欠压试车初值为 10800/10200 mV，连续 3 批确认�
 | `0x0046` | `battery_sample_age_ms` | `U16` | 电池样本年龄，只读，65535=未知/无效 |
 | `0x0047` | `charge_voltage_mv` | `U16` | 充电输入滤波电压，只读，65535=未知/无效 |
 | `0x0048` | `charge_control_status` | `U16` | 充电通路控制状态，只读，位图见充电控制文档 |
+| `0x0049` | `charge_voltage_stop_mv` | `U16` | 电压估算停充门限，只读，当前 12550 mV |
+| `0x004A` | `charge_voltage_confirm_ms` | `U32` | 电压达标连续确认，只读，当前 30000 ms |
+| `0x004B` | `charge_input_removal_reset_ms` | `U32` | 移除输入解锁确认，只读，当前 500 ms |
 | `0x0050` | `command_timeout_ms` | `U16` | 指令超时 |
 | `0x0051` | `telemetry_period_ms` | `U16` | 遥测周期 |
 | `0x0052` | `wheel_odom_period_ms` | `U16` | 轮速上报周期 |

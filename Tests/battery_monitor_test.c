@@ -17,8 +17,34 @@ static void Batch(BatteryMonitor *m, uint32_t bat, uint32_t chg, uint32_t now)
   { BatteryMonitor_Update(m, &s, now); }
 }
 
+static void TestVoltageStepResponse(void)
+{
+  BatteryMonitor m;
+  assert(BatteryMonitor_Init(&m, &config));
+  Batch(&m, 10000U, 0U, 0U);
+  BatteryRawSample raw = {.raw = {Raw(12600U, 0U), 0U}, .valid_mask = 3U};
+  for (unsigned i = 1U; i <= 32U; ++i)
+  { BatteryMonitor_Update(&m, &raw, i * 20U); }
+  /* One complete fresh batch must track the voltage; no extra 20 s display tail. */
+  assert(m.snapshot.sample_time_ms[0] == 640U);
+  assert(m.snapshot.voltage_mv[0] >= 12598U && m.snapshot.voltage_mv[0] <= 12602U);
+  assert(m.snapshot.soc_x10 >= 999U);
+  raw.raw[0] = Raw(10500U, 0U);
+  for (unsigned i = 33U; i <= 64U; ++i)
+  { BatteryMonitor_Update(&m, &raw, i * 20U); }
+  assert(m.snapshot.voltage_mv[0] >= 10498U && m.snapshot.voltage_mv[0] <= 10502U);
+  /* A mid-batch step may mix two levels, but the following full batch must settle. */
+  for (unsigned i = 65U; i <= 80U; ++i)
+  { BatteryMonitor_Update(&m, &raw, i * 20U); }
+  raw.raw[0] = Raw(12000U, 0U);
+  for (unsigned i = 81U; i <= 128U; ++i)
+  { BatteryMonitor_Update(&m, &raw, i * 20U); }
+  assert(m.snapshot.voltage_mv[0] >= 11998U && m.snapshot.voltage_mv[0] <= 12002U);
+}
+
 int main(void)
 {
+  TestVoltageStepResponse();
   BatteryMonitor m;
   BatterySnapshot s;
   assert(!BatteryMonitor_Init(NULL, &config));
@@ -33,7 +59,7 @@ int main(void)
   assert(m.snapshot.voltage_mv[0] >= 12598U);
   assert(m.snapshot.soc_x10 >= 999U);
   assert(m.snapshot.flags == (BATTERY_FLAG_ONLINE | BATTERY_FLAG_SOC_ESTIMATED));
-  /* 告警从本批电压确认，不能等显示 IIR 慢慢下降。 */
+  /* 告警从三个独立批次连续确认，显示加快不能缩短告警时长。 */
   Batch(&m, 10000, 12600, 640U);
   Batch(&m, 10000, 12600, 1280U);
   assert((m.snapshot.flags & 3U) == 0U);
@@ -96,7 +122,7 @@ int main(void)
   BatteryMonitor_Update(&m, &raw, 1040U);
   assert(!(m.snapshot.flags & BATTERY_FLAG_INPUT_PRESENT));
   assert(m.snapshot.latest_sample_time_ms[1] == 1040U);
-  assert(m.snapshot.voltage_mv[1] > 14000U); /* 显示慢滤波尚未下降，控制已经关断 */
+  assert(m.snapshot.voltage_mv[1] > 14000U); /* 本批均值仍高，单次丢输入已优先撤销 */
   puts("battery_monitor_test: PASS");
   return 0;
 }

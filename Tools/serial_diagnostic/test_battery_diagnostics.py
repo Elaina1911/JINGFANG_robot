@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 from app import CMD_PARAM_GET, DiagnosticApp
-from battery_diagnostics import BATTERY_DIAGNOSTIC_PARAMS, battery_report
+from battery_diagnostics import BATTERY_DIAGNOSTIC_PARAMS, BATTERY_DIAGNOSTIC_TYPES, battery_report
 
 
 class BatteryDiagnosticsTest(unittest.TestCase):
@@ -34,10 +34,19 @@ class BatteryDiagnosticsTest(unittest.TestCase):
             after=lambda delay, cb: "timer",
         )
         DiagnosticApp._read_battery_diagnostics(fake)
-        self.assertEqual(len(sent), 7)
+        self.assertEqual(len(sent), 10)
         self.assertTrue(all(row[0] == CMD_PARAM_GET and row[2] == 0 for row in sent))
         self.assertEqual([struct.unpack("<HBB", row[1])[0] for row in sent],
                          list(BATTERY_DIAGNOSTIC_PARAMS))
+        self.assertEqual([struct.unpack("<HBB", row[1])[1] for row in sent],
+                         list(BATTERY_DIAGNOSTIC_TYPES.values()))
+
+    def test_voltage_cutoff_is_reported_as_estimate(self):
+        report = battery_report({0x48: 0x1001, 0x49: 12550, 0x4A: 30000, 0x4B: 500}, None)
+        self.assertIn("停充锁存（估算）", report)
+        self.assertIn("12550", report)
+        self.assertIn("30000", report)
+        self.assertIn("真实充满状态未测量", report)
 
 
 if __name__ == "__main__":

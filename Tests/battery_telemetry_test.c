@@ -83,6 +83,11 @@ int main(void)
   assert(captured[0x84][10] == 2U);
   assert(captured[0x84][11] == 0xacU);
   assert(U16(6) == 0x8000 && U16(12) == 0x8000); /* 不伪造电流/温度 */
+  charge_status = CHARGE_STATUS_INITIALIZED | CHARGE_STATUS_VOLTAGE_STOP;
+  assert(Communication_SendBattery(1000U));
+  assert(captured[0x84][10] == 3U && !(captured[0x84][11] & BATTERY_FLAG_CHARGE_ENABLED));
+  assert(U16(8) == 800U); /* 停充锁存不会伪造100%电量。 */
+  assert(U16(6) == 0x8000 && U16(12) == 0x8000 && U16(14) == 0U);
   charge_status = CHARGE_STATUS_INITIALIZED;
   charge_status |= CHARGE_STATUS_GPIO_ERROR;
   assert(Communication_SendBattery(1000U));

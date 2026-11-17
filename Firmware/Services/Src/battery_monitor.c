@@ -81,7 +81,7 @@ void BatteryMonitor_Update(BatteryMonitor *m,
     const uint32_t instantaneous_mv = (uint32_t)(((uint64_t)raw * m->config.reference_mv *
         (high_kohm + 33U) + denominator / 2U) / denominator);
     m->snapshot.latest_voltage_mv[i] = (uint16_t)instantaneous_mv;
-    /* 拔掉充电输入时按单次采样撤销，不等待 32 点批次或慢速 IIR。 */
+    /* 拔掉充电输入时按单次采样撤销，不等待 32 点批次。 */
     if ((i == BATTERY_CHANNEL_CHARGE) &&
         (instantaneous_mv <= m->config.charge_release_mv))
     { m->snapshot.flags &= (uint8_t)~BATTERY_FLAG_INPUT_PRESENT; }
@@ -96,10 +96,9 @@ void BatteryMonitor_Update(BatteryMonitor *m,
       const uint32_t mv = (uint32_t)(((uint64_t)mean * m->config.reference_mv *
           (high_kohm + 33U) + (uint64_t)full_scale * 33U / 2U) /
           ((uint64_t)full_scale * 33U));
-      if (!f->filter_ready) { f->filtered_q8 = (int32_t)(mv * 256U); }
-      else { f->filtered_q8 += ((int32_t)(mv * 256U) - f->filtered_q8) / 8; }
-      f->filter_ready = true;
-      m->snapshot.voltage_mv[i] = (uint16_t)((f->filtered_q8 + 128) / 256);
+      /* This batch is already averaged and trimmed. A second 1/8 IIR added
+       * roughly 20 s of settling delay to the reported voltage and SOC. */
+      m->snapshot.voltage_mv[i] = (uint16_t)mv;
       m->snapshot.raw[i] = (uint16_t)mean;
       m->snapshot.spread[i] = (uint16_t)(f->maximum - f->minimum);
       m->snapshot.sample_time_ms[i] = now_ms;
@@ -109,7 +108,7 @@ void BatteryMonitor_Update(BatteryMonitor *m,
       if (i == BATTERY_CHANNEL_PACK)
       {
         m->snapshot.soc_x10 = BatteryMonitor_EstimateSoc(m->snapshot.voltage_mv[i]);
-        /* 告警看本批电压，避免慢速显示 IIR 延迟欠压诊断。 */
+        /* 保持 3 个独立批次确认与原告警时长，不随显示滤波改动。 */
         BatteryMonitor_Alarm(mv <= m->config.low_mv,
             mv >= (uint32_t)m->config.low_mv + m->config.recovery_mv,
             BATTERY_FLAG_LOW, m->config.alarm_confirm_batches,

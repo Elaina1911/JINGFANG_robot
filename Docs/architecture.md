@@ -483,7 +483,7 @@ state is added.
 
 The production App starts a Low-priority battery task with exclusive ADC2/ADC3
 ownership through `platform_battery.c`. `battery_monitor.c` is HAL/RTOS independent
-and owns per-channel trimmed batches, Q8 IIR voltage, provisional 3S voltage SOC,
+and owns per-channel 32-sample trimmed batches, provisional 3S voltage SOC,
 alarm confirmation and recovery. Mutex snapshots separate sampling from telemetry;
 ADC failures are retried independently and do not block the motor-control task.
 Expired or invalid samples clear validity instead of reporting historical data as
@@ -494,6 +494,13 @@ Loss of input, invalid samples or a motion request disables PG6; 50 ms of gate
 RC settling is required before PWM or lift output. Core error/fault paths also
 reset PG6 without RTOS calls. PF9/DC_EN and PD11/DC_SIG are power-key signals,
 not docking signals. See [charging control](charging_control.md).
+Configuration v12 removes the extra batch-level IIR: a complete new batch follows
+a voltage step in about 0.64–1.28 s at the nominal 20 ms sampling interval, before
+the 1 Hz telemetry delay. Alarm confirmation still requires three batches.
+The charge controller also owns a voltage-based cutoff: >=12.55 V for 30 s while
+enabled latches PG6 off. Valid removal of input for 500 ms releases the RAM latch;
+voltage relaxation alone cannot restart charging. This is an estimate, with no
+charger-complete feedback or current measurement; telemetry state 3 expresses that distinction.
 The 16-byte 0x84 frame is sent at 1 Hz, with explicit unknown current/temperature
 and charge-state semantics. See [battery monitoring](battery_monitor.md) for the
 voltage curve, flags, provisional alarm thresholds and pending bench calibration.

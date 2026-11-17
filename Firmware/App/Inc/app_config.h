@@ -15,7 +15,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                      11U /**< v11：ToF 就绪周期判新与异步恢复；PID 1000/20/0。 */
+#define APP_CONFIG_VERSION                      12U /**< v12：电压快速跟随及电压达标停充锁存。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -153,6 +153,9 @@
 #define APP_CHARGE_INPUT_ENABLE_MV            13000U /**< IP2365 欠压点 12.75 V，启动留 250 mV 余量。 */
 #define APP_CHARGE_INPUT_RELEASE_MV           12750U /**< 低于欠压点立即关闭 PG6。 */
 #define APP_CHARGE_STOPPED_RPM_MILLI           1000 /**< 轮速绝对值 ≤1 rpm 视为静止。 */
+#define APP_CHARGE_VOLTAGE_STOP_MV            12550U /**< 3S 电压达标停充，非电流确认充满。 */
+#define APP_CHARGE_VOLTAGE_CONFIRM_MS         30000U
+#define APP_CHARGE_INPUT_REMOVAL_RESET_MS       500U /**< 拔掉输入持续有效确认后解除停充锁存。 */
 /** @} */
 
 /** @name 通信轮询与遥测节拍
@@ -258,7 +261,9 @@
     (APP_CHARGE_SAMPLE_TIMEOUT_MS <= APP_BATTERY_SAMPLE_PERIOD_MS) || \
     (APP_CHARGE_CONTROL_TIMEOUT_MS <= APP_SYSTEM_PERIOD_MS) || \
     (APP_CHARGE_MOS_OFF_SETTLE_MS < 50U) || (APP_CHARGE_STOPPED_RPM_MILLI < 0) || \
-    (APP_CHARGE_INPUT_ENABLE_MV <= APP_CHARGE_INPUT_RELEASE_MV)
+    (APP_CHARGE_INPUT_ENABLE_MV <= APP_CHARGE_INPUT_RELEASE_MV) || \
+    (APP_CHARGE_VOLTAGE_STOP_MV < 12000U) || (APP_CHARGE_VOLTAGE_STOP_MV > 12600U) || \
+    (APP_CHARGE_VOLTAGE_CONFIRM_MS == 0U) || (APP_CHARGE_INPUT_REMOVAL_RESET_MS == 0U)
 #error "APP charge timing is invalid"
 #endif
 

@@ -27,6 +27,7 @@ class UiHelperTest(unittest.TestCase):
         self.assertIn("充电通路已使能", text)
         self.assertIn("非电流确认", text)
         self.assertIn("通路使能", format_value("battery_state", 2, TELEM_BATTERY))
+        self.assertIn("电压达标停充（估算）", format_value("battery_state", 3, TELEM_BATTERY))
 
     def test_manual_session_allows_nonblocking_tof_fault(self) -> None:
         self.assertTrue(manual_session_ready({

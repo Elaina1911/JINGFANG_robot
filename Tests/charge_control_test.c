@@ -9,7 +9,7 @@ static bool fail_disable;
 static bool init_gpio_ok;
 static RobotFaultMask faults;
 static uint32_t now;
-static ChargeControlInput good = {true, true, true, true, true, true};
+static ChargeControlInput good = {true, true, true, true, true, true, 12000U, false};
 
 bool PlatformCharge_SetEnabled(bool enabled)
 {
@@ -27,7 +27,10 @@ static void Advance(uint32_t elapsed, const ChargeControlInput *input)
 
 int main(void)
 {
-  ChargeControlConfig c = {500, 100, 50};
+  ChargeControlConfig c = {500, 100, 50, 12550U, 30000U, 500U};
+  ChargeControlConfig invalid = c;
+  invalid.voltage_confirm_ms = 0U;
+  assert(!ChargeControl_Init(&invalid, 0U));
   assert(!ChargeControl_IsMotionReady(0));
   assert(!ChargeControl_Init(NULL, 0));
   assert(!ChargeControl_Init(&c, 0)); /* 初次 GPIO 关闭失败，不能启动 */
@@ -83,6 +86,53 @@ int main(void)
   now = UINT32_MAX - 250U;
   ChargeControl_Update(&good, now);
   Advance(510, &good);
+  assert(pin);
+  /* Voltage cutoff: continuous 30 s, input-independent latch, no chatter on relaxation. */
+  ChargeControlInput high = good;
+  high.battery_voltage_mv = 12550U;
+  ChargeControlInput below = high;
+  below.battery_voltage_mv = 12549U;
+  Advance(30100U, &below);
+  assert(pin && !(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_CONFIRM));
+  Advance(15000U, &high);
+  Advance(10U, &below); /* Interrupt a partial high-voltage confirmation. */
+  assert(pin && !(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_CONFIRM));
+  Advance(10000U, &high);
+  ChargeControlInput invalid_sample = high;
+  invalid_sample.samples_valid = false;
+  Advance(10U, &invalid_sample);
+  assert(!pin && !(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP));
+  Advance(510U, &good);
+  assert(pin);
+  now = UINT32_MAX - 1000U;
+  ChargeControl_Update(&good, now); /* Re-establish after a stale control interval. */
+  Advance(510U, &good);
+  assert(pin); /* The 30 s confirmation below crosses tick wrap. */
+  Advance(30000U, &high); /* Starts on first update, so 29990 ms elapsed. */
+  assert(pin && (ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_CONFIRM));
+  Advance(10U, &high);
+  assert(!pin && (ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP));
+  assert(!ChargeControl_IsMotionReady(now));
+  Advance(50U, &good);
+  assert(ChargeControl_IsMotionReady(now));
+  Advance(1000U, &good);
+  assert(!pin && (ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP));
+  ChargeControlInput missing = good;
+  missing.samples_valid = false;
+  missing.input_removed = true;
+  Advance(600U, &missing);
+  assert(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP);
+  ChargeControlInput removed = good;
+  removed.input_removed = true;
+  removed.input_present = false;
+  Advance(300U, &removed);
+  Advance(10U, &good); /* A short input dip must not release the latch. */
+  assert(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP);
+  Advance(500U, &removed);
+  assert(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP);
+  Advance(10U, &removed);
+  assert(!(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP));
+  Advance(510U, &good);
   assert(pin);
   fail_disable = true;
   Advance(10, &motion);

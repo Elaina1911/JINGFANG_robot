@@ -219,6 +219,22 @@ bool Communication_HandleParamGet(const ChassisProtocolEvent *event,
       value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
       break;
 
+    case COMMUNICATION_PARAM_CHARGE_VOLTAGE_STOP:
+      value_type = 2U;
+      value_raw = APP_CHARGE_VOLTAGE_STOP_MV;
+      value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
+      break;
+    case COMMUNICATION_PARAM_CHARGE_VOLTAGE_CONFIRM:
+      value_type = 4U;
+      value_raw = APP_CHARGE_VOLTAGE_CONFIRM_MS;
+      value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
+      break;
+    case COMMUNICATION_PARAM_CHARGE_REMOVAL_RESET:
+      value_type = 4U;
+      value_raw = APP_CHARGE_INPUT_REMOVAL_RESET_MS;
+      value_flags |= COMMUNICATION_PARAM_VALUE_FLAG_READ_ONLY;
+      break;
+
     case COMMUNICATION_PARAM_ADC_REFERENCE_MV:
       value_type = 2U;
       value_raw = APP_BATTERY_REFERENCE_MV;
@@ -349,7 +365,8 @@ bool Communication_HandleParamSet(const ChassisProtocolEvent *event,
     return false;
   }
 
-  if (param_id >= COMMUNICATION_PARAM_TOF_DIAG_FIRST && param_id <= COMMUNICATION_PARAM_TOF_DIAG_LAST)
+  if ((param_id >= COMMUNICATION_PARAM_TOF_DIAG_FIRST && param_id <= COMMUNICATION_PARAM_TOF_DIAG_LAST) ||
+      (param_id >= COMMUNICATION_PARAM_CHARGE_VOLTAGE_STOP && param_id <= COMMUNICATION_PARAM_CHARGE_REMOVAL_RESET))
   {
     *response_status = CHASSIS_PROTOCOL_STATUS_DENIED;
     return false;

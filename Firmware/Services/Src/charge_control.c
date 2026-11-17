@@ -13,6 +13,11 @@ static uint32_t qualify_start_ms;
 static uint32_t previous_cycle_ms;
 static uint32_t last_disable_ms;
 static bool previously_enabled;
+static bool voltage_stopped;
+static bool voltage_confirming;
+static bool removal_confirming;
+static uint32_t voltage_start_ms;
+static uint32_t removal_start_ms;
 static _Atomic uint32_t published_status;
 static _Atomic uint32_t published_time_ms;
 
@@ -21,13 +26,16 @@ bool ChargeControl_Init(const ChargeControlConfig *settings, uint32_t now_ms)
   if (initialized || (settings == NULL) || (settings->qualify_ms == 0U) ||
       (settings->qualify_ms > INT32_MAX) || (settings->update_timeout_ms == 0U) ||
       (settings->update_timeout_ms > INT32_MAX) || (settings->off_settle_ms == 0U) ||
-      (settings->off_settle_ms > INT32_MAX))
+      (settings->off_settle_ms > INT32_MAX) || (settings->voltage_stop_mv == 0U) ||
+      (settings->voltage_confirm_ms == 0U) || (settings->voltage_confirm_ms > INT32_MAX) ||
+      (settings->input_removal_reset_ms == 0U) || (settings->input_removal_reset_ms > INT32_MAX))
   { return false; }
   if (!PlatformCharge_SetEnabled(false)) { return false; }
   config = *settings;
   qualifying = cycle_seen = gpio_fault = false;
   last_disable_ms = now_ms;
   previously_enabled = false;
+  voltage_stopped = voltage_confirming = removal_confirming = false;
   atomic_store(&published_status, CHARGE_STATUS_INITIALIZED | CHARGE_STATUS_SAMPLE_INVALID |
                                   CHARGE_STATUS_OFF_SETTLING);
   atomic_store(&published_time_ms, now_ms);
@@ -55,6 +63,25 @@ void ChargeControl_Update(const ChargeControlInput *input, uint32_t now_ms)
   previous_cycle_ms = now_ms;
   cycle_seen = true;
   if (gpio_fault) { status |= CHARGE_STATUS_GPIO_ERROR; }
+  const bool eligible = status == CHARGE_STATUS_INITIALIZED;
+  /* A dropped sample or motion request breaks the continuous high-voltage interval. */
+  if (!voltage_stopped && eligible && previously_enabled &&
+      input->battery_voltage_mv >= config.voltage_stop_mv)
+  {
+    if (!voltage_confirming) { voltage_start_ms = now_ms; voltage_confirming = true; }
+    if ((uint32_t)(now_ms - voltage_start_ms) >= config.voltage_confirm_ms)
+    { voltage_stopped = true; voltage_confirming = false; }
+  }
+  else { voltage_confirming = false; }
+  if (voltage_stopped && input != NULL && input->samples_valid && !input->input_present && input->input_removed &&
+      !(status & CHARGE_STATUS_CONTROL_STALE))
+  {
+    if (!removal_confirming) { removal_start_ms = now_ms; removal_confirming = true; }
+    if ((uint32_t)(now_ms - removal_start_ms) >= config.input_removal_reset_ms)
+    { voltage_stopped = false; removal_confirming = false; }
+  }
+  else { removal_confirming = false; }
+  if (voltage_stopped) { status |= CHARGE_STATUS_VOLTAGE_STOP; }
   if (status == CHARGE_STATUS_INITIALIZED)
   {
     if (!qualifying) { qualify_start_ms = now_ms; qualifying = true; }
@@ -62,6 +89,7 @@ void ChargeControl_Update(const ChargeControlInput *input, uint32_t now_ms)
     if (!desired) { status |= CHARGE_STATUS_QUALIFYING; }
   }
   else { qualifying = false; }
+  if (voltage_confirming) { status |= CHARGE_STATUS_VOLTAGE_CONFIRM; }
 
   /* 每周期写入并校验 GPIO，关断失败必须阻止后续运动，不能仅更新软件状态。 */
   if (!PlatformCharge_SetEnabled(desired))

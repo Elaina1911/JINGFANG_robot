@@ -16,11 +16,16 @@
 #define CHARGE_STATUS_LIFT_ACTIVE     UINT16_C(0x0200)
 #define CHARGE_STATUS_CONTROL_STALE   UINT16_C(0x0400)
 #define CHARGE_STATUS_OFF_SETTLING    UINT16_C(0x0800)
+#define CHARGE_STATUS_VOLTAGE_STOP    UINT16_C(0x1000) /**< 电压达标停充锁存，非电流确认充满。 */
+#define CHARGE_STATUS_VOLTAGE_CONFIRM UINT16_C(0x2000)
 
 typedef struct {
   uint32_t qualify_ms;
   uint32_t update_timeout_ms;
   uint32_t off_settle_ms;
+  uint16_t voltage_stop_mv;
+  uint32_t voltage_confirm_ms;
+  uint32_t input_removal_reset_ms;
 } ChargeControlConfig;
 
 typedef struct {
@@ -30,6 +35,8 @@ typedef struct {
   bool command_idle;
   bool wheels_stopped;
   bool lift_idle;
+  uint16_t battery_voltage_mv; /**< 本批去极值均值，samples_valid=false 时不使用。 */
+  bool input_removed; /**< 最近有效单次输入电压已降到释放门限。 */
 } ChargeControlInput;
 
 /** @brief 初始化先拉低 PG6；配置或 GPIO 校验失败返回 false。 */

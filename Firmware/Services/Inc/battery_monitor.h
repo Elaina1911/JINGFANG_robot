@@ -48,9 +48,7 @@ typedef struct {
   uint32_t sum;
   uint32_t minimum;
   uint32_t maximum;
-  int32_t filtered_q8; /**< 保留小数，避免整数 IIR 死区。 */
   uint8_t count;
-  bool filter_ready;
 } BatteryFilter;
 
 typedef struct {

@@ -124,6 +124,9 @@ static void App_UpdateCharging(uint32_t now_ms)
     const uint16_t threshold = was_enabled ? APP_CHARGE_INPUT_RELEASE_MV : APP_CHARGE_INPUT_ENABLE_MV;
     input.input_present = (battery.flags & BATTERY_FLAG_INPUT_PRESENT) != 0U &&
         battery.latest_voltage_mv[BATTERY_CHANNEL_CHARGE] >= threshold;
+    input.battery_voltage_mv = battery.voltage_mv[BATTERY_CHANNEL_PACK];
+    input.input_removed = battery.latest_voltage_mv[BATTERY_CHANNEL_CHARGE] <=
+        APP_BATTERY_CHARGE_RELEASE_MV;
   }
   if (ChassisCommandMailbox_Read(&command))
   {
@@ -297,7 +300,10 @@ void App_Run(void *argument)
   static const ChargeControlConfig charge_config = {
     .qualify_ms = APP_CHARGE_QUALIFY_MS,
     .update_timeout_ms = APP_CHARGE_CONTROL_TIMEOUT_MS,
-    .off_settle_ms = APP_CHARGE_MOS_OFF_SETTLE_MS
+    .off_settle_ms = APP_CHARGE_MOS_OFF_SETTLE_MS,
+    .voltage_stop_mv = APP_CHARGE_VOLTAGE_STOP_MV,
+    .voltage_confirm_ms = APP_CHARGE_VOLTAGE_CONFIRM_MS,
+    .input_removal_reset_ms = APP_CHARGE_INPUT_REMOVAL_RESET_MS
   };
   static const ObstacleConfig obstacle_config = {
     .poll_period_ms = APP_OBSTACLE_POLL_PERIOD_MS,

@@ -27,7 +27,7 @@ except ImportError:  # 启动脚本会安装依赖；直接运行时给出可理
 
 from health import HealthLevel, HealthResult, diagnose_frame, stale_result
 from control_diagnostics import control_reason, control_report
-from battery_diagnostics import BATTERY_DIAGNOSTIC_PARAMS, battery_report
+from battery_diagnostics import BATTERY_DIAGNOSTIC_PARAMS, BATTERY_DIAGNOSTIC_TYPES, battery_report
 from tof_diagnostics import TOF_DIAGNOSTIC_PARAMS, tof_report
 from protocol import (
     ACK, CMD_ESTOP, CMD_LIFT, CMD_MANUAL, CMD_MODE, CMD_TWIST, CMD_PARAM_GET, PARAM_VALUE,
@@ -185,7 +185,7 @@ BIT_DEFINITIONS: dict[tuple[int, str], dict[int, str]] = {
     },
 }
 
-BATTERY_STATE_NAMES = {0: "未知", 1: "放电", 2: "充电模式（通路使能）", 3: "满电", 4: "故障"}
+BATTERY_STATE_NAMES = {0: "未知", 1: "放电", 2: "充电模式（通路使能）", 3: "电压达标停充（估算）", 4: "故障"}
 LIFT_ACTION_NAMES = {0: "STOP", 1: "UP", 2: "DOWN"}
 
 
@@ -406,7 +406,7 @@ class DiagnosticApp(ctk.CTk):
 
     def __init__(self) -> None:
         super().__init__()
-        self.title(APP_TITLE + " · ToF诊断 r2 · 2026-11-09")
+        self.title(APP_TITLE + " · 电量充电 r3 · 2026-11-17")
         self.geometry("1460x920")
         self.minsize(1180, 760)
         self.configure(fg_color=BG)
@@ -813,7 +813,7 @@ class DiagnosticApp(ctk.CTk):
                         self._finish_tof_diagnostics()
             if frame.type == PARAM_VALUE and self.battery_diagnostic_pending:
                 param_id = int(decoded.get("param_id", -1))
-                if param_id in BATTERY_DIAGNOSTIC_PARAMS and decoded.get("value_type") == 2:
+                if param_id in BATTERY_DIAGNOSTIC_PARAMS and decoded.get("value_type") == BATTERY_DIAGNOSTIC_TYPES[param_id]:
                     self.battery_diagnostic_values[param_id] = int(decoded["value_raw"])
                     if len(self.battery_diagnostic_values) == len(BATTERY_DIAGNOSTIC_PARAMS):
                         self._finish_battery_diagnostics()
@@ -906,7 +906,7 @@ class DiagnosticApp(ctk.CTk):
         self.battery_diagnostic_pending = True
         # PARAM_GET 成功直接返回 PARAM_VALUE；不建立等待 ACK 的命令项。
         for param_id, name in BATTERY_DIAGNOSTIC_PARAMS.items():
-            self._send_command(CMD_PARAM_GET, struct.pack("<HBB", param_id, 2, 0),
+            self._send_command(CMD_PARAM_GET, struct.pack("<HBB", param_id, BATTERY_DIAGNOSTIC_TYPES[param_id], 0),
                                0, "读取电量诊断：" + name)
         self.battery_diagnostic_timer = self.after(1500, self._finish_battery_diagnostics)
 
