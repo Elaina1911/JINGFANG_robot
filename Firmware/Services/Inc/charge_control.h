@@ -26,6 +26,9 @@ typedef struct {
   uint16_t voltage_stop_mv;
   uint32_t voltage_confirm_ms;
   uint32_t input_removal_reset_ms;
+  uint32_t measure_interval_ms;
+  uint32_t measure_timeout_ms;
+  uint32_t voltage_sample_timeout_ms;
 } ChargeControlConfig;
 
 typedef struct {
@@ -35,8 +38,11 @@ typedef struct {
   bool command_idle;
   bool wheels_stopped;
   bool lift_idle;
-  uint16_t battery_voltage_mv; /**< 本批去极值均值，samples_valid=false 时不使用。 */
+  uint16_t battery_voltage_mv; /**< 合格断充批次，必须同时检查时间与开关代号。 */
   bool input_removed; /**< 最近有效单次输入电压已降到释放门限。 */
+  bool voltage_valid;
+  uint32_t voltage_time_ms;
+  uint32_t voltage_token;
 } ChargeControlInput;
 
 /** @brief 初始化先拉低 PG6；配置或 GPIO 校验失败返回 false。 */
@@ -47,4 +53,6 @@ void ChargeControl_Update(const ChargeControlInput *input, uint32_t now_ms);
 uint16_t ChargeControl_GetStatus(uint32_t now_ms);
 /** @brief PG6 已关、RC 等待结束且无驱动故障后才允许运动输出。 */
 bool ChargeControl_IsMotionReady(uint32_t now_ms);
+/** @brief 单原子开关代号；bit0=1 时不允许电量采样（含未初始化/故障/维护过期）。 */
+uint32_t ChargeControl_GetSamplingToken(uint32_t now_ms);
 #endif

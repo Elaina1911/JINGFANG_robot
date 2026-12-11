@@ -18,6 +18,9 @@ static int token;
 static bool mutex_ok = true;
 static bool create_ok;
 static bool fail_first_read = true;
+static uint32_t gate_token=2U;
+static unsigned flip_at_read;
+uint32_t ChargeControl_GetSamplingToken(uint32_t now_ms) { (void)now_ms; return gate_token; }
 
 osMutexId_t osMutexNew(const osMutexAttr_t *a) { (void)a; return &token; }
 osStatus_t osMutexDelete(osMutexId_t id) { (void)id; return osOK; }
@@ -53,6 +56,8 @@ bool PlatformBattery_Calibrate(uint32_t channel)
 bool PlatformBattery_Read(uint32_t channel, uint32_t *raw)
 {
   ++reads[channel];
+  if (channel==0U && reads[channel]==flip_at_read)
+  { gate_token+=4U; } /* OFF->ON->OFF while converting the last sample of a batch. */
   if (channel == 0U && fail_first_read)
   { fail_first_read = false; return false; }
   *raw = channel ? 0U : 59130U;
@@ -75,6 +80,16 @@ int main(void)
   assert(Battery_GetSnapshot(clock_ms, &s) && s.valid_mask == 3U);
   assert(s.flags & BATTERY_FLAG_ONLINE);
   assert(s.voltage_mv[0] > 11900U);
+  const uint32_t rest_stamp=s.rest_time_ms;
+  flip_at_read=reads[0]+26U; /* 70 good samples so far: 6 buffered + 26 completes the batch. */
+  stop_at=cycles+26U;
+  if (setjmp(task_exit)==0) { task(NULL); }
+  assert(Battery_GetSnapshot(clock_ms,&s));
+  assert(s.sample_time_ms[0]>rest_stamp && s.rest_time_ms==rest_stamp);
+  assert(s.rest_token==2U && gate_token==6U); /* Cross-switch conversion did not become a fresh rest voltage. */
+  stop_at=cycles+32U;
+  if (setjmp(task_exit)==0) { task(NULL); }
+  assert(Battery_GetSnapshot(clock_ms,&s) && s.rest_token==6U && s.rest_time_ms!=rest_stamp);
   assert(Battery_GetSnapshot(clock_ms + 3000U, &s) && s.valid_mask == 0U);
   mutex_ok = false;
   assert(!Battery_GetSnapshot(clock_ms, &s));

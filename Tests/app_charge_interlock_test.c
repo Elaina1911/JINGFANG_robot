@@ -45,6 +45,7 @@ bool Battery_GetSnapshot(uint32_t now, BatterySnapshot *s)
   *s = (BatterySnapshot){.valid_mask = 3U,
     .sample_time_ms = {now, now}, .latest_sample_time_ms = {now, now},
     .voltage_mv = {battery_mv, 15000}, .latest_voltage_mv = {battery_mv, input_mv},
+    .rest_valid = !pin, .rest_time_ms = now, .rest_token = ChargeControl_GetSamplingToken(now),
     .flags = input_present ? 0xa8U : 0x88U};
   return true;
 }
@@ -144,19 +145,19 @@ osStatus_t osDelayUntil(uint32_t ticks)
   if (clock_ms == 2330U) { assert(!pin); input_present = false; }
   if (clock_ms == 2340U) { input_present = true; input_mv = 15000U; battery_mv = 12549U; }
   if (clock_ms == 2850U) { assert(pin); battery_mv = 12550U; }
-  if (clock_ms == 32850U) { assert(pin); } /* 30 s confirmation expires in this cycle. */
-  if (clock_ms == 32860U)
+  if (clock_ms == 32850U) { assert(!pin); assert(!(ChargeControl_GetStatus(clock_ms) & CHARGE_STATUS_VOLTAGE_STOP)); }
+  if (clock_ms == 62860U)
   { assert(!pin && (ChargeControl_GetStatus(clock_ms) & CHARGE_STATUS_VOLTAGE_STOP)); }
-  if (clock_ms == 32900U) { battery_mv = 12000U; }
-  if (clock_ms == 34000U)
+  if (clock_ms == 62900U) { battery_mv = 12000U; }
+  if (clock_ms == 64000U)
   { assert(!pin); input_present = false; input_mv = 0U; }
-  if (clock_ms == 34510U)
+  if (clock_ms == 64510U)
   {
     assert(!(ChargeControl_GetStatus(clock_ms) & CHARGE_STATUS_VOLTAGE_STOP));
     input_present = true; input_mv = 15000U;
   }
-  if (clock_ms == 35020U) { assert(pin); input_present = false; input_mv = 0U; }
-  if (clock_ms == 35030U) { assert(!pin); longjmp(done, 1); }
+  if (clock_ms == 65020U) { assert(pin); input_present = false; input_mv = 0U; }
+  if (clock_ms == 65030U) { assert(!pin); longjmp(done, 1); }
   return osOK;
 }
 int main(void)

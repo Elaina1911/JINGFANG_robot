@@ -42,8 +42,65 @@ static void TestVoltageStepResponse(void)
   assert(m.snapshot.voltage_mv[0] >= 11998U && m.snapshot.voltage_mv[0] <= 12002U);
 }
 
+static void FeedRest(BatteryMonitor *m, uint32_t *now, uint32_t token,
+                      uint32_t mv, unsigned count, bool noisy)
+{
+  for (unsigned i=0; i<count; ++i)
+  {
+    BatteryRawSample s={.raw={Raw(mv,0)+(noisy && i==0 ? 500U : 0U),Raw(15000,1)},
+                        .valid_mask=3U,.sampling_token=token};
+    *now+=20U;
+    BatteryMonitor_Update(m,&s,*now);
+  }
+}
+
+static void TestRestSamplingEvidence(void)
+{
+  BatteryConfig c=config;
+  c.off_settle_ms=2000U;
+  c.stable_delta_mv=20U;
+  c.stable_spread_mv=50U;
+  c.report_timeout_ms=60000U;
+  BatteryMonitor m;
+  uint32_t now=UINT32_MAX-1000U;
+  assert(BatteryMonitor_Init(&m,&c));
+  FeedRest(&m,&now,2U,12000U,100U,false);
+  assert(!m.snapshot.rest_valid); /* Minimum settle across tick wrap. */
+  FeedRest(&m,&now,2U,12000U,63U,false);
+  assert(!m.snapshot.rest_valid);
+  FeedRest(&m,&now,2U,12000U,1U,false);
+  assert(m.snapshot.rest_valid && m.snapshot.soc_x10==800U);
+  const uint32_t original=m.snapshot.rest_time_ms;
+  FeedRest(&m,&now,5U,13000U,1600U,false);
+  assert(m.snapshot.rest_time_ms==original && m.snapshot.voltage_mv[0]==12000U);
+  assert(m.snapshot.soc_x10==800U && m.snapshot.valid_mask==3U);
+  FeedRest(&m,&now,6U,13000U,100U,false); /* Raised voltage during rest delay must be discarded. */
+  FeedRest(&m,&now,6U,12000U,32U,true); /* Even trimmed-out spikes fail the spread bound. */
+  assert(m.snapshot.rest_time_ms==original);
+  FeedRest(&m,&now,6U,12000U,64U,false);
+  assert(m.snapshot.rest_time_ms!=original && m.snapshot.rest_token==6U);
+  assert(m.snapshot.voltage_mv[0]==12000U);
+  const uint32_t stable=m.snapshot.rest_time_ms;
+  FeedRest(&m,&now,6U,12560U,32U,false); /* Inter-batch drift >20 mV invalidates this result. */
+  assert(!m.snapshot.rest_valid && m.snapshot.rest_time_ms==stable);
+  FeedRest(&m,&now,6U,12560U,32U,false);
+  assert(m.snapshot.rest_valid);
+  FeedRest(&m,&now,6U,12560U,16U,false);
+  assert(m.rest_filter.count==16U);
+  FeedRest(&m,&now,9U,13000U,1U,false); /* Transition while a batch is half full. */
+  assert(m.rest_filter.count==0U);
+  FeedRest(&m,&now,10U,12000U,100U,false);
+  assert(m.rest_filter.count==0U);
+  FeedRest(&m,&now,10U,12000U,64U,false);
+  assert(m.snapshot.rest_valid && m.snapshot.rest_token==10U);
+  FeedRest(&m,&now,13U,13000U,3001U,false);
+  assert(m.snapshot.valid_mask==3U && !m.snapshot.rest_valid);
+  assert(m.snapshot.soc_x10==UINT16_MAX && !(m.snapshot.flags&BATTERY_FLAG_ONLINE));
+}
+
 int main(void)
 {
+  TestRestSamplingEvidence();
   TestVoltageStepResponse();
   BatteryMonitor m;
   BatterySnapshot s;

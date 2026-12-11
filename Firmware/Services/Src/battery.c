@@ -3,6 +3,7 @@
 #include <string.h>
 #include "app_config.h"
 #include "cmsis_os2.h"
+#include "charge_control.h"
 #include "platform.h"
 #include "platform_battery.h"
 
@@ -28,8 +29,11 @@ static void Battery_Task(void *argument)
       memset(monitor.filter, 0, sizeof(monitor.filter));
       monitor.low_count = monitor.critical_count = 0U;
       monitor.snapshot.valid_mask = 0U;
+      monitor.snapshot.rest_valid = false;
+      monitor.token_seen = false;
     }
     last_cycle_ms = now;
+    const uint32_t token_before = ChargeControl_GetSamplingToken(now);
     for (uint32_t i = 0U; i < 2U; ++i)
     {
       if (!calibrated[i] && (!retry_pending[i] ||
@@ -51,7 +55,10 @@ static void Battery_Task(void *argument)
         }
       }
     }
-    BatteryMonitor_Update(&monitor, &sample, Platform_TimeMilliseconds());
+    now = Platform_TimeMilliseconds();
+    const uint32_t token_after = ChargeControl_GetSamplingToken(now);
+    sample.sampling_token = token_before == token_after ? token_after : token_after | 1U;
+    BatteryMonitor_Update(&monitor, &sample, now);
     if (osMutexAcquire(snapshot_mutex, osWaitForever) == osOK)
     {
       published = monitor.snapshot;
@@ -90,6 +97,9 @@ bool Battery_GetSnapshot(uint32_t now_ms, BatterySnapshot *snapshot)
       (osMutexAcquire(snapshot_mutex, 0U) != osOK)) { return false; }
   *snapshot = published;
   (void)osMutexRelease(snapshot_mutex);
+  const int32_t age = (int32_t)(now_ms - snapshot->rest_time_ms);
+  if (age >= 0 && (uint32_t)age >= APP_BATTERY_REPORT_TIMEOUT_MS)
+  { snapshot->rest_valid = false; }
   BatterySnapshot_Expire(snapshot, now_ms, APP_BATTERY_SAMPLE_TIMEOUT_MS);
   return true;
 }

@@ -29,7 +29,8 @@ bool BatteryMonitor_Init(BatteryMonitor *m, const BatteryConfig *config)
       (config->recovery_mv == 0U) ||
       ((uint32_t)config->low_mv + config->recovery_mv >= 12600U) ||
       (config->charge_present_mv <= config->charge_release_mv) ||
-      (config->alarm_confirm_batches == 0U))
+      (config->alarm_confirm_batches == 0U) || (config->off_settle_ms > INT32_MAX) ||
+      (config->report_timeout_ms > INT32_MAX))
   { return false; }
   memset(m, 0, sizeof(*m));
   m->config = *config;
@@ -48,6 +49,64 @@ static void BatteryMonitor_Alarm(bool low, bool released, uint8_t flag,
     if (*count >= required) { *flags |= flag; }
   }
   else { *count = 0U; }
+}
+
+static void BatteryMonitor_RestSample(BatteryMonitor *m, const BatteryRawSample *sample,
+                                      uint32_t now_ms)
+{
+  if (!m->token_seen || m->sampling_token != sample->sampling_token)
+  {
+    m->token_seen = true;
+    m->sampling_token = sample->sampling_token;
+    m->rest_start_ms = now_ms;
+    memset(&m->rest_filter, 0, sizeof(m->rest_filter));
+    m->candidate_valid = false;
+    m->low_count = m->critical_count = 0U;
+  }
+  const uint32_t raw = sample->raw[0];
+  if ((sample->sampling_token & 1U) || !(sample->valid_mask & 1U) ||
+      raw == 0U || raw >= 65534U)
+  {
+    memset(&m->rest_filter, 0, sizeof(m->rest_filter));
+    m->candidate_valid = false;
+    return;
+  }
+  if ((uint32_t)(now_ms - m->rest_start_ms) < m->config.off_settle_ms) { return; }
+  BatteryFilter *f = &m->rest_filter;
+  if (f->count == 0U) { f->minimum = f->maximum = raw; }
+  if (raw < f->minimum) { f->minimum = raw; }
+  if (raw > f->maximum) { f->maximum = raw; }
+  f->sum += raw;
+  if (++f->count != BATTERY_BATCH_COUNT) { return; }
+  const uint64_t scale = (uint64_t)m->config.reference_mv * 133U;
+  const uint64_t denom = UINT64_C(65535) * 33U;
+  const uint32_t mean = (f->sum - f->minimum - f->maximum + 15U) / 30U;
+  const uint16_t mv = (uint16_t)((mean * scale + denom / 2U) / denom);
+  const uint32_t spread_mv = (uint32_t)(((f->maximum - f->minimum) * scale + denom - 1U) / denom);
+  const uint16_t difference = mv > m->candidate_mv ? mv - m->candidate_mv : m->candidate_mv - mv;
+  const bool spread_ok = !m->config.stable_spread_mv || spread_mv <= m->config.stable_spread_mv;
+  const bool stable = spread_ok && (!m->config.stable_delta_mv ||
+      (m->candidate_valid && difference <= m->config.stable_delta_mv));
+  m->candidate_mv = mv;
+  m->candidate_valid = spread_ok;
+  memset(f, 0, sizeof(*f));
+  if (!stable)
+  {
+    if (m->snapshot.rest_token == sample->sampling_token) { m->snapshot.rest_valid = false; }
+    m->low_count = m->critical_count = 0U;
+    return;
+  }
+  m->snapshot.voltage_mv[0] = mv;
+  m->snapshot.soc_x10 = BatteryMonitor_EstimateSoc(mv);
+  m->snapshot.rest_time_ms = now_ms;
+  m->snapshot.rest_token = sample->sampling_token;
+  m->snapshot.rest_valid = true;
+  BatteryMonitor_Alarm(mv <= m->config.low_mv,
+      mv >= (uint32_t)m->config.low_mv + m->config.recovery_mv,
+      BATTERY_FLAG_LOW, m->config.alarm_confirm_batches, &m->low_count, &m->snapshot.flags);
+  BatteryMonitor_Alarm(mv <= m->config.critical_mv,
+      mv >= (uint32_t)m->config.critical_mv + m->config.recovery_mv,
+      BATTERY_FLAG_CRITICAL, m->config.alarm_confirm_batches, &m->critical_count, &m->snapshot.flags);
 }
 
 void BatteryMonitor_Update(BatteryMonitor *m,
@@ -73,6 +132,7 @@ void BatteryMonitor_Update(BatteryMonitor *m,
       if (i == BATTERY_CHANNEL_PACK)
       {
         m->snapshot.soc_x10 = UINT16_MAX;
+        m->snapshot.rest_valid = false;
         m->low_count = m->critical_count = 0U;
       }
       continue;
@@ -96,29 +156,16 @@ void BatteryMonitor_Update(BatteryMonitor *m,
       const uint32_t mv = (uint32_t)(((uint64_t)mean * m->config.reference_mv *
           (high_kohm + 33U) + (uint64_t)full_scale * 33U / 2U) /
           ((uint64_t)full_scale * 33U));
-      /* This batch is already averaged and trimmed. A second 1/8 IIR added
-       * roughly 20 s of settling delay to the reported voltage and SOC. */
-      m->snapshot.voltage_mv[i] = (uint16_t)mv;
+      /* Raw pack diagnostics keep updating while charging. Only RestSample may
+       * write the pack voltage/SOC cache, never this potentially elevated batch. */
+      if (i == BATTERY_CHANNEL_CHARGE) { m->snapshot.voltage_mv[i] = (uint16_t)mv; }
       m->snapshot.raw[i] = (uint16_t)mean;
       m->snapshot.spread[i] = (uint16_t)(f->maximum - f->minimum);
       m->snapshot.sample_time_ms[i] = now_ms;
       m->snapshot.valid_mask |= mask;
       f->count = 0U;
       f->sum = 0U;
-      if (i == BATTERY_CHANNEL_PACK)
-      {
-        m->snapshot.soc_x10 = BatteryMonitor_EstimateSoc(m->snapshot.voltage_mv[i]);
-        /* 保持 3 个独立批次确认与原告警时长，不随显示滤波改动。 */
-        BatteryMonitor_Alarm(mv <= m->config.low_mv,
-            mv >= (uint32_t)m->config.low_mv + m->config.recovery_mv,
-            BATTERY_FLAG_LOW, m->config.alarm_confirm_batches,
-            &m->low_count, &m->snapshot.flags);
-        BatteryMonitor_Alarm(mv <= m->config.critical_mv,
-            mv >= (uint32_t)m->config.critical_mv + m->config.recovery_mv,
-            BATTERY_FLAG_CRITICAL, m->config.alarm_confirm_batches,
-            &m->critical_count, &m->snapshot.flags);
-      }
-      else
+      if (i == BATTERY_CHANNEL_CHARGE)
       {
         if ((mv >= m->config.charge_present_mv) &&
             (instantaneous_mv > m->config.charge_release_mv))
@@ -128,6 +175,10 @@ void BatteryMonitor_Update(BatteryMonitor *m,
       }
     }
   }
+  BatteryMonitor_RestSample(m, sample, now_ms);
+  if (m->config.report_timeout_ms &&
+      (uint32_t)(now_ms - m->snapshot.rest_time_ms) >= m->config.report_timeout_ms)
+  { m->snapshot.rest_valid = false; }
   BatterySnapshot_Expire(&m->snapshot, now_ms, UINT32_MAX);
 }
 
@@ -143,10 +194,11 @@ void BatterySnapshot_Expire(BatterySnapshot *s, uint32_t now_ms, uint32_t timeou
   }
   s->flags &= (uint8_t)~(BATTERY_FLAG_ONLINE | BATTERY_FLAG_SOC_ESTIMATED |
                           BATTERY_FLAG_SAMPLE_FAULT);
-  if ((s->valid_mask & 1U) != 0U)
+  if ((s->valid_mask & 1U) == 0U) { s->rest_valid = false; }
+  if (s->rest_valid)
   { s->flags |= BATTERY_FLAG_ONLINE | BATTERY_FLAG_SOC_ESTIMATED; }
   else { s->soc_x10 = UINT16_MAX; }
   if ((s->valid_mask & 2U) == 0U)
   { s->flags &= (uint8_t)~BATTERY_FLAG_INPUT_PRESENT; }
-  if (s->valid_mask != 3U) { s->flags |= BATTERY_FLAG_SAMPLE_FAULT; }
+  if (s->valid_mask != 3U || !s->rest_valid) { s->flags |= BATTERY_FLAG_SAMPLE_FAULT; }
 }

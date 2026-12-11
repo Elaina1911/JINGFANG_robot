@@ -9,7 +9,9 @@ static bool fail_disable;
 static bool init_gpio_ok;
 static RobotFaultMask faults;
 static uint32_t now;
-static ChargeControlInput good = {true, true, true, true, true, true, 12000U, false};
+static ChargeControlInput good = {.samples_valid=true, .input_present=true, .standby=true,
+  .command_idle=true, .wheels_stopped=true, .lift_idle=true,
+  .battery_voltage_mv=12000U, .voltage_valid=true};
 
 bool PlatformCharge_SetEnabled(bool enabled)
 {
@@ -22,12 +24,19 @@ void RobotState_RaiseFault(RobotFaultMask raised) { faults |= raised; }
 static void Advance(uint32_t elapsed, const ChargeControlInput *input)
 {
   for (uint32_t t = 0; t < elapsed; t += 10U)
-  { now += 10U; ChargeControl_Update(input, now); }
+  {
+    now += 10U;
+    if (input == NULL) { ChargeControl_Update(NULL, now); continue; }
+    ChargeControlInput fresh = *input;
+    fresh.voltage_token = ChargeControl_GetSamplingToken(now);
+    fresh.voltage_time_ms = now;
+    ChargeControl_Update(&fresh, now);
+  }
 }
 
 int main(void)
 {
-  ChargeControlConfig c = {500, 100, 50, 12550U, 30000U, 500U};
+  ChargeControlConfig c = {500, 100, 50, 12550U, 30000U, 500U, 30000U, 10000U, 1000U};
   ChargeControlConfig invalid = c;
   invalid.voltage_confirm_ms = 0U;
   assert(!ChargeControl_Init(&invalid, 0U));
@@ -37,11 +46,19 @@ int main(void)
   init_gpio_ok = true;
   assert(ChargeControl_Init(&c, 0));
   assert(!pin && !ChargeControl_IsMotionReady(0));
+  good.voltage_token = ChargeControl_GetSamplingToken(now);
   ChargeControl_Update(&good, now);
   Advance(490, &good);
   assert(!pin && (ChargeControl_GetStatus(now) & CHARGE_STATUS_QUALIFYING));
   Advance(10, &good);
   assert(pin && !ChargeControl_IsMotionReady(now));
+  ChargeControlInput inflated = good;
+  inflated.battery_voltage_mv = 13000U;
+  Advance(31000U, &inflated);
+  assert(!(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP));
+  assert(!pin); /* Periodic measurement, not a full-charge decision from the raised live ADC. */
+  Advance(510U, &good);
+  assert(pin);
 
   ChargeControlInput motion = good;
   motion.command_idle = false;
@@ -77,7 +94,7 @@ int main(void)
   now += 100U;
   ChargeControl_Update(&good, now);
   assert(!pin); /* 控制恢复不能跳过确认直接重新开启 */
-  Advance(510, &good);
+  Advance(520, &good); /* stale status must clear before fresh gate evidence */
   assert(pin);
   ChargeControl_Update(NULL, now += 10);
   assert(!pin);
@@ -85,34 +102,17 @@ int main(void)
   /* 待机确认跨 uint32 毫秒回绕仍正确。 */
   now = UINT32_MAX - 250U;
   ChargeControl_Update(&good, now);
-  Advance(510, &good);
+  Advance(520, &good);
   assert(pin);
-  /* Voltage cutoff: continuous 30 s, input-independent latch, no chatter on relaxation. */
+  /* A high voltage only qualifies during an OFF measurement window. */
   ChargeControlInput high = good;
   high.battery_voltage_mv = 12550U;
-  ChargeControlInput below = high;
-  below.battery_voltage_mv = 12549U;
-  Advance(30100U, &below);
-  assert(pin && !(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_CONFIRM));
-  Advance(15000U, &high);
-  Advance(10U, &below); /* Interrupt a partial high-voltage confirmation. */
-  assert(pin && !(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_CONFIRM));
-  Advance(10000U, &high);
-  ChargeControlInput invalid_sample = high;
-  invalid_sample.samples_valid = false;
-  Advance(10U, &invalid_sample);
+  Advance(30000U, &high);
   assert(!pin && !(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP));
-  Advance(510U, &good);
-  assert(pin);
-  now = UINT32_MAX - 1000U;
-  ChargeControl_Update(&good, now); /* Re-establish after a stale control interval. */
-  Advance(510U, &good);
-  assert(pin); /* The 30 s confirmation below crosses tick wrap. */
-  Advance(30000U, &high); /* Starts on first update, so 29990 ms elapsed. */
-  assert(pin && (ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_CONFIRM));
+  Advance(30000U, &high);
+  assert(!pin && !(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP));
   Advance(10U, &high);
   assert(!pin && (ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP));
-  assert(!ChargeControl_IsMotionReady(now));
   Advance(50U, &good);
   assert(ChargeControl_IsMotionReady(now));
   Advance(1000U, &good);
@@ -126,13 +126,40 @@ int main(void)
   removed.input_removed = true;
   removed.input_present = false;
   Advance(300U, &removed);
-  Advance(10U, &good); /* A short input dip must not release the latch. */
+  Advance(10U, &good);
   assert(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP);
   Advance(500U, &removed);
   assert(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP);
   Advance(10U, &removed);
   assert(!(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP));
   Advance(510U, &good);
+  assert(pin);
+  /* Lost/incorrect generation cannot complete a window; timeout stays OFF. */
+  ChargeControlInput unmeasured = good;
+  unmeasured.voltage_valid = false;
+  Advance(41000U, &unmeasured);
+  assert(!pin && (ChargeControl_GetStatus(now) & CHARGE_STATUS_SAMPLE_INVALID));
+  assert(!(ChargeControl_GetStatus(now) & CHARGE_STATUS_VOLTAGE_STOP));
+  Advance(510U, &good); /* Recovery requires a valid current OFF-window sample. */
+  assert(pin);
+  ChargeControlInput wrong = good;
+  wrong.voltage_token = UINT32_C(0x12345678);
+  for (unsigned i=0; i<4100; ++i)
+  {
+    now+=10U;
+    wrong.voltage_time_ms=now;
+    ChargeControl_Update(&wrong,now);
+  }
+  assert(!pin && (ChargeControl_GetStatus(now)&CHARGE_STATUS_SAMPLE_INVALID));
+  Advance(10U,&high);
+  assert(ChargeControl_GetStatus(now)&CHARGE_STATUS_VOLTAGE_CONFIRM);
+  ChargeControlInput frozen = high;
+  frozen.voltage_token=ChargeControl_GetSamplingToken(now);
+  frozen.voltage_time_ms=now;
+  for (unsigned i=0; i<3100; ++i) { now+=10U; ChargeControl_Update(&frozen,now); }
+  assert(!pin && !(ChargeControl_GetStatus(now)&CHARGE_STATUS_VOLTAGE_STOP));
+  assert(ChargeControl_GetStatus(now)&CHARGE_STATUS_SAMPLE_INVALID);
+  Advance(510U,&good);
   assert(pin);
   fail_disable = true;
   Advance(10, &motion);

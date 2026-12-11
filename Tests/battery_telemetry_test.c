@@ -72,7 +72,7 @@ int main(void)
   assert(U16(12) == 0x8000 && U16(14) == 0U);
   assert(captured[0x84][10] == 0 && captured[0x84][11] == BATTERY_FLAG_SAMPLE_FAULT);
   readable = true;
-  battery = (BatterySnapshot){.sample_time_ms = {640U, 640U},
+  battery = (BatterySnapshot){.sample_time_ms = {900U, 900U}, .rest_time_ms = 640U,
     .voltage_mv = {12000, 12600}, .soc_x10 = 800,
     .flags = BATTERY_FLAG_ONLINE | BATTERY_FLAG_SOC_ESTIMATED | BATTERY_FLAG_INPUT_PRESENT};
   assert(Communication_SendBattery(1000U));
@@ -82,6 +82,9 @@ int main(void)
   assert(Communication_SendBattery(1000U));
   assert(captured[0x84][10] == 2U);
   assert(captured[0x84][11] == 0xacU);
+  battery.sample_time_ms[0] = 1000U; /* Raw ADC keeps updating while cached rest voltage does not. */
+  assert(Communication_SendBattery(1000U));
+  assert(U16(0) == 640U && U16(4) == 12000U && U16(8) == 800U);
   assert(U16(6) == 0x8000 && U16(12) == 0x8000); /* 不伪造电流/温度 */
   charge_status = CHARGE_STATUS_INITIALIZED | CHARGE_STATUS_VOLTAGE_STOP;
   assert(Communication_SendBattery(1000U));

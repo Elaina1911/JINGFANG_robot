@@ -21,6 +21,12 @@ target_include_directories(charge_control_test PRIVATE
     ../Firmware/Services/Inc ../Firmware/Platform/Inc)
 add_test(NAME charge_control_test COMMAND charge_control_test)
 
+add_executable(charge_sampling_test charge_sampling_test.c
+    ../Firmware/Services/Src/charge_control.c ../Firmware/Services/Src/battery_monitor.c)
+target_include_directories(charge_sampling_test PRIVATE
+    ../Firmware/Services/Inc ../Firmware/App/Inc ../Firmware/Platform/Inc)
+add_test(NAME charge_sampling_test COMMAND charge_sampling_test)
+
 add_executable(app_charge_interlock_test app_charge_interlock_test.c
     ../Firmware/App/Src/app.c ../Firmware/Services/Src/charge_control.c
     ../Firmware/Services/Src/robot_state.c ../Firmware/Services/Src/chassis_command_mailbox.c)

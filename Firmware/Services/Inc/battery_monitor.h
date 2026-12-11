@@ -24,24 +24,32 @@ typedef struct {
   uint16_t charge_present_mv;
   uint16_t charge_release_mv;
   uint8_t alarm_confirm_batches;
+  uint32_t off_settle_ms; /**< 最短断充静置时间。 */
+  uint16_t stable_delta_mv; /**< 相邻批次均值差；0 仅用于独立原始换算测试。 */
+  uint16_t stable_spread_mv; /**< 批内全极差门限，0 不检查。 */
+  uint32_t report_timeout_ms; /**< 断充缓存有效期，0 不单独限制缓存。 */
 } BatteryConfig;
 
 typedef struct {
   uint32_t raw[BATTERY_CHANNEL_COUNT];
   uint8_t valid_mask; /**< 每路 HAL 读取成功位，电压有效性另行判断。 */
+  uint32_t sampling_token; /**< MOS 代号；bit0=1 时禁止用于电量，代号变化丢弃半批。 */
 } BatteryRawSample;
 
 typedef struct {
-  uint32_t sample_time_ms[BATTERY_CHANNEL_COUNT];
+  uint32_t sample_time_ms[BATTERY_CHANNEL_COUNT]; /**< 连续原始诊断批次时间，不能当成电量时间。 */
   uint32_t latest_sample_time_ms[BATTERY_CHANNEL_COUNT]; /**< 最近单次有效 ADC 时间。 */
   uint16_t latest_voltage_mv[BATTERY_CHANNEL_COUNT]; /**< 最近单次换算电压，用于快速关断。 */
   uint32_t error_count[BATTERY_CHANNEL_COUNT];
-  uint16_t voltage_mv[BATTERY_CHANNEL_COUNT];
+  uint16_t voltage_mv[BATTERY_CHANNEL_COUNT]; /**< PACK=合格断充缓存；CHARGE=连续输入均值。 */
   uint16_t raw[BATTERY_CHANNEL_COUNT];
   uint16_t spread[BATTERY_CHANNEL_COUNT];
   uint16_t soc_x10; /**< UINT16_MAX=未知；有效时为 3S 电压估算。 */
-  uint8_t valid_mask;
+  uint8_t valid_mask; /**< 连续原始 ADC 健康位；电量另需 rest_valid。 */
   uint8_t flags;
+  uint32_t rest_time_ms; /**< 最近合格断充批次时间；充电期间不刷新。 */
+  uint32_t rest_token;
+  bool rest_valid;
 } BatterySnapshot;
 
 typedef struct {
@@ -57,6 +65,12 @@ typedef struct {
   BatterySnapshot snapshot;
   uint8_t low_count;
   uint8_t critical_count;
+  BatteryFilter rest_filter;
+  uint32_t sampling_token;
+  uint32_t rest_start_ms;
+  uint16_t candidate_mv;
+  bool token_seen;
+  bool candidate_valid;
 } BatteryMonitor;
 
 bool BatteryMonitor_Init(BatteryMonitor *monitor, const BatteryConfig *config);

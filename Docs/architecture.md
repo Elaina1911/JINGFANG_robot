@@ -494,11 +494,19 @@ Loss of input, invalid samples or a motion request disables PG6; 50 ms of gate
 RC settling is required before PWM or lift output. Core error/fault paths also
 reset PG6 without RTOS calls. PF9/DC_EN and PD11/DC_SIG are power-key signals,
 not docking signals. See [charging control](charging_control.md).
-Configuration v12 removes the extra batch-level IIR: a complete new batch follows
-a voltage step in about 0.64–1.28 s at the nominal 20 ms sampling interval, before
-the 1 Hz telemetry delay. Alarm confirmation still requires three batches.
-The charge controller also owns a voltage-based cutoff: >=12.55 V for 30 s while
-enabled latches PG6 off. Valid removal of input for 500 ms releases the RAM latch;
+Configuration v13 separates continuous raw ADC diagnostics from voltage/SOC used
+for decisions and telemetry. The controller disables PG6 after 30 s of enabled
+time. An atomic switching epoch brackets ADC conversions; any transition drops
+the partial voltage batch. After at least 2 s disabled, two fresh trimmed batches
+must agree within 20 mV with each spread <=50 mV. The accepted voltage/SOC and
+measurement timestamp remain cached while charging, expire after 60 s, and are
+invalidated on a battery ADC fault. This keeps coupled charge voltage out of SOC
+and cutoff decisions without changing the wire interface. Raw input-voltage
+protection and 50 ms actuator interlocks continue independently.
+A qualified disabled voltage >=12.55 V must remain fresh for 30 s to latch PG6
+off; a frozen/unstable sample cannot extend that confirmation. Waiting 10 s without
+qualified voltage keeps charging off until fresh evidence returns. Alarm confirmation
+still requires three qualified batches. Valid input removal for 500 ms releases the RAM latch;
 voltage relaxation alone cannot restart charging. This is an estimate, with no
 charger-complete feedback or current measurement; telemetry state 3 expresses that distinction.
 The 16-byte 0x84 frame is sent at 1 Hz, with explicit unknown current/temperature

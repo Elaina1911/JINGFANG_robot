@@ -505,7 +505,7 @@ bool Communication_SendBattery(uint32_t now_ms)
     snapshot = (BatterySnapshot){.soc_x10 = UINT16_MAX,
                                   .flags = BATTERY_FLAG_SAMPLE_FAULT};
   }
-  Communication_WriteU32Le(&payload[0], snapshot.sample_time_ms[BATTERY_CHANNEL_PACK]);
+  Communication_WriteU32Le(&payload[0], snapshot.rest_time_ms);
   const uint16_t charge_status = ChargeControl_GetStatus(now_ms);
   const bool charge_enabled = (charge_status & CHARGE_STATUS_ENABLED) != 0U;
   if (charge_enabled) { snapshot.flags |= BATTERY_FLAG_CHARGE_ENABLED; }

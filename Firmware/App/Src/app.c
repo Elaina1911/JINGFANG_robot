@@ -125,6 +125,9 @@ static void App_UpdateCharging(uint32_t now_ms)
     input.input_present = (battery.flags & BATTERY_FLAG_INPUT_PRESENT) != 0U &&
         battery.latest_voltage_mv[BATTERY_CHANNEL_CHARGE] >= threshold;
     input.battery_voltage_mv = battery.voltage_mv[BATTERY_CHANNEL_PACK];
+    input.voltage_valid = battery.rest_valid;
+    input.voltage_time_ms = battery.rest_time_ms;
+    input.voltage_token = battery.rest_token;
     input.input_removed = battery.latest_voltage_mv[BATTERY_CHANNEL_CHARGE] <=
         APP_BATTERY_CHARGE_RELEASE_MV;
   }
@@ -303,7 +306,10 @@ void App_Run(void *argument)
     .off_settle_ms = APP_CHARGE_MOS_OFF_SETTLE_MS,
     .voltage_stop_mv = APP_CHARGE_VOLTAGE_STOP_MV,
     .voltage_confirm_ms = APP_CHARGE_VOLTAGE_CONFIRM_MS,
-    .input_removal_reset_ms = APP_CHARGE_INPUT_REMOVAL_RESET_MS
+    .input_removal_reset_ms = APP_CHARGE_INPUT_REMOVAL_RESET_MS,
+    .measure_interval_ms = APP_CHARGE_MEASURE_INTERVAL_MS,
+    .measure_timeout_ms = APP_CHARGE_MEASURE_TIMEOUT_MS,
+    .voltage_sample_timeout_ms = APP_CHARGE_VOLTAGE_SAMPLE_TIMEOUT_MS
   };
   static const ObstacleConfig obstacle_config = {
     .poll_period_ms = APP_OBSTACLE_POLL_PERIOD_MS,
@@ -355,7 +361,11 @@ void App_Run(void *argument)
     .recovery_mv = APP_BATTERY_RECOVERY_MV,
     .charge_present_mv = APP_BATTERY_CHARGE_PRESENT_MV,
     .charge_release_mv = APP_BATTERY_CHARGE_RELEASE_MV,
-    .alarm_confirm_batches = APP_BATTERY_ALARM_CONFIRM_BATCHES
+    .alarm_confirm_batches = APP_BATTERY_ALARM_CONFIRM_BATCHES,
+    .off_settle_ms = APP_CHARGE_MEASURE_SETTLE_MS,
+    .stable_delta_mv = APP_BATTERY_STABLE_DELTA_MV,
+    .stable_spread_mv = APP_BATTERY_STABLE_SPREAD_MV,
+    .report_timeout_ms = APP_BATTERY_REPORT_TIMEOUT_MS
   };
   /** 下一次唤醒的内核 tick，用于保持固定周期而避免相对延时漂移。 */
   uint32_t next_wakeup;

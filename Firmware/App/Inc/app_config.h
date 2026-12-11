@@ -15,7 +15,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                      12U /**< v12：电压快速跟随及电压达标停充锁存。 */
+#define APP_CONFIG_VERSION                      13U /**< v13：周期断充测量隔离充电抬压。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -156,6 +156,13 @@
 #define APP_CHARGE_VOLTAGE_STOP_MV            12550U /**< 3S 电压达标停充，非电流确认充满。 */
 #define APP_CHARGE_VOLTAGE_CONFIRM_MS         30000U
 #define APP_CHARGE_INPUT_REMOVAL_RESET_MS       500U /**< 拔掉输入持续有效确认后解除停充锁存。 */
+#define APP_CHARGE_MEASURE_INTERVAL_MS        30000U /**< 累计使能时间；关断不累计。 */
+#define APP_CHARGE_MEASURE_SETTLE_MS           2000U /**< 断充后最短静置，仍需新批次稳定检查。 */
+#define APP_CHARGE_MEASURE_TIMEOUT_MS         10000U
+#define APP_CHARGE_VOLTAGE_SAMPLE_TIMEOUT_MS   1000U /**< 断充确认只使用持续更新的批次。 */
+#define APP_BATTERY_STABLE_DELTA_MV              20U /**< 相邻断充批次最大差值。 */
+#define APP_BATTERY_STABLE_SPREAD_MV             50U /**< 单批最大极差，含被剔除的极值。 */
+#define APP_BATTERY_REPORT_TIMEOUT_MS         60000U /**< 充电中缓存断充电量的最大年龄。 */
 /** @} */
 
 /** @name 通信轮询与遥测节拍
@@ -263,7 +270,12 @@
     (APP_CHARGE_MOS_OFF_SETTLE_MS < 50U) || (APP_CHARGE_STOPPED_RPM_MILLI < 0) || \
     (APP_CHARGE_INPUT_ENABLE_MV <= APP_CHARGE_INPUT_RELEASE_MV) || \
     (APP_CHARGE_VOLTAGE_STOP_MV < 12000U) || (APP_CHARGE_VOLTAGE_STOP_MV > 12600U) || \
-    (APP_CHARGE_VOLTAGE_CONFIRM_MS == 0U) || (APP_CHARGE_INPUT_REMOVAL_RESET_MS == 0U)
+    (APP_CHARGE_VOLTAGE_CONFIRM_MS == 0U) || (APP_CHARGE_INPUT_REMOVAL_RESET_MS == 0U) || \
+    (APP_CHARGE_MEASURE_INTERVAL_MS == 0U) || (APP_CHARGE_MEASURE_SETTLE_MS < APP_CHARGE_MOS_OFF_SETTLE_MS) || \
+    (APP_CHARGE_MEASURE_TIMEOUT_MS <= APP_CHARGE_MEASURE_SETTLE_MS + APP_BATTERY_SAMPLE_PERIOD_MS * 64U) || \
+    (APP_CHARGE_VOLTAGE_SAMPLE_TIMEOUT_MS <= APP_BATTERY_SAMPLE_PERIOD_MS * 32U) || \
+    (APP_BATTERY_STABLE_DELTA_MV == 0U) || (APP_BATTERY_STABLE_SPREAD_MV == 0U) || \
+    (APP_BATTERY_REPORT_TIMEOUT_MS <= APP_CHARGE_MEASURE_INTERVAL_MS + APP_CHARGE_MEASURE_TIMEOUT_MS)
 #error "APP charge timing is invalid"
 #endif
 
