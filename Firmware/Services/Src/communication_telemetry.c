@@ -533,7 +533,7 @@ static uint16_t Communication_EstimateChargingSoc(const BatterySnapshot *s,
         (uint32_t)(s->rest_token - anchor.token) == 4U &&
         span >= APP_CHARGE_MEASURE_INTERVAL_MS &&
         span <= APP_CHARGE_MEASURE_INTERVAL_MS + APP_CHARGE_MEASURE_TIMEOUT_MS +
-                APP_CHARGE_QUALIFY_MS + APP_TELEMETRY_BATTERY_PERIOD_MS;
+                APP_CHARGE_QUALIFY_MS + APP_CHARGE_VOLTAGE_SAMPLE_TIMEOUT_MS;
     anchor.rise = consecutive && soc > anchor.soc ? soc - anchor.soc : 0U;
     anchor.span_ms = span;
     anchor.stamp_ms = s->rest_time_ms;

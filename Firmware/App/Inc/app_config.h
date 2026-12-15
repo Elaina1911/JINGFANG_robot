@@ -15,7 +15,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                      16U /**< v16：180秒断充测量，充电 SOC 遥测外推。 */
+#define APP_CONFIG_VERSION                      17U /**< v17：180秒断充测量，30秒电量遥测外推。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -172,7 +172,7 @@
 #define APP_TELEMETRY_WHEEL_ODOM_PERIOD_MS     20U /**< 轮速/里程计遥测周期，单位 ms。 */
 #define APP_TELEMETRY_IMU_PERIOD_MS            20U /**< IMU 遥测周期，单位 ms。 */
 #define APP_TELEMETRY_TOF_PERIOD_MS            50U /**< ToF 遥测周期，单位 ms。 */
-#define APP_TELEMETRY_BATTERY_PERIOD_MS      1000U /**< 电池快照遥测周期，单位 ms。 */
+#define APP_TELEMETRY_BATTERY_PERIOD_MS     30000U /**< 电池快照遥测周期，单位 ms。 */
 /** @} */
 
 /** @name AB 霍尔反馈标定

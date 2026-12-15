@@ -510,7 +510,7 @@ qualified voltage keeps charging off until fresh evidence returns. Alarm confirm
 still requires three qualified batches. Valid input removal for 500 ms releases the RAM latch;
 voltage relaxation alone cannot restart charging. This is an estimate, with no
 charger-complete feedback or current measurement; telemetry state 3 expresses that distinction.
-The 16-byte 0x84 frame is sent at 1 Hz, with explicit unknown current/temperature
+The 16-byte 0x84 frame is sent every 30 s, with explicit unknown current/temperature
 and charge-state semantics. See [battery monitoring](battery_monitor.md) for the
 voltage curve, flags, provisional alarm thresholds and pending bench calibration.
 

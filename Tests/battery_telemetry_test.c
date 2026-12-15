@@ -165,18 +165,24 @@ int main(void)
   readable = false;
   assert(Communication_SendBaseState(1000U));
   assert(!(captured[0x80][22] & 0x40U));
+  const uint32_t period = APP_TELEMETRY_BATTERY_PERIOD_MS;
+  const uint32_t later = 3U * period + 9000U;
   communication_context = (CommunicationContext){
-    .next_base_state_ms = 9000, .next_wheel_odom_ms = 9000,
-    .next_imu_ms = 9000, .next_tof_ms = 9000, .next_battery_ms = 1000};
+    .next_base_state_ms = later, .next_wheel_odom_ms = later,
+    .next_imu_ms = later, .next_tof_ms = later, .next_battery_ms = 1000};
   assert(Communication_NextTelemetryWaitMs(990) == 10U);
   uint32_t before = counts[0x84];
   Communication_SendDueTelemetry(1000);
   assert(counts[0x84] == before + 1);
   Communication_SendDueTelemetry(1001);
   assert(counts[0x84] == before + 1);
-  Communication_SendDueTelemetry(7000); /* 跳过历史周期，仅发送一帧 */
+  Communication_SendDueTelemetry(1000U + period - 1U);
+  assert(counts[0x84] == before + 1);
+  Communication_SendDueTelemetry(1000U + period);
   assert(counts[0x84] == before + 2);
-  assert(communication_context.next_battery_ms == 8000);
+  Communication_SendDueTelemetry(1000U + 3U * period); /* 跳过历史周期，仅发送一帧 */
+  assert(counts[0x84] == before + 3);
+  assert(communication_context.next_battery_ms == 1000U + 4U * period);
   communication_context.next_battery_ms = 10;
   assert(Communication_NextTelemetryWaitMs(UINT32_MAX - 9) == 20U);
   TestChargingSocPrediction();
