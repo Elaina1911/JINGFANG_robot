@@ -494,12 +494,12 @@ Loss of input, invalid samples or a motion request disables PG6; 50 ms of gate
 RC settling is required before PWM or lift output. Core error/fault paths also
 reset PG6 without RTOS calls. PF9/DC_EN and PD11/DC_SIG are power-key signals,
 not docking signals. See [charging control](charging_control.md).
-Configuration v13 separates continuous raw ADC diagnostics from voltage/SOC used
-for decisions and telemetry. The controller disables PG6 after 30 s of enabled
+Configuration v13 introduced, and v14 retains, the separation of continuous raw ADC diagnostics from voltage/SOC used
+for decisions and telemetry. The controller disables PG6 after 150 s of enabled
 time. An atomic switching epoch brackets ADC conversions; any transition drops
 the partial voltage batch. After at least 2 s disabled, two fresh trimmed batches
 must agree within 20 mV with each spread <=50 mV. The accepted voltage/SOC and
-measurement timestamp remain cached while charging, expire after 60 s, and are
+measurement timestamp remain cached while charging, expire after 180 s, and are
 invalidated on a battery ADC fault. This keeps coupled charge voltage out of SOC
 and cutoff decisions without changing the wire interface. Raw input-voltage
 protection and 50 ms actuator interlocks continue independently.

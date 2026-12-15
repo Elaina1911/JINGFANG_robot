@@ -69,7 +69,10 @@ int main(void)
   const BatteryConfig b = {3300,10800,10200,300,11500,11000,3,
     APP_CHARGE_MEASURE_SETTLE_MS, APP_BATTERY_STABLE_DELTA_MV,
     APP_BATTERY_STABLE_SPREAD_MV, APP_BATTERY_REPORT_TIMEOUT_MS};
-  const ChargeControlConfig c = {500,100,50,12550,30000,500,30000,10000,1000};
+  const ChargeControlConfig c = {APP_CHARGE_QUALIFY_MS, 100, APP_CHARGE_MOS_OFF_SETTLE_MS,
+    APP_CHARGE_VOLTAGE_STOP_MV, APP_CHARGE_VOLTAGE_CONFIRM_MS,
+    APP_CHARGE_INPUT_REMOVAL_RESET_MS, APP_CHARGE_MEASURE_INTERVAL_MS,
+    APP_CHARGE_MEASURE_TIMEOUT_MS, APP_CHARGE_VOLTAGE_SAMPLE_TIMEOUT_MS};
   assert(BatteryMonitor_Init(&monitor,&b));
   assert(ChargeControl_Init(&c,now));
   RunFor(3200U);
@@ -78,10 +81,10 @@ int main(void)
   assert(monitor.snapshot.voltage_mv[0] >=11998U && monitor.snapshot.voltage_mv[0]<=12002U);
   assert(monitor.snapshot.soc_x10==800U);
   uint32_t stamp=monitor.snapshot.rest_time_ms;
-  RunFor(29000U);
+  RunFor(APP_CHARGE_MEASURE_INTERVAL_MS - 1000U);
   assert(pin && monitor.snapshot.rest_time_ms==stamp && monitor.snapshot.soc_x10==800U);
   WaitForPin(false,1100U);
-  assert((uint32_t)(last_off-last_on)==30000U);
+  assert((uint32_t)(last_off-last_on)==APP_CHARGE_MEASURE_INTERVAL_MS);
   assert(!(ChargeControl_GetStatus(now)&CHARGE_STATUS_VOLTAGE_STOP));
   RunFor(3200U);
   assert(!pin && monitor.snapshot.rest_time_ms==stamp); /* Old/live/mixed batches cannot qualify. */
@@ -89,7 +92,7 @@ int main(void)
   assert(monitor.snapshot.rest_time_ms!=stamp && monitor.snapshot.soc_x10==800U);
 
   /* Sampling failure in a periodic pause stays off beyond the 10 s deadline. */
-  WaitForPin(false,31000U);
+  WaitForPin(false,APP_CHARGE_MEASURE_INTERVAL_MS + 1000U);
   adc_failed=true;
   RunFor(11000U);
   assert(!pin && !monitor.snapshot.rest_valid);
@@ -98,7 +101,7 @@ int main(void)
   WaitForPin(true,5000U);
 
   /* A motion request cancels measurement and cannot resume charging behind the caller. */
-  WaitForPin(false,31000U);
+  WaitForPin(false,APP_CHARGE_MEASURE_INTERVAL_MS + 1000U);
   motion=true;
   RunFor(100U);
   assert(!pin && ChargeControl_IsMotionReady(now));
@@ -109,7 +112,7 @@ int main(void)
 
   /* Only a stable, fresh OFF voltage starts full-charge confirmation. */
   battery_mv=12560U;
-  WaitForPin(false,31000U);
+  WaitForPin(false,APP_CHARGE_MEASURE_INTERVAL_MS + 1000U);
   RunFor(3500U);
   assert(!pin && (ChargeControl_GetStatus(now)&CHARGE_STATUS_VOLTAGE_CONFIRM));
   RunFor(29000U);

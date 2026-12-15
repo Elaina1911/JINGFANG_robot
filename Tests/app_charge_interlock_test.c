@@ -145,19 +145,20 @@ osStatus_t osDelayUntil(uint32_t ticks)
   if (clock_ms == 2330U) { assert(!pin); input_present = false; }
   if (clock_ms == 2340U) { input_present = true; input_mv = 15000U; battery_mv = 12549U; }
   if (clock_ms == 2850U) { assert(pin); battery_mv = 12550U; }
-  if (clock_ms == 32850U) { assert(!pin); assert(!(ChargeControl_GetStatus(clock_ms) & CHARGE_STATUS_VOLTAGE_STOP)); }
-  if (clock_ms == 62860U)
+  const uint32_t periodic_off_ms = 2850U + APP_CHARGE_MEASURE_INTERVAL_MS;
+  if (clock_ms == periodic_off_ms) { assert(!pin); assert(!(ChargeControl_GetStatus(clock_ms) & CHARGE_STATUS_VOLTAGE_STOP)); }
+  if (clock_ms == periodic_off_ms + APP_CHARGE_VOLTAGE_CONFIRM_MS + 10U)
   { assert(!pin && (ChargeControl_GetStatus(clock_ms) & CHARGE_STATUS_VOLTAGE_STOP)); }
-  if (clock_ms == 62900U) { battery_mv = 12000U; }
-  if (clock_ms == 64000U)
+  if (clock_ms == periodic_off_ms + APP_CHARGE_VOLTAGE_CONFIRM_MS + 50U) { battery_mv = 12000U; }
+  if (clock_ms == periodic_off_ms + APP_CHARGE_VOLTAGE_CONFIRM_MS + 1150U)
   { assert(!pin); input_present = false; input_mv = 0U; }
-  if (clock_ms == 64510U)
+  if (clock_ms == periodic_off_ms + APP_CHARGE_VOLTAGE_CONFIRM_MS + 1660U)
   {
     assert(!(ChargeControl_GetStatus(clock_ms) & CHARGE_STATUS_VOLTAGE_STOP));
     input_present = true; input_mv = 15000U;
   }
-  if (clock_ms == 65020U) { assert(pin); input_present = false; input_mv = 0U; }
-  if (clock_ms == 65030U) { assert(!pin); longjmp(done, 1); }
+  if (clock_ms == periodic_off_ms + APP_CHARGE_VOLTAGE_CONFIRM_MS + 2170U) { assert(pin); input_present = false; input_mv = 0U; }
+  if (clock_ms == periodic_off_ms + APP_CHARGE_VOLTAGE_CONFIRM_MS + 2180U) { assert(!pin); longjmp(done, 1); }
   return osOK;
 }
 int main(void)
