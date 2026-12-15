@@ -98,8 +98,70 @@ static void TestRestSamplingEvidence(void)
   assert(m.snapshot.soc_x10==UINT16_MAX && !(m.snapshot.flags&BATTERY_FLAG_ONLINE));
 }
 
+static void TestDischargeNoiseDoesNotInvalidateTelemetry(void)
+{
+  BatteryConfig c = config;
+  c.off_settle_ms = 2000U;
+  c.stable_delta_mv = 20U;
+  c.stable_spread_mv = 50U;
+  c.report_timeout_ms = 210000U;
+  BatteryMonitor m;
+  uint32_t now = 0U;
+  assert(BatteryMonitor_Init(&m, &c));
+  BatteryRawSample s = {.raw = {Raw(12000U, 0U), 0U},
+                        .valid_mask = 3U, .sampling_token = 2U};
+  for (unsigned i = 0; i < 164U; ++i)
+  { now += 20U; BatteryMonitor_Update(&m, &s, now); }
+  assert(m.snapshot.rest_valid && m.snapshot.soc_x10 == 800U);
+  uint32_t stamp = m.snapshot.rest_time_ms;
+  /* Continuous valid ADC with a >20 mV load step and >50 mV within-batch ripple. */
+  for (unsigned i = 0; i < 128U; ++i)
+  {
+    s.raw[0] = Raw((i & 1U) ? 11700U : 11900U, 0U);
+    now += 20U; BatteryMonitor_Update(&m, &s, now);
+    assert(m.snapshot.flags & BATTERY_FLAG_ONLINE);
+    assert(!(m.snapshot.flags & BATTERY_FLAG_SAMPLE_FAULT));
+  }
+  assert(!m.snapshot.rest_valid && m.snapshot.rest_time_ms != stamp);
+  assert(m.snapshot.voltage_mv[0] >= 11799U && m.snapshot.voltage_mv[0] <= 11801U);
+  assert(m.snapshot.soc_x10 >= 732U && m.snapshot.soc_x10 <= 734U);
+
+  /* Plugging in must NOT turn the unqualified report into a charging baseline. */
+  s.raw[1] = Raw(15000U, 1U);
+  for (unsigned i = 0; i < 64U; ++i)
+  {
+    s.raw[0] = Raw((i & 1U) ? 11700U : 11900U, 0U);
+    now += 20U; BatteryMonitor_Update(&m, &s, now);
+  }
+  assert(!m.snapshot.rest_valid && m.snapshot.soc_x10 == UINT16_MAX);
+  s.raw[0] = Raw(12000U, 0U);
+  for (unsigned i = 0; i < 64U; ++i)
+  { now += 20U; BatteryMonitor_Update(&m, &s, now); }
+  assert(m.snapshot.rest_valid && m.snapshot.soc_x10 == 800U);
+
+  s.raw[1] = 0U;
+  for (unsigned i = 0; i < 64U; ++i)
+  { now += 20U; BatteryMonitor_Update(&m, &s, now); }
+  s.valid_mask = 2U; /* Genuine ADC fault still invalidates immediately. */
+  now += 20U; BatteryMonitor_Update(&m, &s, now);
+  assert(!m.snapshot.rest_valid && m.snapshot.soc_x10 == UINT16_MAX);
+  assert((m.snapshot.flags & (BATTERY_FLAG_ONLINE | BATTERY_FLAG_SAMPLE_FAULT)) ==
+         BATTERY_FLAG_SAMPLE_FAULT);
+  s.valid_mask = 3U;
+  for (unsigned i = 0; i < 64U; ++i)
+  {
+    s.raw[0] = Raw((i & 1U) ? 11700U : 11900U, 0U);
+    now += 20U; BatteryMonitor_Update(&m, &s, now);
+  }
+  assert(!m.snapshot.rest_valid && (m.snapshot.flags & BATTERY_FLAG_ONLINE));
+  BatterySnapshot copy = m.snapshot;
+  BatterySnapshot_Expire(&copy, now + 2000U, 2000U);
+  assert(copy.soc_x10 == UINT16_MAX && !(copy.flags & BATTERY_FLAG_ONLINE));
+}
+
 int main(void)
 {
+  TestDischargeNoiseDoesNotInvalidateTelemetry();
   TestRestSamplingEvidence();
   TestVoltageStepResponse();
   BatteryMonitor m;

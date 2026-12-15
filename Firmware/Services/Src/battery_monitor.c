@@ -92,15 +92,30 @@ static void BatteryMonitor_RestSample(BatteryMonitor *m, const BatteryRawSample 
   memset(f, 0, sizeof(*f));
   if (!stable)
   {
-    if (m->snapshot.rest_token == sample->sampling_token) { m->snapshot.rest_valid = false; }
+    /* 稳定门限只用于充电基线/停充确认及既有告警判定。
+     * 无外部输入且 MOS 已关并静置时，负载波动不是 ADC 失效：
+     * 仍发布去极值均值，但不把它标成合格充电基线。 */
+    const bool no_input = (m->snapshot.valid_mask & 2U) &&
+        !(m->snapshot.flags & BATTERY_FLAG_INPUT_PRESENT) &&
+        m->snapshot.latest_voltage_mv[BATTERY_CHANNEL_CHARGE] <=
+            m->config.charge_release_mv;
     m->low_count = m->critical_count = 0U;
-    return;
+    if (!no_input)
+    {
+      if (m->snapshot.rest_token == sample->sampling_token)
+      {
+        m->snapshot.rest_valid = false;
+        m->snapshot.soc_x10 = UINT16_MAX;
+      }
+      return;
+    }
   }
   m->snapshot.voltage_mv[0] = mv;
   m->snapshot.soc_x10 = BatteryMonitor_EstimateSoc(mv);
   m->snapshot.rest_time_ms = now_ms;
   m->snapshot.rest_token = sample->sampling_token;
-  m->snapshot.rest_valid = true;
+  m->snapshot.rest_valid = stable;
+  if (!stable) { return; }
   BatteryMonitor_Alarm(mv <= m->config.low_mv,
       mv >= (uint32_t)m->config.low_mv + m->config.recovery_mv,
       BATTERY_FLAG_LOW, m->config.alarm_confirm_batches, &m->low_count, &m->snapshot.flags);
@@ -178,7 +193,10 @@ void BatteryMonitor_Update(BatteryMonitor *m,
   BatteryMonitor_RestSample(m, sample, now_ms);
   if (m->config.report_timeout_ms &&
       (uint32_t)(now_ms - m->snapshot.rest_time_ms) >= m->config.report_timeout_ms)
-  { m->snapshot.rest_valid = false; }
+  {
+    m->snapshot.rest_valid = false;
+    m->snapshot.soc_x10 = UINT16_MAX;
+  }
   BatterySnapshot_Expire(&m->snapshot, now_ms, UINT32_MAX);
 }
 
@@ -194,11 +212,13 @@ void BatterySnapshot_Expire(BatterySnapshot *s, uint32_t now_ms, uint32_t timeou
   }
   s->flags &= (uint8_t)~(BATTERY_FLAG_ONLINE | BATTERY_FLAG_SOC_ESTIMATED |
                           BATTERY_FLAG_SAMPLE_FAULT);
-  if ((s->valid_mask & 1U) == 0U) { s->rest_valid = false; }
-  if (s->rest_valid)
-  { s->flags |= BATTERY_FLAG_ONLINE | BATTERY_FLAG_SOC_ESTIMATED; }
-  else { s->soc_x10 = UINT16_MAX; }
+  if ((s->valid_mask & 1U) == 0U || s->soc_x10 == UINT16_MAX)
+  {
+    s->rest_valid = false;
+    s->soc_x10 = UINT16_MAX;
+  }
+  else { s->flags |= BATTERY_FLAG_ONLINE | BATTERY_FLAG_SOC_ESTIMATED; }
   if ((s->valid_mask & 2U) == 0U)
   { s->flags &= (uint8_t)~BATTERY_FLAG_INPUT_PRESENT; }
-  if (s->valid_mask != 3U || !s->rest_valid) { s->flags |= BATTERY_FLAG_SAMPLE_FAULT; }
+  if (s->valid_mask != 3U || s->soc_x10 == UINT16_MAX) { s->flags |= BATTERY_FLAG_SAMPLE_FAULT; }
 }

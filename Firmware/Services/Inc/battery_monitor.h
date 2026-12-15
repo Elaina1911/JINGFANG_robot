@@ -41,15 +41,15 @@ typedef struct {
   uint32_t latest_sample_time_ms[BATTERY_CHANNEL_COUNT]; /**< 最近单次有效 ADC 时间。 */
   uint16_t latest_voltage_mv[BATTERY_CHANNEL_COUNT]; /**< 最近单次换算电压，用于快速关断。 */
   uint32_t error_count[BATTERY_CHANNEL_COUNT];
-  uint16_t voltage_mv[BATTERY_CHANNEL_COUNT]; /**< PACK=合格断充缓存；CHARGE=连续输入均值。 */
+  uint16_t voltage_mv[BATTERY_CHANNEL_COUNT]; /**< PACK=断充电量缓存（无输入可用负载下均值）；CHARGE=连续输入均值。 */
   uint16_t raw[BATTERY_CHANNEL_COUNT];
   uint16_t spread[BATTERY_CHANNEL_COUNT];
   uint16_t soc_x10; /**< UINT16_MAX=未知；有效时为 3S 电压估算。 */
-  uint8_t valid_mask; /**< 连续原始 ADC 健康位；电量另需 rest_valid。 */
+  uint8_t valid_mask; /**< 连续原始 ADC 健康位；电量另需 soc_x10 非未知。 */
   uint8_t flags;
-  uint32_t rest_time_ms; /**< 最近合格断充批次时间；充电期间不刷新。 */
+  uint32_t rest_time_ms; /**< 最近有效断充电量批次时间；充电期间不刷新。 */
   uint32_t rest_token;
-  bool rest_valid;
+  bool rest_valid; /**< 当前电量批次满足严格充电稳定门限；不等同于遥测 ONLINE。 */
 } BatterySnapshot;
 
 typedef struct {

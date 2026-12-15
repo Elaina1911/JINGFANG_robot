@@ -99,7 +99,10 @@ bool Battery_GetSnapshot(uint32_t now_ms, BatterySnapshot *snapshot)
   (void)osMutexRelease(snapshot_mutex);
   const int32_t age = (int32_t)(now_ms - snapshot->rest_time_ms);
   if (age >= 0 && (uint32_t)age >= APP_BATTERY_REPORT_TIMEOUT_MS)
-  { snapshot->rest_valid = false; }
+  {
+    snapshot->rest_valid = false;
+    snapshot->soc_x10 = UINT16_MAX;
+  }
   BatterySnapshot_Expire(snapshot, now_ms, APP_BATTERY_SAMPLE_TIMEOUT_MS);
   return true;
 }

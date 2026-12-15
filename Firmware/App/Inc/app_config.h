@@ -15,7 +15,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                      17U /**< v17：180秒断充测量，30秒电量遥测外推。 */
+#define APP_CONFIG_VERSION                      18U /**< v18：未充电负载波动不误报电量离线。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
