@@ -495,11 +495,11 @@ RC settling is required before PWM or lift output. Core error/fault paths also
 reset PG6 without RTOS calls. PF9/DC_EN and PD11/DC_SIG are power-key signals,
 not docking signals. See [charging control](charging_control.md).
 Configuration v13 introduced, and v15 retains, the separation of continuous raw ADC diagnostics from voltage/SOC used
-for decisions and telemetry. The controller disables PG6 after 180 s of enabled
+for decisions and telemetry. The controller disables PG6 after 60 s of enabled
 time. An atomic switching epoch brackets ADC conversions; any transition drops
 the partial voltage batch. After at least 2 s disabled, two fresh trimmed batches
 must agree within 20 mV with each spread <=50 mV. The accepted voltage/SOC and
-measurement timestamp remain cached while charging, expire after 210 s, and are
+measurement timestamp remain cached while charging, expire after 90 s, and are
 invalidated on a battery ADC fault. This keeps coupled charge voltage out of SOC
 and cutoff decisions without changing the wire interface. Raw input-voltage
 protection and 50 ms actuator interlocks continue independently.
@@ -510,7 +510,7 @@ qualified voltage keeps charging off until fresh evidence returns. Alarm confirm
 still requires three qualified batches. Valid input removal for 500 ms releases the RAM latch;
 voltage relaxation alone cannot restart charging. This is an estimate, with no
 charger-complete feedback or current measurement; telemetry state 3 expresses that distinction.
-The 16-byte 0x84 frame is sent every 30 s, with explicit unknown current/temperature
+The 16-byte 0x84 frame is sent every 1 s, with explicit unknown current/temperature
 and charge-state semantics. See [battery monitoring](battery_monitor.md) for the
 voltage curve, flags, provisional alarm thresholds and pending bench calibration.
 

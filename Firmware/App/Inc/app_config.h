@@ -15,7 +15,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                      18U /**< v18：未充电负载波动不误报电量离线。 */
+#define APP_CONFIG_VERSION                      19U /**< v19：60秒断充测量，1秒电量遥测。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 
@@ -156,13 +156,13 @@
 #define APP_CHARGE_VOLTAGE_STOP_MV            12550U /**< 3S 电压达标停充，非电流确认充满。 */
 #define APP_CHARGE_VOLTAGE_CONFIRM_MS         30000U
 #define APP_CHARGE_INPUT_REMOVAL_RESET_MS       500U /**< 拔掉输入持续有效确认后解除停充锁存。 */
-#define APP_CHARGE_MEASURE_INTERVAL_MS       180000U /**< 累计使能时间；关断不累计。 */
+#define APP_CHARGE_MEASURE_INTERVAL_MS        60000U /**< 累计使能时间；关断不累计。 */
 #define APP_CHARGE_MEASURE_SETTLE_MS           2000U /**< 断充后最短静置，仍需新批次稳定检查。 */
 #define APP_CHARGE_MEASURE_TIMEOUT_MS         10000U
 #define APP_CHARGE_VOLTAGE_SAMPLE_TIMEOUT_MS   1000U /**< 断充确认只使用持续更新的批次。 */
 #define APP_BATTERY_STABLE_DELTA_MV              20U /**< 相邻断充批次最大差值。 */
 #define APP_BATTERY_STABLE_SPREAD_MV             50U /**< 单批最大极差，含被剔除的极值。 */
-#define APP_BATTERY_REPORT_TIMEOUT_MS        210000U /**< 充电中缓存断充电量的最大年龄。 */
+#define APP_BATTERY_REPORT_TIMEOUT_MS         90000U /**< 充电中缓存断充电量的最大年龄。 */
 /** @} */
 
 /** @name 通信轮询与遥测节拍
@@ -172,7 +172,7 @@
 #define APP_TELEMETRY_WHEEL_ODOM_PERIOD_MS     20U /**< 轮速/里程计遥测周期，单位 ms。 */
 #define APP_TELEMETRY_IMU_PERIOD_MS            20U /**< IMU 遥测周期，单位 ms。 */
 #define APP_TELEMETRY_TOF_PERIOD_MS            50U /**< ToF 遥测周期，单位 ms。 */
-#define APP_TELEMETRY_BATTERY_PERIOD_MS     30000U /**< 电池快照遥测周期，单位 ms。 */
+#define APP_TELEMETRY_BATTERY_PERIOD_MS      1000U /**< 电池快照遥测周期，单位 ms。 */
 /** @} */
 
 /** @name AB 霍尔反馈标定
