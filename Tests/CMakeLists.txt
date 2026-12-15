@@ -55,6 +55,9 @@ target_include_directories(battery_telemetry_test BEFORE PRIVATE HostStubs
     ../Firmware/Services/Src ../Firmware/Protocol/Inc ../Firmware/Platform/Inc
     ../Firmware/Devices/IMU/Inc ../Firmware/Devices/Encoder/Inc
     ../Firmware/Devices/MT6701/Inc)
+if(NOT MSVC)
+    target_link_libraries(battery_telemetry_test PRIVATE m)
+endif()
 add_test(NAME battery_telemetry_test COMMAND battery_telemetry_test)
 
 add_executable(robot_state_test
