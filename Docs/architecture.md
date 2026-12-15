@@ -503,6 +503,7 @@ measurement timestamp remain cached while charging, expire after 210 s, and are
 invalidated on a battery ADC fault. This keeps coupled charge voltage out of SOC
 and cutoff decisions without changing the wire interface. Raw input-voltage
 protection and 50 ms actuator interlocks continue independently.
+Configuration v16 extrapolates only the reported SOC from two consecutive charging-window baselines, for at most one interval and below 100%; measured voltage, measurement stamp, alarms and charge control remain unchanged.
 A qualified disabled voltage >=12.55 V must remain fresh for 30 s to latch PG6
 off; a frozen/unstable sample cannot extend that confirmation. Waiting 10 s without
 qualified voltage keeps charging off until fresh evidence returns. Alarm confirmation

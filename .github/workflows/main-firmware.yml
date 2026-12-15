@@ -1,0 +1,47 @@
+name: Main firmware build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi ninja-build
+      - name: Host regression
+        run: |
+          cmake -S Tests -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build/host --parallel
+          ctest --test-dir build/host --output-on-failure
+      - name: Build complete main firmware
+        run: |
+          set -eu
+          for mode in Debug Release; do
+            cmake --preset "$mode"
+            cmake --build --preset "$mode" --parallel
+            arm-none-eabi-size "build/$mode/JINGFANG_robot.elf"
+            arm-none-eabi-objcopy -O ihex "build/$mode/JINGFANG_robot.elf" "build/$mode/JINGFANG_robot.hex"
+            arm-none-eabi-objcopy -O binary "build/$mode/JINGFANG_robot.elf" "build/$mode/JINGFANG_robot.bin"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JINGFANG-main-firmware-${{ github.sha }}
+          path: |
+            build/Debug/JINGFANG_robot.elf
+            build/Debug/JINGFANG_robot.hex
+            build/Debug/JINGFANG_robot.bin
+            build/Debug/JINGFANG_robot.map
+            build/Release/JINGFANG_robot.elf
+            build/Release/JINGFANG_robot.hex
+            build/Release/JINGFANG_robot.bin
+            build/Release/JINGFANG_robot.map
+          if-no-files-found: error

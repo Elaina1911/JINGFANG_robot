@@ -64,6 +64,69 @@ bool Communication_SendFrame(uint8_t type, uint8_t flags, const uint8_t *p, uint
 static uint16_t U16(unsigned offset)
 { return captured[0x84][offset] | (uint16_t)captured[0x84][offset + 1] << 8; }
 
+static void TestChargingSocPrediction(void)
+{
+  const uint32_t period = APP_CHARGE_MEASURE_INTERVAL_MS;
+  const uint32_t span = period + 4000U;
+  uint32_t stamp = UINT32_MAX - period / 2U; /* First cycle crosses tick wrap. */
+  uint32_t token = UINT32_MAX - 5U;
+  const uint16_t active = CHARGE_STATUS_INITIALIZED | CHARGE_STATUS_ENABLED;
+  const uint16_t pause = CHARGE_STATUS_INITIALIZED | CHARGE_STATUS_QUALIFYING;
+  readable = true;
+  battery = (BatterySnapshot){.rest_valid = true,
+    .voltage_mv = {12000, 15000}, .soc_x10 = 800,
+    .flags = BATTERY_FLAG_ONLINE | BATTERY_FLAG_SOC_ESTIMATED | BATTERY_FLAG_INPUT_PRESENT,
+    .rest_time_ms = stamp, .rest_token = token};
+  charge_status = active;
+  assert(Communication_SendBattery(stamp + period / 2U));
+  assert(U16(8) == 800U); /* First window: no history. */
+  charge_status = pause;
+  assert(Communication_SendBattery(stamp + period));
+  stamp += span; token += 4U;
+  battery.rest_time_ms = stamp; battery.rest_token = token;
+  battery.soc_x10 = 820U; battery.voltage_mv[0] = 12060U;
+  assert(Communication_SendBattery(stamp));
+  assert(U16(8) == 820U); /* Pause: measured SOC. */
+  charge_status = active;
+  assert(Communication_SendBattery(stamp + span / 2U));
+  assert(U16(8) == 830U && U16(4) == 12060U && U16(0) == (uint16_t)stamp);
+  assert(battery.soc_x10 == 820U); /* Never mutate the actual sample. */
+  assert(Communication_SendBattery(stamp + period + 1000U));
+  assert(U16(8) == 820U + 20U * period / span); /* At most one period. */
+  charge_status = pause;
+  assert(Communication_SendBattery(stamp + period + 2000U));
+  assert(U16(8) == 820U);
+  stamp += span; token += 4U;
+  battery.rest_time_ms = stamp; battery.rest_token = token;
+  battery.soc_x10 = 998U;
+  charge_status = active;
+  assert(Communication_SendBattery(stamp + period / 2U));
+  assert(U16(8) == 999U); /* Extrapolation never reaches 100%. */
+  charge_status = CHARGE_STATUS_INITIALIZED | CHARGE_STATUS_MOTION_REQUEST;
+  assert(Communication_SendBattery(stamp + period / 2U));
+  assert(U16(8) == 998U);
+  charge_status = active;
+  assert(Communication_SendBattery(stamp + period / 2U));
+  assert(U16(8) == 998U); /* Restart does not reuse old slope. */
+
+  stamp += span; token += 4U;
+  battery.rest_time_ms = stamp; battery.rest_token = token; battery.soc_x10 = 997U;
+  assert(Communication_SendBattery(stamp + period / 2U));
+  assert(U16(8) == 997U); /* No positive trend. */
+  stamp += span; token += 4U;
+  battery.rest_time_ms = stamp; battery.rest_token = token; battery.soc_x10 = 998U;
+  assert(Communication_SendBattery(stamp + period / 2U));
+  battery.flags |= BATTERY_FLAG_SAMPLE_FAULT;
+  assert(Communication_SendBattery(stamp + period / 2U));
+  assert(U16(8) == 998U);
+  battery.flags &= (uint8_t)~BATTERY_FLAG_SAMPLE_FAULT;
+  assert(Communication_SendBattery(stamp + period / 2U));
+  assert(U16(8) == 998U); /* Fault cleared: no stale slope. */
+  readable = false;
+  assert(Communication_SendBattery(stamp + period));
+  assert(U16(8) == UINT16_MAX && U16(4) == 0U);
+}
+
 int main(void)
 {
   assert(Communication_SendBattery(1000U));
@@ -116,6 +179,7 @@ int main(void)
   assert(communication_context.next_battery_ms == 8000);
   communication_context.next_battery_ms = 10;
   assert(Communication_NextTelemetryWaitMs(UINT32_MAX - 9) == 20U);
+  TestChargingSocPrediction();
   puts("battery_telemetry_test: PASS");
   return 0;
 }

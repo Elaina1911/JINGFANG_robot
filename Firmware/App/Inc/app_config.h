@@ -15,7 +15,7 @@
 
 /** @name 配置身份
  * @{ */
-#define APP_CONFIG_VERSION                      15U /**< v15：延长连续充电至180秒，保留断充估算停充。 */
+#define APP_CONFIG_VERSION                      16U /**< v16：180秒断充测量，充电 SOC 遥测外推。 */
 #define APP_HARDWARE_REVISION             20260801U /**< 当前正式硬件基线：2026-08-01 新板。 */
 /** @} */
 

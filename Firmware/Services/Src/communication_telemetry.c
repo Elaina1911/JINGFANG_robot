@@ -495,6 +495,63 @@ bool Communication_SendLiftState(uint32_t now_ms)
 }
 
 /** @brief 固定 16B 电池帧；无测量能力的字段使用明确的未知哨兵。 */
+/** @brief 仅用于遥测的充电 SOC 外推；不回写 BatterySnapshot 或参与控制。
+ *  只使用两次连续充电窗口的断充基线；每个窗口仅更新一次斜率。
+ */
+static uint16_t Communication_EstimateChargingSoc(const BatterySnapshot *s,
+                                                  uint16_t status, uint32_t now_ms)
+{
+  static struct {
+    uint32_t stamp_ms, token, span_ms;
+    uint16_t soc, rise;
+    bool valid;
+  } anchor;
+  const uint16_t active = CHARGE_STATUS_INITIALIZED | CHARGE_STATUS_ENABLED;
+  const uint16_t pause = CHARGE_STATUS_INITIALIZED | CHARGE_STATUS_QUALIFYING;
+  const uint8_t required = BATTERY_FLAG_ONLINE | BATTERY_FLAG_INPUT_PRESENT |
+                           BATTERY_FLAG_SOC_ESTIMATED;
+  const uint16_t soc = s->soc_x10;
+  if ((s->flags & (required | BATTERY_FLAG_SAMPLE_FAULT)) != required ||
+      soc > 1000U ||
+      (status != active &&
+       (status & (uint16_t)~CHARGE_STATUS_OFF_SETTLING) != pause))
+  {
+    anchor.valid = false;
+    return soc;
+  }
+  /* 正常断充窗口保留历史，但只上报实测值；其它退出条件清历史。 */
+  if (status != active) { return soc; }
+
+  if (!anchor.valid || anchor.token != s->rest_token ||
+      anchor.stamp_ms != s->rest_time_ms)
+  {
+    const uint32_t span = s->rest_time_ms - anchor.stamp_ms;
+    /* 连续正常窗口的两次关断代号相差两个 MOS 边沿。
+     * 每个边沿使代号增加 2（见 ChargeControl_BlockSampling）。
+     * 时间范围同时拒绝漏测、短周期重启和陈旧历史。 */
+    const bool consecutive = anchor.valid &&
+        (uint32_t)(s->rest_token - anchor.token) == 4U &&
+        span >= APP_CHARGE_MEASURE_INTERVAL_MS &&
+        span <= APP_CHARGE_MEASURE_INTERVAL_MS + APP_CHARGE_MEASURE_TIMEOUT_MS +
+                APP_CHARGE_QUALIFY_MS + APP_TELEMETRY_BATTERY_PERIOD_MS;
+    anchor.rise = consecutive && soc > anchor.soc ? soc - anchor.soc : 0U;
+    anchor.span_ms = span;
+    anchor.stamp_ms = s->rest_time_ms;
+    anchor.token = s->rest_token;
+    anchor.soc = soc;
+    anchor.valid = true;
+  }
+
+  const int32_t age = (int32_t)(now_ms - anchor.stamp_ms);
+  if (!anchor.rise || age <= 0 || (uint32_t)age >= APP_BATTERY_REPORT_TIMEOUT_MS ||
+      soc >= 999U) { return soc; }
+  const uint32_t elapsed = (uint32_t)age < APP_CHARGE_MEASURE_INTERVAL_MS ?
+      (uint32_t)age : APP_CHARGE_MEASURE_INTERVAL_MS;
+  /* 0.1% 定点，最多外推一个测量周期；100% 只能来自断充实测估算。 */
+  const uint32_t predicted = soc + (uint32_t)anchor.rise * elapsed / anchor.span_ms;
+  return (uint16_t)(predicted < 999U ? predicted : 999U);
+}
+
 bool Communication_SendBattery(uint32_t now_ms)
 {
   uint8_t payload[16] = {0};
@@ -512,7 +569,8 @@ bool Communication_SendBattery(uint32_t now_ms)
   Communication_WriteU16Le(&payload[4],
       (snapshot.flags & BATTERY_FLAG_ONLINE) ? snapshot.voltage_mv[0] : 0U);
   Communication_WriteI16Le(&payload[6], INT16_MIN); /* 电流未测量 */
-  Communication_WriteU16Le(&payload[8], snapshot.soc_x10);
+  Communication_WriteU16Le(&payload[8],
+      Communication_EstimateChargingSoc(&snapshot, charge_status, now_ms));
   payload[10] = charge_enabled ? 2U :
       ((charge_status & CHARGE_STATUS_VOLTAGE_STOP) ? 3U : 0U); /* 3=电压达标停充（估算） */
   if ((charge_status & (CHARGE_STATUS_GPIO_ERROR | CHARGE_STATUS_CONTROL_STALE)) != 0U)
